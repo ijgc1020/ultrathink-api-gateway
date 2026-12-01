@@ -279,6 +279,35 @@ export function buildOpenApi(origin) {
           responses: { 200: { description: 'OK' } },
         },
       },
+      '/v1/bfsg-statement': {
+        get: {
+          operationId: 'generateBfsgAccessibilityStatement',
+          summary: 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES HTML + Markdown)',
+          parameters: [
+            { name: 'url', in: 'query', schema: { type: 'string', default: 'https://eurocompliancestudio.com' } },
+            { name: 'company', in: 'query', schema: { type: 'string', default: 'MusterShop GmbH' } },
+            { name: 'email', in: 'query', schema: { type: 'string', default: 'accessibility@example.com' } },
+            { name: 'lang', in: 'query', schema: { type: 'string', default: 'de', enum: ['en', 'de', 'fr', 'es'] } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/import-duty-calc': {
+        get: {
+          operationId: 'calculateImportDutyLandedCost',
+          summary: 'Validate 10-Digit HTS (catch Shopify CSV truncation), query live USITC/HMRC rates & calculate US/UK landed duty + Section 301 + MPF',
+          parameters: [
+            { name: 'hts', in: 'query', schema: { type: 'string', default: '8471.30.0100' } },
+            { name: 'keyword', in: 'query', schema: { type: 'string' } },
+            { name: 'value_usd', in: 'query', schema: { type: 'number', default: 3500 } },
+            { name: 'freight_usd', in: 'query', schema: { type: 'number', default: 250 } },
+            { name: 'qty', in: 'query', schema: { type: 'integer', default: 50 } },
+            { name: 'origin', in: 'query', schema: { type: 'string', default: 'CN' } },
+            { name: 'dest', in: 'query', schema: { type: 'string', default: 'US', enum: ['US', 'UK'] } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
     },
   };
 }

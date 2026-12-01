@@ -296,7 +296,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/agent-card.json">A2A Card</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
+    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/eudr-csv-kml-converter">EUDR CSV/KML Converter</a> · <a href="/bfsg-statement-generator">BFSG Statement Generator</a> · <a href="/us-import-duty-calculator">US HTS Duty Calc</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/agent-card.json">A2A Card</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
     <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON/UCP tools; not legal advice.</div>
   </footer>
 </div>
@@ -513,7 +513,10 @@ export function renderLlmsTxt(origin) {
 - [XRechnung 3.0.2 & ZUGFeRD Viewer (DE)](${origin}/xrechnung-viewer)
 - [Factur-X Validateur EN 16931 (FR)](${origin}/factur-x-validateur)
 - [EUDR TRACES-NT GeoJSON Auto-Repairer](${origin}/eudr-geojson-validator)
+- [EUDR CSV & Google Earth KML to TRACES-NT GeoJSON Converter](${origin}/eudr-csv-kml-converter)
 - [BFSG & DSGVO Website Scanner (DE)](${origin}/bfsg-accessibility-check)
+- [EU EAA & German BFSG Accessibility Statement Generator (DE/EN/FR/ES)](${origin}/bfsg-statement-generator)
+- [US & UK 10-Digit HTS Validator & Section 301 Import Duty Calculator](${origin}/us-import-duty-calculator)
 - [EU GPSR & US CPSC Product Recall GTIN Checker](${origin}/gpsr-recall-checker)
 - [24 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 

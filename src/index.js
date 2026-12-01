@@ -26,12 +26,13 @@ import {
   engineTaiwanRevenue,
   engineTariffLookup,
 } from './engines_global.js';
-import { auditEuSiteCompliance, validateAndRepairEudrGeoJson, validateEinvoiceXml } from './engines_compliance.js';
+import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
 import { renderAtomFeedXml, renderPublicAuditReportHtml, renderUcpLeaderboardHtml, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './leaderboard_html.js';
 import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
+import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement, renderGapToolHtml } from './reddit_gap_tools.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse, validatePolarKey } from './utils.js';
 import {
@@ -58,7 +59,7 @@ const STUDIO_ROUTES = {
   ...Object.fromEntries(Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }])),
 };
 const MCP_SERVER_INSTRUCTIONS =
-  'Ultrathink Labs Edge MCP provides 24 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES GeoJSON repair, BFSG/DSGVO/DMARC site scans), Google Universal Commerce Protocol (UCP /.well-known/ucp), Google A2A agent card & AI-Search GEO audits, head-to-head brand comparisons, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK HTS customs tariffs, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
+  'Ultrathink Labs Edge MCP provides 26 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair, BFSG/DSGVO/DMARC site scans & localized Accessibility Statement generation), Google Universal Commerce Protocol (UCP /.well-known/ucp), Google A2A agent card & AI-Search GEO audits, head-to-head brand comparisons, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK 10-digit HTS customs tariffs & Section 301 landed duty calculation, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
 const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
 const MAX_BATCH_ITEMS = 25;
 
@@ -86,7 +87,9 @@ const MCP_TOOLS = {
   global_product_recalls: ['Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a) => engineGlobalProductRecalls(a), { query: { type: 'string' }, gtin: { type: 'string' }, source: { type: 'string', enum: ['ALL', 'FR', 'US', 'EU'] }, limit: { type: 'integer' } }],
   eu_site_compliance: ['Audit a website for EU BFSG accessibility, DSGVO Google Fonts, Impressum, DMARC/SPF & llms.txt.', async (a) => [await auditEuSiteCompliance(a.url || 'https://apify.com')], { url: { type: 'string', description: 'Public HTTPS URL to audit' } }],
   validate_einvoice_xml: ['Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export DATEV EXTF CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string', description: 'Raw UBL 2.1 or CII XML invoice document' } }],
-  repair_eudr_geojson: ['Validate & auto-repair EU EUDR TRACES-NT GeoJSON polygons (area ha, holes, winding, precision).', async (a) => [validateAndRepairEudrGeoJson(a.geojson || a)], { geojson: { type: 'object', description: 'GeoJSON FeatureCollection or Polygon geometry' } }],
+  repair_eudr_geojson: ['Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons (swaps inverted [lat,lon], converts ISO-3->ISO-2, coerces Area, strips holes, fixes winding).', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object', description: 'GeoJSON FeatureCollection or Polygon geometry' }, input: { type: 'string', description: 'Raw CSV, Google Earth KML, or GeoJSON string' } }],
+  generate_bfsg_statement: ['Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES HTML + Markdown).', async (a) => [await generateBfsgStatement(a)], { url: { type: 'string', description: 'Public HTTPS URL to scan' }, company: { type: 'string' }, email: { type: 'string' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'] } }],
+  calculate_import_duty: ['Validate 10-digit HTS code (detect Shopify CSV truncation/leading-zero loss), query live USITC/HMRC rates & compute US/UK landed duty + Section 301 + MPF.', async (a) => [await calculateImportDuty(a)], { hts: { type: 'string', description: '10-digit HTS code (e.g. 8471.30.0100)' }, keyword: { type: 'string' }, valueUsd: { type: 'number' }, freightUsd: { type: 'number' }, qty: { type: 'integer' }, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }],
 };
 
 async function readBoundedText(request) {
@@ -147,6 +150,10 @@ async function routeGetApi(pathname, sp) {
       const cmp = await compareTwoDomainsUcp(sp.get('a') || 'allbirds.com', sp.get('b') || 'amazon.com');
       return ['google-ucp-head-to-head-compare', [cmp]];
     }
+    case '/v1/bfsg-statement':
+      return ['eu-bfsg-eaa-statement-generator', [await generateBfsgStatement({ url: sp.get('url') || 'https://eurocompliancestudio.com', company: sp.get('company') || 'Your Company GmbH', email: sp.get('email') || 'accessibility@example.com', lang: sp.get('lang') || 'de' })]];
+    case '/v1/import-duty-calc':
+      return ['us-uk-hts-import-duty-calculator', [await calculateImportDuty({ hts: sp.get('hts') || '', keyword: sp.get('keyword') || sp.get('q') || '', valueUsd: parseOptionalNumber(sp.get('value_usd')) ?? 1000, freightUsd: parseOptionalNumber(sp.get('freight_usd')) ?? 0, qty: clampInt(sp.get('qty'), 10, 1, 1_000_000), origin: sp.get('origin') || 'CN', dest: sp.get('dest') || 'US' })]];
     default:
       return null;
   }
@@ -168,7 +175,7 @@ async function handleMcp(request) {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.5.0' },
+        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.6.0' },
         instructions: MCP_SERVER_INSTRUCTIONS,
         capabilities: { tools: {} },
       },
@@ -256,7 +263,7 @@ async function handleComplianceBatch(request, env) {
       data: results,
     });
   }
-  const results = items.map((g, idx) => ({ index: idx, ...validateAndRepairEudrGeoJson(g) }));
+  const results = items.map((g, idx) => ({ index: idx, ...convertAndRepairEudrInput(g) }));
   const mergedFeatures = results.flatMap((r) => r.repaired_geojson?.features || []);
   const totalHa = Math.round(results.reduce((s, r) => s + (Number(r.total_area_ha) || 0), 0) * 1000) / 1000;
   return jsonResponse({
@@ -301,6 +308,15 @@ export default {
         if (cmp.status !== 200) return jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400);
         if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin, { compare: cmp }), url.origin);
         return textResponse(renderCompareHtml(url.origin, cmp, slug), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/eudr-csv-kml-converter') {
+        return textResponse(renderGapToolHtml(url.origin, 'eudr-csv-kml'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/bfsg-statement-generator') {
+        return textResponse(renderGapToolHtml(url.origin, 'bfsg-statement'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/us-import-duty-calculator') {
+        return textResponse(renderGapToolHtml(url.origin, 'us-import-duty'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
       }
       if (path === '/widget.js') {
         return textResponse(renderEmbedWidgetJs(url.origin), 'application/javascript', 200, { 'cache-control': 'public, max-age=3600' });
@@ -391,8 +407,14 @@ export default {
         return textResponse(robots, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path === '/sitemap.xml') {
-        const comparePaths = [['/compare', '0.9', 'daily'], ...Object.keys(CURATED_COMPARISONS).map((s) => [`/compare/${s}`, '0.85', 'weekly'])];
-        return textResponse(buildSitemapXml(url.origin, comparePaths), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
+        const extraPaths = [
+          ['/compare', '0.9', 'daily'],
+          ['/eudr-csv-kml-converter', '0.9', 'weekly'],
+          ['/bfsg-statement-generator', '0.9', 'weekly'],
+          ['/us-import-duty-calculator', '0.9', 'weekly'],
+          ...Object.keys(CURATED_COMPARISONS).map((s) => [`/compare/${s}`, '0.85', 'weekly']),
+        ];
+        return textResponse(buildSitemapXml(url.origin, extraPaths), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
       }
       if (path === '/' || path === '/health') {
         const paths = Object.keys(buildOpenApi(url.origin).paths);
@@ -400,7 +422,7 @@ export default {
           {
             status: 'ok',
             provider: 'ultrathink-labs',
-            version: '2.5.0',
+            version: '2.6.0',
             runtime: 'cloudflare-workers-edge',
             engines: paths.length,
             mcp_tools: Object.keys(MCP_TOOLS).length,
@@ -445,7 +467,7 @@ export default {
         const raw = await readBoundedText(request);
         if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
         const t0 = Date.now();
-        const out = mode === 'eudr' ? validateAndRepairEudrGeoJson(raw) : validateEinvoiceXml(raw);
+        const out = mode === 'eudr' ? convertAndRepairEudrInput(raw) : validateEinvoiceXml(raw);
         return jsonResponse({ provider: 'ultrathink-labs', engine: `compliance-${mode}`, count: 1, latency_ms: Date.now() - t0, data: [out] });
       }
 

@@ -18,14 +18,14 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.5.0');
-assert.equal(health.engines, 25);
-assert.equal(health.mcp_tools, 24);
+assert.equal(health.version, '2.6.0');
+assert.equal(health.engines, 27);
+assert.equal(health.mcp_tools, 26);
 assert.equal(health.pseo_pages, 24);
 assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 25);
+assert.equal(oaPaths.length, 27);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
@@ -82,11 +82,11 @@ const selfUcp = await (await call('/.well-known/ucp')).json();
 assert.equal(validateUcpManifestObject(selfUcp).valid, true);
 assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
 const mcpDisc = await (await call('/.well-known/mcp.json')).json();
-assert.equal(mcpDisc.tool_count, 24);
+assert.equal(mcpDisc.tool_count, 26);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 45, 'Sitemap must include >=45 canonical URLs');
+assert((smXml.match(/<url>/g) || []).length >= 52, 'Sitemap must include >=52 canonical URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
 
@@ -129,7 +129,7 @@ const mcpInit = await (await call('/mcp', {
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
 }, ENFORCED_ENV)).json();
-assert(mcpInit.result.instructions.includes('24 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
+assert(mcpInit.result.instructions.includes('26 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -137,7 +137,7 @@ const mcpListResp = await call('/mcp', {
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
 const mcpListJson = await mcpListResp.json();
-assert.equal(mcpListJson.result.tools.length, 24);
+assert.equal(mcpListJson.result.tools.length, 26);
 assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
@@ -284,6 +284,34 @@ assert(cmpLive.data[0].score_margin >= 60, `Expected Allbirds to crush Amazon by
 const cmpHtml = await (await call('/compare/allbirds-vs-amazon')).text();
 assert(cmpHtml.includes('allbirds.com vs amazon.com') && cmpHtml.includes('og/compare-allbirds-vs-amazon.svg'));
 
+// 8. v2.6 Reddit OSINT Gap-Breaker Suite (EUDR CSV/KML + ISO-3 + LatLon swap, BFSG Statement Generator, US HTS Truncation + Duty Calc)
+for (const slug of ['/eudr-csv-kml-converter', '/bfsg-statement-generator', '/us-import-duty-calculator']) {
+  const html = await (await call(slug)).text();
+  new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+}
+const csvPayload = 'ProducerName,ProducerCountry,Area,lat,lon\nFinca Sur,COL,"2.4",6.244203,-75.581212\n';
+const rCsv = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: csvPayload })).json()).data[0];
+assert.equal(rCsv.source_format, 'csv');
+assert.equal(rCsv.repaired_geojson.features[0].properties.ProducerCountry, 'CO', 'ISO-3 COL must normalize to CO');
+assert.equal(typeof rCsv.repaired_geojson.features[0].properties.Area, 'number', 'String Area must coerce to number');
+const kmlPayload = '<kml><Document><Placemark><name>Plot A</name><Point><coordinates>-75.581212,6.244203,0</coordinates></Point></Placemark></Document></kml>';
+const rKml = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: kmlPayload })).json()).data[0];
+assert.equal(rKml.source_format, 'kml');
+assert.equal(rKml.feature_count, 1);
+const invLatLon = { type: 'Point', coordinates: [6.244203, -95.581212] };
+const rSwap = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(invLatLon) })).json()).data[0];
+assert(rSwap.pre_fixes_applied.some((f) => f.includes('TRACES-SWAP-LATLON')), 'Inverted [lat,lon] must auto-swap');
+assert.equal(rSwap.repaired_geojson.features[0].geometry.coordinates[0], -95.581212);
+
+const rBfsgSsrf = (await (await call('/v1/bfsg-statement?url=http://127.0.0.1')).json()).data[0];
+assert.equal(rBfsgSsrf.blocked_ssrf, true);
+const rBfsg = (await (await call('/v1/bfsg-statement?url=https://apify.com&company=Acme%20GmbH&lang=de')).json()).data[0];
+assert(rBfsg.statement_markdown.includes('Erklärung zur Barrierefreiheit') && rBfsg.statement_html.includes('Acme GmbH'));
+
+const rDuty = (await (await call('/v1/import-duty-calc?hts=420222150&value_usd=3500&freight_usd=250&qty=50&origin=CN&dest=US')).json()).data[0];
+assert(rDuty.hts_validation.warnings.some((w) => w.includes('SHOPIFY-CSV-ZERO-STRIP')), 'Must detect 9-digit Shopify stripped leading zero');
+assert(rDuty.breakdown_usd.us_mpf_fee_usd >= 32.71 && rDuty.breakdown_usd.total_landed_cost_usd > 3750);
+
 console.log(
-  `PASS Edge Gateway v2.5 Agentic Web Viral Stack (25 endpoints, 24 MCP tools, A2A Agent Card, Markdown-for-Agents, /compare VS Battles, Shadow-DOM /widget.js, GitHub Action): ReDoS=${redosMs}ms, SSRF=BLOCKED, AllbirdsVsAmazon=+${cmpLive.data[0].score_margin}pts, Sitemap=${(smXml.match(/<url>/g) || []).length} URLs, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
+  `PASS Edge Gateway v2.6 Reddit-OSINT Gap-Breaker Suite (27 endpoints, 26 MCP tools, 52+ Sitemap URLs, EUDR CSV/KML+Swap+ISO2, BFSG Statement DE/EN/FR/ES, US/UK 10-Digit HTS Duty Calc): ReDoS=${redosMs}ms, SSRF=BLOCKED, CSV_ISO=${rCsv.repaired_geojson.features[0].properties.ProducerCountry}, Landed=$${rDuty.breakdown_usd.total_landed_cost_usd}`,
 );
