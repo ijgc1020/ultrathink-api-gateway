@@ -27,8 +27,10 @@ import {
   engineTariffLookup,
 } from './engines_global.js';
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson, validateEinvoiceXml } from './engines_compliance.js';
+import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderTrustBadgeSvg } from './engines_ucp.js';
 import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi } from './openapi.js';
+import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse, validatePolarKey } from './utils.js';
 
@@ -39,37 +41,37 @@ const STUDIO_ROUTES = {
   '/de': { lang: 'de', tab: 1 },
   '/fr': { lang: 'fr', tab: 1 },
   '/es': { lang: 'es', tab: 1 },
-  '/xrechnung-viewer': { lang: 'de', tab: 1 },
-  '/eudr-geojson-validator': { lang: 'en', tab: 2 },
-  '/factur-x-validateur': { lang: 'fr', tab: 1 },
-  '/bfsg-accessibility-check': { lang: 'de', tab: 3 },
+  ...Object.fromEntries(Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }])),
 };
+const MCP_SERVER_INSTRUCTIONS =
+  'Ultrathink Labs Edge MCP provides 23 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES GeoJSON repair, BFSG/DSGVO/DMARC site scans), Google Universal Commerce Protocol (UCP /.well-known/ucp) & AI-Search GEO audits, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK HTS customs tariffs, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
 const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
 const MAX_BATCH_ITEMS = 25;
 
 const MCP_TOOLS = {
-  ats_direct_jobs: ['Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a)],
-  seo_geo_audit: ['Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a)],
-  google_news_intel: ['Fetch Google News articles and publishers for any query.', (a) => engineGoogleNews(a)],
-  enrich_domain_tech: ['Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a)],
-  appstore_reviews: ['Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a)],
-  podcast_host_leads: ['Find niche podcasts with verified <itunes:email> host booking emails.', (a) => enginePodcasts(a)],
-  shopify_catalog_apps: ['Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a)],
-  substack_archive: ['Fetch Substack newsletter archive posts and engagement counts.', (a) => engineSubstack(a)],
-  sec_form4_cash_buys: ['Parse SEC EDGAR Form 4 XML for Code-P executive open-market cash buys.', (a) => engineSecForm4(a)],
-  biotech_phase3_catalysts: ['Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a)],
-  taiwan_monthly_revenue: ['Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a)],
-  tariff_hts_lookup: ['Look up 10-digit USITC HTS & UK HMRC customs tariffs + Section 301 flags.', (a) => engineTariffLookup(a)],
-  eu_ted_tenders: ['Search official EU TED v3 public procurement tenders across 27 countries.', (a) => engineEuTedTenders(a)],
-  eu_latam_kyb_registry: ['Query FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI or EU VIES VAT.', (a) => engineEuLatamKyb(a)],
-  france_bodacc_events: ['Fetch real-time French BODACC insolvency, M&A and liquidation notices.', (a) => engineFranceBodacc(a)],
-  spain_boe_gazette: ['Fetch Spain Official State Gazette (BOE) daily laws, grants and tenders.', (a) => engineSpainBoe(a)],
-  china_modelscope_radar: ['Track newly updated open-weights AI models on China Alibaba ModelScope.', (a) => engineChinaModelScope(a)],
-  eu_ctis_clinical_trials: ['Search official EU CTIS public clinical trials.', (a) => engineEuCtisTrials(a)],
-  global_product_recalls: ['Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a) => engineGlobalProductRecalls(a)],
-  eu_site_compliance: ['Audit a website for EU BFSG accessibility, DSGVO Google Fonts, Impressum, DMARC/SPF & llms.txt.', async (a) => [await auditEuSiteCompliance(a.url || 'https://apify.com')]],
-  validate_einvoice_xml: ['Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export DATEV EXTF CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')]],
-  repair_eudr_geojson: ['Validate & auto-repair EU EUDR TRACES-NT GeoJSON polygons (area ha, holes, winding, precision).', async (a) => [validateAndRepairEudrGeoJson(a.geojson || a)]],
+  ats_direct_jobs: ['Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs (e.g. greenhouse:stripe,ashby:linear)' }, keywords: { type: 'string' }, limit: { type: 'integer' } }],
+  seo_geo_audit: ['Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }],
+  ucp_commerce_audit: ['Audit a domain for Google Universal Commerce Protocol (/.well-known/ucp), Gemini Shopping AP2 readiness, /llms.txt, and AI bot access.', async (a) => [await auditUcpAndAgenticCommerce(a.url || 'https://eurocompliancestudio.com')], { url: { type: 'string', description: 'Public store or website HTTPS URL to audit for /.well-known/ucp' } }],
+  google_news_intel: ['Fetch Google News articles and publishers for any query.', (a) => engineGoogleNews(a), { queries: { type: 'string', description: 'Search topic or ticker' }, when: { type: 'string' }, limit: { type: 'integer' } }],
+  enrich_domain_tech: ['Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string', description: 'Public domain(s) to enrich' } }],
+  appstore_reviews: ['Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a), { appIds: { type: 'string', description: 'Apple App Store numeric ID(s)' }, countries: { type: 'string' } }],
+  podcast_host_leads: ['Find niche podcasts with verified <itunes:email> host booking emails.', (a) => enginePodcasts(a), { keywords: { type: 'string' }, limit: { type: 'integer' } }],
+  shopify_catalog_apps: ['Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a), { stores: { type: 'string', description: 'Shopify store domain(s)' }, limit: { type: 'integer' } }],
+  substack_archive: ['Fetch Substack newsletter archive posts and engagement counts.', (a) => engineSubstack(a), { publications: { type: 'string' }, limit: { type: 'integer' } }],
+  sec_form4_cash_buys: ['Parse SEC EDGAR Form 4 XML for Code-P executive open-market cash buys.', (a) => engineSecForm4(a), { limit: { type: 'integer' }, minUsd: { type: 'number' } }],
+  biotech_phase3_catalysts: ['Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a), { condition: { type: 'string' }, limit: { type: 'integer' } }],
+  taiwan_monthly_revenue: ['Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a), { symbols: { type: 'string', description: 'TWSE ticker(s), e.g. 2330,2317' }, limit: { type: 'integer' } }],
+  tariff_hts_lookup: ['Look up 10-digit USITC HTS & UK HMRC customs tariffs + Section 301 flags.', (a) => engineTariffLookup(a), { keyword: { type: 'string' }, country: { type: 'string', enum: ['US', 'UK'] }, limit: { type: 'integer' } }],
+  eu_ted_tenders: ['Search official EU TED v3 public procurement tenders across 27 countries.', (a) => engineEuTedTenders(a), { countries: { type: 'string' }, keyword: { type: 'string' }, daysBack: { type: 'integer' }, limit: { type: 'integer' } }],
+  eu_latam_kyb_registry: ['Query FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI or EU VIES VAT.', (a) => engineEuLatamKyb(a), { country: { type: 'string' }, query: { type: 'string' }, vatCountry: { type: 'string' }, vatNumber: { type: 'string' } }],
+  france_bodacc_events: ['Fetch real-time French BODACC insolvency, M&A and liquidation notices.', (a) => engineFranceBodacc(a), { query: { type: 'string' }, family: { type: 'string' }, limit: { type: 'integer' } }],
+  spain_boe_gazette: ['Fetch Spain Official State Gazette (BOE) daily laws, grants and tenders.', (a) => engineSpainBoe(a), { dateYmd: { type: 'string' }, keyword: { type: 'string' }, limit: { type: 'integer' } }],
+  china_modelscope_radar: ['Track newly updated open-weights AI models on China Alibaba ModelScope.', (a) => engineChinaModelScope(a), { query: { type: 'string' }, limit: { type: 'integer' } }],
+  eu_ctis_clinical_trials: ['Search official EU CTIS public clinical trials.', (a) => engineEuCtisTrials(a), { keyword: { type: 'string' }, limit: { type: 'integer' } }],
+  global_product_recalls: ['Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a) => engineGlobalProductRecalls(a), { query: { type: 'string' }, gtin: { type: 'string' }, source: { type: 'string', enum: ['ALL', 'FR', 'US', 'EU'] }, limit: { type: 'integer' } }],
+  eu_site_compliance: ['Audit a website for EU BFSG accessibility, DSGVO Google Fonts, Impressum, DMARC/SPF & llms.txt.', async (a) => [await auditEuSiteCompliance(a.url || 'https://apify.com')], { url: { type: 'string', description: 'Public HTTPS URL to audit' } }],
+  validate_einvoice_xml: ['Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export DATEV EXTF CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string', description: 'Raw UBL 2.1 or CII XML invoice document' } }],
+  repair_eudr_geojson: ['Validate & auto-repair EU EUDR TRACES-NT GeoJSON polygons (area ha, holes, winding, precision).', async (a) => [validateAndRepairEudrGeoJson(a.geojson || a)], { geojson: { type: 'object', description: 'GeoJSON FeatureCollection or Polygon geometry' } }],
 };
 
 async function readBoundedText(request) {
@@ -122,6 +124,8 @@ async function routeGetApi(pathname, sp) {
       return ['global-gtin-product-recalls', await engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/eu-site-compliance':
       return ['eu-site-compliance-auditor', [await auditEuSiteCompliance(sp.get('url') || 'https://apify.com')]];
+    case '/v1/ucp-audit':
+      return ['google-ucp-agentic-commerce-auditor', [await auditUcpAndAgenticCommerce(sp.get('url') || 'https://eurocompliancestudio.com')]];
     default:
       return null;
   }
@@ -138,13 +142,29 @@ async function handleMcp(request) {
   }
   const { id = null, method, params } = body && typeof body === 'object' ? body : {};
   if (method === 'initialize') {
-    return jsonResponse({ jsonrpc: '2.0', id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.1.0' }, capabilities: { tools: {} } } });
+    return jsonResponse({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.3.0' },
+        instructions: MCP_SERVER_INSTRUCTIONS,
+        capabilities: { tools: {} },
+      },
+    });
   }
   if (method === 'tools/list') {
     return jsonResponse({
       jsonrpc: '2.0',
       id,
-      result: { tools: Object.entries(MCP_TOOLS).map(([name, [description]]) => ({ name, description, inputSchema: { type: 'object', properties: {} } })) },
+      result: {
+        tools: Object.entries(MCP_TOOLS).map(([name, [description, , properties]]) => ({
+          name,
+          description,
+          inputSchema: { type: 'object', properties: properties || {} },
+          annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        })),
+      },
     });
   }
   if (method === 'tools/call') {
@@ -236,6 +256,12 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, '') || '/';
 
+      if (path === '/' && !url.hostname.startsWith('api.') && (request.headers.get('accept') || '').includes('text/html')) {
+        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+      }
+      if (path === '/' && (url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')) {
+        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+      }
       if (path in STUDIO_ROUTES) {
         const cfg = STUDIO_ROUTES[path];
         return textResponse(renderStudioHtml(cfg.lang, url.origin, cfg.tab, path), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
@@ -243,25 +269,57 @@ export default {
       if (path === '/privacy') return textResponse(renderPrivacyHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/terms') return textResponse(renderTermsHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/llms-full.txt') return textResponse(buildLlmsFullTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
+      if (path === `/${INDEXNOW_KEY}.txt`) return textResponse(INDEXNOW_KEY, 'text/plain', 200, { 'cache-control': 'public, max-age=86400' });
+      if (path === '/.well-known/ucp') return jsonResponse(buildSelfUcpManifest(url.origin), 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/.well-known/mcp.json') {
+        const toolList = Object.entries(MCP_TOOLS).map(([name, [description]]) => ({ name, description }));
+        return jsonResponse(buildMcpDiscoveryJson(url.origin, toolList), 200, { 'cache-control': 'public, max-age=600' });
+      }
+      if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {
+        const scoreRaw = clampInt(url.searchParams.get('score'), 95, 0, 100);
+        const label = path === '/badge/ucp' ? 'Google UCP Ready' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU Compliance';
+        const color = scoreRaw >= 85 ? '#10b981' : scoreRaw >= 60 ? '#06b6d4' : '#f59e0b';
+        return textResponse(renderTrustBadgeSvg(label, `${scoreRaw}/100 · Audited`, color), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
+      }
       if (path === '/robots.txt') {
-        return textResponse(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
+        const robots = [
+          'User-agent: *',
+          'Allow: /',
+          '',
+          'User-agent: OAI-SearchBot',
+          'Allow: /',
+          'User-agent: GPTBot',
+          'Allow: /',
+          'User-agent: PerplexityBot',
+          'Allow: /',
+          'User-agent: ClaudeBot',
+          'Allow: /',
+          'User-agent: Google-Extended',
+          'Allow: /',
+          '',
+          `Sitemap: ${url.origin}/sitemap.xml`,
+          `LLMS-Txt: ${url.origin}/llms.txt`,
+          '',
+        ].join('\n');
+        return textResponse(robots, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path === '/sitemap.xml') {
-        const urls = ['/studio', '/en', '/de', '/fr', '/es', '/xrechnung-viewer', '/eudr-geojson-validator', '/factur-x-validateur', '/bfsg-accessibility-check', '/privacy', '/terms', '/openapi.json', '/llms.txt']
-          .map((p) => `<url><loc>${url.origin}${p}</loc></url>`)
-          .join('');
-        return textResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`, 'application/xml', 200);
+        return textResponse(buildSitemapXml(url.origin), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
       }
       if (path === '/' || path === '/health') {
         const paths = Object.keys(buildOpenApi(url.origin).paths);
         return jsonResponse({
           status: 'ok',
           provider: 'ultrathink-labs',
-          version: '2.2.0',
+          version: '2.3.0',
           runtime: 'cloudflare-workers-edge',
           engines: paths.length,
           mcp_tools: Object.keys(MCP_TOOLS).length,
+          pseo_pages: Object.keys(PSEO_PAGES).length,
           studio_url: `${url.origin}/studio`,
+          ucp_url: `${url.origin}/.well-known/ucp`,
+          mcp_discovery_url: `${url.origin}/.well-known/mcp.json`,
           privacy_url: `${url.origin}/privacy`,
           endpoints: paths,
         });

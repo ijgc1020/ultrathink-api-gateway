@@ -1,6 +1,8 @@
 /** High-power adversarial regression suite for Ultrathink Edge Gateway v2.1 + EuroCompliance Studio. */
 import assert from 'node:assert/strict';
 import worker from './src/index.js';
+import { validateUcpManifestObject } from './src/engines_ucp.js';
+import { INDEXNOW_KEY, PSEO_PAGES } from './src/pseo_catalog.js';
 
 const BASE = 'https://ultrathink-api-gateway.ijgc1020pr.workers.dev';
 const OPEN_ENV = { GATEWAY_AUTH_MODE: 'open', CACHE_TTL_SEC: '0' };
@@ -11,19 +13,50 @@ async function call(path, init = {}, env = OPEN_ENV) {
   return worker.fetch(req, env, {});
 }
 
-// 1. Health, OpenAPI 3.1 (22 paths), and Legal/pSEO routes
+// 1. Health, OpenAPI 3.1 (23 paths), Root SEO HTML vs API JSON, Discovery manifests, Badges & all 24 pSEO routes
 const health = await (await call('/health')).json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.2.0');
-assert.equal(health.engines, 22);
-assert.equal(health.mcp_tools, 22);
+assert.equal(health.version, '2.3.0');
+assert.equal(health.engines, 23);
+assert.equal(health.mcp_tools, 23);
+assert.equal(health.pseo_pages, 24);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 22);
+assert.equal(oaPaths.length, 23);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
-for (const pseo of ['/xrechnung-viewer', '/eudr-geojson-validator', '/factur-x-validateur', '/bfsg-accessibility-check']) {
-  assert.equal((await call(pseo)).status, 200, `pSEO route failed: ${pseo}`);
+
+// Root domain HTML for eurocompliancestudio.com vs JSON for api.eurocompliancestudio.com
+const rootHtmlResp = await worker.fetch(new Request('https://eurocompliancestudio.com/', { headers: { accept: 'text/html' } }), OPEN_ENV, {});
+assert.equal(rootHtmlResp.status, 200);
+assert((rootHtmlResp.headers.get('content-type') || '').includes('text/html'));
+assert((await rootHtmlResp.text()).includes('EuroCompliance Studio'));
+const apiRootResp = await worker.fetch(new Request('https://api.eurocompliancestudio.com/'), OPEN_ENV, {});
+assert((apiRootResp.headers.get('content-type') || '').includes('application/json'));
+
+// Discovery files: /.well-known/ucp, /.well-known/mcp.json, /llms-full.txt, IndexNow key, Sitemap XML, SVG badges
+const selfUcp = await (await call('/.well-known/ucp')).json();
+assert.equal(validateUcpManifestObject(selfUcp).valid, true);
+assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
+const mcpDisc = await (await call('/.well-known/mcp.json')).json();
+assert.equal(mcpDisc.tool_count, 23);
+assert((await (await call('/llms-full.txt')).text()).includes('Google UCP'));
+assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
+const smXml = await (await call('/sitemap.xml')).text();
+assert((smXml.match(/<url>/g) || []).length >= 34, 'Sitemap must include >=34 canonical URLs');
+const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
+assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
+
+// Verify ALL 24 pSEO routes render unique titles, FAQPage JSON-LD, and valid inline JS
+const seenTitles = new Set();
+for (const slug of Object.keys(PSEO_PAGES)) {
+  const r = await call(slug);
+  assert.equal(r.status, 200, `pSEO route failed: ${slug}`);
+  const html = await r.text();
+  const tm = html.match(/<title>(.*?)<\/title>/);
+  assert(tm && !seenTitles.has(tm[1]), `Duplicate or missing title on ${slug}`);
+  seenTitles.add(tm[1]);
+  assert(html.includes('"@type":"FAQPage"'), `Missing FAQPage JSON-LD on ${slug}`);
 }
 
 // 2. Multilingual EuroCompliance Studio i18n + inline JS syntax compile check (anti-null-test!)
@@ -48,13 +81,21 @@ assert.equal((await call('/v1/taiwan-monthly-revenue', {}, ENFORCED_ENV)).status
 assert.equal((await call('/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }, ENFORCED_ENV)).status, 401);
 assert.equal((await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: '<x/>' }, ENFORCED_ENV)).status, 401);
 assert.equal((await call('/v1/taiwan-monthly-revenue', { headers: { 'x-api-key': 'wrong-key' } }, ENFORCED_ENV)).status, 401);
+const mcpInit = await (await call('/mcp', {
+  method: 'POST',
+  headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
+}, ENFORCED_ENV)).json();
+assert(mcpInit.result.instructions.includes('23 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
-assert.equal((await mcpListResp.json()).result.tools.length, 22);
+const mcpListJson = await mcpListResp.json();
+assert.equal(mcpListJson.result.tools.length, 23);
+assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
 assert.equal((await call('/mcp', { method: 'POST', body: '{bad-json' })).status, 400);
@@ -77,6 +118,8 @@ for (const badUrl of [
   assert.equal(rSite.data[0].blocked_ssrf, true, `SSRF not blocked on eu-site-compliance: ${badUrl}`);
   const rSeo = await (await call(`/v1/seo-geo-audit?urls=${encodeURIComponent(badUrl)}`)).json();
   assert.equal(rSeo.data[0].blocked_ssrf, true, `SSRF not blocked on seo-geo-audit: ${badUrl}`);
+  const rUcp = await (await call(`/v1/ucp-audit?url=${encodeURIComponent(badUrl)}`)).json();
+  assert.equal(rUcp.data[0].blocked_ssrf, true, `SSRF not blocked on ucp-audit: ${badUrl}`);
 }
 const rSubSsrf = await (await call(`/v1/substack-posts?publications=${encodeURIComponent('http://169.254.169.254/latest/meta-data/#')}`)).json();
 assert.equal(rSubSsrf.data[0].blocked_ssrf, true, 'Substack fragment SSRF not blocked');
@@ -187,5 +230,5 @@ const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).
 assert.equal(site.count, 1);
 
 console.log(
-  `PASS Edge Gateway v2.1 Adversarial Suite (21 endpoints, 22 MCP tools): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
+  `PASS Edge Gateway v2.3 100X Growth & UCP Suite (23 endpoints, 23 Google-Connected-Apps MCP tools, 24 pSEO pages): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, UCP_Self=VALID, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
 );

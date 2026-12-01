@@ -1,0 +1,257 @@
+/** Google Universal Commerce Protocol (UCP) /.well-known/ucp Validator, Generator, MCP Discovery & Embeddable SVG Trust Badges. */
+
+import { assertSafePublicHttpUrl, parseBlockedAiBots, safeFetchText } from './utils.js';
+
+const UCP_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UCP_FETCH_TIMEOUT_MS = 7000;
+const LATEST_UCP_VERSION = '2026-08-25';
+
+function escSvg(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Generate a standards-compliant /.well-known/ucp manifest template for any public domain. */
+export function generateUcpManifest(origin) {
+  const cleanOrigin = String(origin || 'https://example.com').replace(/\/+$/, '');
+  return {
+    ucp: {
+      version: LATEST_UCP_VERSION,
+      services: {
+        'dev.ucp.shopping': [
+          {
+            version: LATEST_UCP_VERSION,
+            spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/overview`,
+            transport: 'rest',
+            schema: `https://ucp.dev/${LATEST_UCP_VERSION}/services/shopping/rest.openapi.json`,
+            endpoint: `${cleanOrigin}/ucp`,
+          },
+        ],
+      },
+      capabilities: [
+        {
+          name: 'dev.ucp.shopping.checkout',
+          version: LATEST_UCP_VERSION,
+          schema: 'https://ucp.dev/schemas/shopping/checkout.json',
+        },
+        {
+          name: 'dev.ucp.shopping.fulfillment',
+          version: LATEST_UCP_VERSION,
+          extends: 'dev.ucp.shopping.checkout',
+          schema: 'https://ucp.dev/schemas/shopping/fulfillment.json',
+        },
+      ],
+    },
+    keys: [],
+  };
+}
+
+/** Build EuroCompliance Studio's own live /.well-known/ucp business discovery manifest. */
+export function buildSelfUcpManifest(origin) {
+  const cleanOrigin = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  return {
+    ucp: {
+      version: LATEST_UCP_VERSION,
+      services: {
+        'com.eurocompliancestudio.compliance': [
+          {
+            version: LATEST_UCP_VERSION,
+            spec: `${cleanOrigin}/openapi.json`,
+            transport: 'rest',
+            schema: `${cleanOrigin}/openapi.json`,
+            endpoint: cleanOrigin,
+          },
+          {
+            version: LATEST_UCP_VERSION,
+            spec: `${cleanOrigin}/llms-full.txt`,
+            transport: 'mcp',
+            schema: `${cleanOrigin}/.well-known/mcp.json`,
+            endpoint: `${cleanOrigin}/mcp`,
+          },
+        ],
+      },
+      capabilities: [
+        { name: 'com.eurocompliancestudio.compliance.einvoice_validate', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
+        { name: 'com.eurocompliancestudio.compliance.eudr_repair', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
+        { name: 'com.eurocompliancestudio.commerce.ucp_audit', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
+      ],
+    },
+    keys: [],
+  };
+}
+
+/** Build /.well-known/mcp.json discovery card for Google Connected Apps Platform & MCP registries. */
+export function buildMcpDiscoveryJson(origin, tools) {
+  const cleanOrigin = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  return {
+    schema_version: '2026-01',
+    name: 'Ultrathink Labs — EuroCompliance & Global Edge MCP',
+    description:
+      'Stateless zero-storage EU compliance (XRechnung/Factur-X EN 16931, EUDR GeoJSON, BFSG/DSGVO), Google UCP & GEO auditor, and 20+ pure-HTTP cross-nation government & market data APIs.',
+    endpoint: `${cleanOrigin}/mcp`,
+    transport: 'streamable-http-jsonrpc',
+    openapi_url: `${cleanOrigin}/openapi.json`,
+    llms_txt_url: `${cleanOrigin}/llms.txt`,
+    ucp_url: `${cleanOrigin}/.well-known/ucp`,
+    privacy_policy_url: `${cleanOrigin}/privacy`,
+    terms_url: `${cleanOrigin}/terms`,
+    authentication: { type: 'none_or_api_key', pro_checkout: 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN' },
+    tool_count: tools.length,
+    tools: tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true })),
+  };
+}
+
+/** Validate a parsed /.well-known/ucp JSON manifest against the UCP 2026 specification. */
+export function validateUcpManifestObject(doc) {
+  const errors = [];
+  const warnings = [];
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['UCP manifest must be a JSON object'], warnings };
+  }
+  const ucp = doc.ucp;
+  if (!ucp || typeof ucp !== 'object') {
+    errors.push('Missing required root "ucp" object.');
+    return { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors, warnings };
+  }
+  const version = String(ucp.version || '');
+  if (!UCP_VERSION_RE.test(version)) {
+    errors.push('Missing or invalid "ucp.version" (expected YYYY-MM-DD, e.g. 2026-08-25).');
+  }
+  const transports = new Set();
+  const services = ucp.services;
+  if (!services || typeof services !== 'object' || Object.keys(services).length === 0) {
+    errors.push('Missing "ucp.services" registry with at least one service namespace.');
+  } else {
+    for (const [ns, entries] of Object.entries(services)) {
+      if (!ns.includes('.')) warnings.push(`Service namespace "${ns}" should use reverse-domain naming (e.g. dev.ucp.shopping).`);
+      const list = Array.isArray(entries) ? entries : [entries];
+      for (const s of list) {
+        if (s?.transport) transports.add(String(s.transport).toLowerCase());
+        if (s?.endpoint && !String(s.endpoint).startsWith('https://')) {
+          errors.push(`Service "${ns}" endpoint must use HTTPS.`);
+        }
+      }
+    }
+  }
+  const rawCaps = Array.isArray(ucp.capabilities) ? ucp.capabilities : [];
+  const capabilities = rawCaps.map((c) => String(c?.name || c || '')).filter(Boolean);
+  if (!capabilities.length) {
+    warnings.push('No capabilities declared in "ucp.capabilities" (e.g. dev.ucp.shopping.checkout).');
+  }
+  const keys = Array.isArray(doc.keys) ? doc.keys : Array.isArray(doc.signing_keys) ? doc.signing_keys : [];
+  if (!keys.length) {
+    warnings.push('No public JWK keys found in root "keys" array (recommended for signed UCP webhooks/orders).');
+  }
+  return {
+    valid: errors.length === 0,
+    version,
+    transports: [...transports],
+    capabilities,
+    key_count: keys.length,
+    errors,
+    warnings,
+  };
+}
+
+/** Live SSRF-safe audit of Google UCP (/.well-known/ucp), /llms.txt, and AI shopping bot crawl rules. */
+export async function auditUcpAndAgenticCommerce(rawUrl) {
+  let parsed;
+  try {
+    parsed = assertSafePublicHttpUrl(rawUrl);
+  } catch (err) {
+    return {
+      url: String(rawUrl || ''),
+      blocked_ssrf: true,
+      http_status: 400,
+      error: err.message,
+      agentic_commerce_score: 0,
+      has_ucp_manifest: false,
+      ucp_valid: false,
+      has_llms_txt: false,
+      blocked_ai_bots: [],
+      issues: [err.message],
+    };
+  }
+  const origin = parsed.origin;
+  const domain = parsed.hostname.replace(/^www\./i, '');
+  const [ucpResp, llmsResp, robResp] = await Promise.all([
+    safeFetchText(`${origin}/.well-known/ucp`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, headers: { accept: 'application/json' } }),
+    safeFetchText(`${origin}/llms.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS }),
+    safeFetchText(`${origin}/robots.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS }),
+  ]);
+
+  let hasUcp = false;
+  let ucpValidation = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['No /.well-known/ucp manifest found (HTTP ' + (ucpResp.status || 0) + ').'], warnings: [] };
+  if (ucpResp.ok && ucpResp.text.trim().startsWith('{')) {
+    try {
+      const json = JSON.parse(ucpResp.text);
+      hasUcp = true;
+      ucpValidation = validateUcpManifestObject(json);
+    } catch {
+      ucpValidation = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['/.well-known/ucp returned invalid JSON.'], warnings: [] };
+    }
+  }
+
+  const hasLlmsTxt = llmsResp.ok && llmsResp.text.trim().length > 20 && !/<html/i.test(llmsResp.text.slice(0, 200));
+  const blockedAiBots = robResp.ok ? parseBlockedAiBots(robResp.text) : [];
+  const httpsOk = parsed.protocol === 'https:';
+
+  let score = 15;
+  if (httpsOk) score += 10;
+  if (hasUcp) score += 25;
+  if (ucpValidation.valid) score += 15;
+  if (ucpValidation.key_count > 0) score += 5;
+  if (hasLlmsTxt) score += 20;
+  if (blockedAiBots.length === 0) score += 10;
+  else score -= Math.min(20, blockedAiBots.length * 7);
+
+  const issues = [...ucpValidation.errors, ...ucpValidation.warnings];
+  if (!hasLlmsTxt) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
+  if (blockedAiBots.length) issues.push(`robots.txt blocks AI shopping crawlers: ${blockedAiBots.join(', ')}.`);
+
+  return {
+    url: origin,
+    domain,
+    http_status: ucpResp.status || 0,
+    agentic_commerce_score: Math.max(0, Math.min(100, score)),
+    has_ucp_manifest: hasUcp,
+    ucp_valid: ucpValidation.valid,
+    ucp_version: ucpValidation.version,
+    ucp_transports: ucpValidation.transports,
+    ucp_capabilities: ucpValidation.capabilities,
+    ucp_signing_keys_count: ucpValidation.key_count,
+    has_llms_txt: hasLlmsTxt,
+    blocked_ai_bots: blockedAiBots,
+    issues,
+    generated_ucp_manifest: generateUcpManifest(origin),
+    embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${Math.max(0, Math.min(100, score))})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
+  };
+}
+
+/** Render a crisp shields-style dynamic SVG trust badge for GitHub READMEs & footers (compounding backlinks). */
+export function renderTrustBadgeSvg(label, value, colorHex = '#06b6d4') {
+  const safeLabel = escSvg(String(label || 'EuroCompliance').slice(0, 36));
+  const safeValue = escSvg(String(value || 'Verified').slice(0, 32));
+  const safeColor = /^#[0-9a-f]{6}$/i.test(colorHex) ? colorHex : '#06b6d4';
+  const leftW = Math.max(76, safeLabel.length * 6.8 + 16);
+  const rightW = Math.max(66, safeValue.length * 6.8 + 16);
+  const totalW = Math.round(leftW + rightW);
+  const lx = Math.round(leftW / 2);
+  const rx = Math.round(leftW + rightW / 2);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="22" role="img" aria-label="${safeLabel}: ${safeValue}">
+  <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-opacity=".18"/></linearGradient>
+  <clipPath id="r"><rect width="${totalW}" height="22" rx="4" fill="#fff"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="${Math.round(leftW)}" height="22" fill="#0f172a"/>
+    <rect x="${Math.round(leftW)}" width="${Math.round(rightW)}" height="22" fill="${safeColor}"/>
+    <rect width="${totalW}" height="22" fill="url(#s)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="700">
+    <text x="${lx}" y="15">${safeLabel}</text>
+    <text x="${rx}" y="15">${safeValue}</text>
+  </g>
+</svg>`;
+}

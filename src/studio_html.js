@@ -1,5 +1,7 @@
 /** Flagship $0 4-Language Interactive Web Micro-SaaS: EuroCompliance Studio (Zero External CDNs, Instant First Paint). */
 
+import { buildFaqJsonLd, PSEO_PAGES, renderPseoFooterContent } from './pseo_catalog.js';
+
 const POLAR_ORG_ID = 'd1311f3b-3542-4483-b818-5d4000b4c06f';
 const POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
 const RAPIDAPI_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api';
@@ -15,7 +17,8 @@ const I18N = {
     t1: 'E-Rechnung / Factur-X',
     t2: 'EUDR Polygon Medic',
     t3: 'BFSG / DSGVO / GEO Audit',
-    t4: '21 Global Data APIs',
+    t4: 'Google UCP & /llms.txt',
+    t5: '23 Edge APIs & MCP',
     privacy: 'Zero Server Storage · Stateless Edge Processing · DSGVO & § 203 StGB Safe · Ultrathink Labs',
     proBtn: 'Unlock Pro Key ($9/mo)',
   },
@@ -28,7 +31,8 @@ const I18N = {
     t1: 'E-Rechnung / ZUGFeRD',
     t2: 'EUDR GeoJSON-Reparatur',
     t3: 'BFSG / DSGVO / Impressum',
-    t4: '21 Globale Daten-APIs',
+    t4: 'Google UCP & /llms.txt',
+    t5: '23 Edge-APIs & MCP',
     privacy: 'Keine Datei-Speicherung · Zustandslose Prüfung · DSGVO & § 203 StGB konform',
     proBtn: 'Pro-Lizenz freischalten ($9/Mt.)',
   },
@@ -41,7 +45,8 @@ const I18N = {
     t1: 'Factur-X / XRechnung',
     t2: 'RDUE GeoJSON Medic',
     t3: 'Audit EAA / RGPD / GEO',
-    t4: '21 APIs Données Mondiales',
+    t4: 'Google UCP & /llms.txt',
+    t5: '23 APIs Edge & MCP',
     privacy: 'Zéro stockage serveur · Traitement sans état · Conforme RGPD',
     proBtn: 'Activer la licence Pro ($9/mois)',
   },
@@ -54,7 +59,8 @@ const I18N = {
     t1: 'Factura XML EN 16931',
     t2: 'EUDR GeoJSON Medic',
     t3: 'Auditoría EAA / RGPD / GEO',
-    t4: '21 APIs Globales',
+    t4: 'Google UCP y /llms.txt',
+    t5: '23 APIs Edge y MCP',
     privacy: 'Sin almacenamiento en servidor · Procesamiento sin estado · Privacidad por diseño',
     proBtn: 'Activar Licencia Pro ($9/mes)',
   },
@@ -63,35 +69,44 @@ const I18N = {
 /** Render localized EuroCompliance Studio HTML with inline CSS/JS (zero external CDNs, instant first paint). */
 export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') {
   const c = I18N[langKey] || I18N.en;
-  const canonical = reqPath && reqPath !== '/studio' ? `${origin}${reqPath}` : `${origin}/${c.lang}`;
+  const pseo = PSEO_PAGES[reqPath] || null;
+  const pageTitle = pseo?.title || c.title;
+  const pageDesc = pseo?.desc || c.desc;
+  const pageH1 = pseo?.h1 || c.h1;
+  const canonical = reqPath === '/' ? `${origin}/` : reqPath && reqPath !== '/studio' ? `${origin}${reqPath}` : `${origin}/${c.lang}`;
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
-    name: 'EuroCompliance Studio by Ultrathink Labs',
+    name: pseo ? pageH1 : 'EuroCompliance Studio by Ultrathink Labs',
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Web',
     url: canonical,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-    description: c.desc,
+    description: pageDesc,
   });
+  const faqJsonLd = buildFaqJsonLd(pseo?.faqs);
 
   return `<!doctype html>
 <html lang="${c.lang}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${c.title}</title>
-  <meta name="description" content="${c.desc}" />
+  <title>${pageTitle}</title>
+  <meta name="description" content="${pageDesc}" />
   <link rel="canonical" href="${canonical}" />
   <link rel="alternate" hreflang="en" href="${origin}/en" />
   <link rel="alternate" hreflang="de" href="${origin}/de" />
   <link rel="alternate" hreflang="fr" href="${origin}/fr" />
   <link rel="alternate" hreflang="es" href="${origin}/es" />
-  <link rel="alternate" hreflang="x-default" href="${origin}/studio" />
-  <meta property="og:title" content="${c.title}" />
-  <meta property="og:description" content="${c.desc}" />
+  <link rel="alternate" hreflang="x-default" href="${origin}/" />
+  <meta property="og:title" content="${pageTitle}" />
+  <meta property="og:description" content="${pageDesc}" />
+  <meta property="og:url" content="${canonical}" />
   <meta property="og:type" content="website" />
-  <script type="application/ld+json">${jsonLd}</script>
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${pageTitle}" />
+  <meta name="twitter:description" content="${pageDesc}" />
+  <script type="application/ld+json">${jsonLd}</script>${faqJsonLd}
   <style>
     :root{--bg:#070d1a;--card:#0f172a;--line:#1e293b;--fg:#f8fafc;--mut:#94a3b8;--acc:#06b6d4;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;}
     *{box-sizing:border-box} body{margin:0;background:radial-gradient(circle at top right,#0f2942 0%,var(--bg) 52%);color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh}
@@ -136,7 +151,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   <header>
     <div>
       <div class="brand">ULTRATHINK LABS · EDGE COMPLIANCE</div>
-      <h1>${c.h1}</h1>
+      <h1>${pageH1}</h1>
       <p class="sub">${c.sub}</p>
       <div class="pill">✓ ${c.privacy}</div>
     </div>
@@ -155,6 +170,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
     <button class="tab ${initialTab === 2 ? 'active' : ''}" onclick="showTab(2,this)">2. ${c.t2}</button>
     <button class="tab ${initialTab === 3 ? 'active' : ''}" onclick="showTab(3,this)">3. ${c.t3}</button>
     <button class="tab ${initialTab === 4 ? 'active' : ''}" onclick="showTab(4,this)">4. ${c.t4}</button>
+    <button class="tab ${initialTab === 5 ? 'active' : ''}" onclick="showTab(5,this)">5. ${c.t5}</button>
   </nav>
 
   <!-- TAB 1: E-RECHNUNG / FACTUR-X -->
@@ -223,11 +239,23 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
     <div id="siteOut" class="box">Enter any EU, German, or global domain to scan live across 4 statutory &amp; AI-search compliance pillars.</div>
   </section>
 
-  <!-- TAB 4: 21 GLOBAL EDGE APIS -->
-  <section id="p4" class="panel">
-    <strong>21 Live Cross-Nation Pure-HTTP Edge Endpoints + 22 Remote MCP Tools (<code>POST /mcp</code>)</strong>
+  <!-- TAB 4: GOOGLE UCP (/.well-known/ucp) & AI SHOPPING GEO -->
+  <section id="p4" class="panel ${initialTab === 4 ? 'active' : ''}">
+    <strong>Google Universal Commerce Protocol (<code>/.well-known/ucp</code>) + <code>/llms.txt</code> + AI Bot Validator</strong>
+    <div class="row">
+      <input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="max-width:420px" />
+      <button class="pri" onclick="runUcpAudit()">Audit Google UCP &amp; GEO</button>
+      <button class="ok" onclick="downloadUcpJson()">Download /.well-known/ucp</button>
+    </div>
+    <div id="ucpOut" class="box">Enter any ecommerce or SaaS domain to audit <code>/.well-known/ucp</code> (Google AI Mode &amp; Gemini Shopping), <code>/llms.txt</code>, and AI bot rules (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) — plus generate a copy-paste UCP manifest &amp; trust badge.</div>
+  </section>
+
+  <!-- TAB 5: 23 GLOBAL EDGE APIS & REMOTE MCP -->
+  <section id="p5" class="panel ${initialTab === 5 ? 'active' : ''}">
+    <strong>23 Live Cross-Nation Pure-HTTP Edge Endpoints + 23 Google Connected Apps Ready MCP Tools (<code>POST /mcp</code>)</strong>
     <p style="color:var(--mut);font-size:12px">Click any live endpoint to inspect real-time JSON straight from Cloudflare's global edge:</p>
     <div class="row">
+      <a class="btn pri" href="/v1/ucp-audit?url=https://eurocompliancestudio.com" target="_blank">Google UCP Audit API</a>
       <a class="btn pri" href="/v1/taiwan-monthly-revenue?symbols=2330,2317,2454,2382,6669" target="_blank">Taiwan Semi Monthly Rev (TSMC)</a>
       <a class="btn" href="/v1/tariff-hts-lookup?keyword=laptop&country=US" target="_blank">USITC 10-Digit HTS Tariff</a>
       <a class="btn" href="/v1/eu-ted-tenders?countries=DEU,FRA&limit=5" target="_blank">EU TED v3 Tenders</a>
@@ -238,9 +266,14 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
       <a class="btn" href="/v1/china-modelscope-radar?limit=5" target="_blank">China ModelScope AI Radar</a>
       <a class="btn" href="/v1/eu-ctis-trials?keyword=oncology&limit=5" target="_blank">EU CTIS Clinical Trials</a>
       <a class="btn" href="/v1/global-recalls?source=ALL&limit=6" target="_blank">Global GTIN Product Recalls</a>
+      <a class="btn ok" href="/.well-known/ucp" target="_blank">/.well-known/ucp</a>
+      <a class="btn ok" href="/.well-known/mcp.json" target="_blank">/.well-known/mcp.json</a>
       <a class="btn ok" href="/openapi.json" target="_blank">OpenAPI 3.1 Spec</a>
+      <a class="btn" href="https://app.eurocompliancestudio.com/app" target="_blank" rel="noopener">Shopify GEO &amp; Recall Shield</a>
     </div>
   </section>
+
+  ${renderPseoFooterContent(pseo, origin, reqPath)}
 
   <section class="probar">
     <div>
@@ -255,13 +288,13 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
-    <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON tools; not legal advice.</div>
+    <div>Ultrathink Labs · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/mcp.json">/.well-known/mcp.json</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
+    <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON/UCP tools; not legal advice.</div>
   </footer>
 </div>
 
 <script>
-let lastDatev='', lastGeo=null, lastAudit=null;
+let lastDatev='', lastGeo=null, lastAudit=null, lastUcp=null;
 function esc(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function dlBlob(content,mime,filename){
   const u=URL.createObjectURL(new Blob([content],{type:mime}));
@@ -395,6 +428,30 @@ function copyAuditMd(){
   if(!lastAudit)return alert('Run a scan first.');
   navigator.clipboard.writeText('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+(lastAudit.findings||[]).map(f=>'- '+f).join('\\n'));
 }
+async function runUcpAudit(){
+  const u=document.getElementById('ucpUrl').value.trim();
+  if(!u)return;
+  document.getElementById('ucpOut').textContent='Auditing /.well-known/ucp, /llms.txt & AI crawler rules...';
+  const r=await fetch('/v1/ucp-audit?url='+encodeURIComponent(u));
+  const d=(await r.json()).data?.[0];
+  lastUcp=d;
+  if(!d){document.getElementById('ucpOut').textContent='UCP audit failed.';return;}
+  const sc=Number(d.agentic_commerce_score)||0;
+  document.getElementById('ucpOut').innerHTML=\`
+    <div class="kpi">
+      <div class="k"><b class="\${sc>=80?'good':sc>=50?'warn':'err'}">\${sc}/100</b><span>Agentic Commerce Score</span></div>
+      <div class="k"><b class="\${d.ucp_valid?'good':'warn'}">\${d.ucp_valid?'VALID':(d.has_ucp_manifest?'INVALID':'MISSING')}</b><span>/.well-known/ucp</span></div>
+      <div class="k"><b class="\${d.has_llms_txt?'good':'warn'}">\${d.has_llms_txt?'FOUND':'MISSING'}</b><span>/llms.txt</span></div>
+    </div>
+    <div style="font-size:12px"><b>UCP Version:</b> \${esc(d.ucp_version||'—')} · <b>Transports:</b> \${esc((d.ucp_transports||[]).join(', ')||'—')} · <b>Blocked AI Bots:</b> \${esc((d.blocked_ai_bots||[]).join(', ')||'None')}</div>
+    \${(d.issues||[]).length?'<ul class="warn">'+d.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p class="good">✓ Full Google UCP + AI Search GEO readiness verified!</p>'}
+    <div style="margin-top:8px"><strong style="font-size:12px;color:#34d399">Embeddable Badge Markdown:</strong><input type="text" readonly value="\${esc(d.embed_badge_markdown||'')}" onclick="this.select()" style="margin-top:4px;font-size:11px" /></div>
+    <pre style="font-size:11px;overflow:auto;max-height:180px;color:#7dd3fc;margin-top:8px">\${esc(JSON.stringify(d.generated_ucp_manifest||{},null,2))}</pre>\`;
+}
+function downloadUcpJson(){
+  if(!lastUcp?.generated_ucp_manifest)return alert('Run a UCP audit first.');
+  dlBlob(JSON.stringify(lastUcp.generated_ucp_manifest,null,2),'application/json','ucp');
+}
 async function runBatch(mode){
   const inp=document.getElementById(mode==='einvoice'?'xmlBatch':'geoBatch');
   const outEl=document.getElementById(mode==='einvoice'?'einvoiceOut':'eudrOut');
@@ -433,18 +490,26 @@ if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').text
 export function renderLlmsTxt(origin) {
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC/llms.txt scanner) and 21 sub-second pure-HTTP global data APIs + 22 Remote MCP tools.
+> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC scanner), Google Universal Commerce Protocol (UCP /.well-known/ucp) validator, and 23 Remote MCP tools.
 
-## Interactive Web Tools (Zero Upload)
-- [EuroCompliance Studio (English)](${origin}/en)
-- [EuroCompliance Studio (Deutsch — E-Rechnung & BFSG)](${origin}/de)
-- [EuroCompliance Studio (Français — Factur-X & RDUE)](${origin}/fr)
-- [EuroCompliance Studio (Español — EUDR TRACES & EN 16931)](${origin}/es)
+## Interactive Web Tools (Zero Upload · EN / DE / FR / ES)
+- [EuroCompliance Studio Home](${origin}/)
+- [Google UCP (/.well-known/ucp) Validator & Generator](${origin}/ucp-validator)
+- [Free /llms.txt & AI Bot Checker](${origin}/llms-txt-generator)
+- [XRechnung 3.0.2 & ZUGFeRD Viewer (DE)](${origin}/xrechnung-viewer)
+- [Factur-X Validateur EN 16931 (FR)](${origin}/factur-x-validateur)
+- [EUDR TRACES-NT GeoJSON Auto-Repairer](${origin}/eudr-geojson-validator)
+- [BFSG & DSGVO Website Scanner (DE)](${origin}/bfsg-accessibility-check)
+- [EU GPSR & US CPSC Product Recall GTIN Checker](${origin}/gpsr-recall-checker)
+- [23 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 
-## Machine-Readable APIs & MCP
+## Machine-Readable APIs, UCP & MCP
+- [Complete AI Reference (/llms-full.txt)](${origin}/llms-full.txt)
+- [Google UCP Business Profile](${origin}/.well-known/ucp)
+- [MCP Discovery Manifest](${origin}/.well-known/mcp.json)
 - [OpenAPI 3.1 Specification](${origin}/openapi.json)
-- [Health & Endpoint Index](${origin}/health)
 - Streamable JSON-RPC 2.0 Remote MCP: \`POST ${origin}/mcp\`
+- Shopify App (GEO & Recall Shield): https://app.eurocompliancestudio.com/app
 - RapidAPI Hub: ${RAPIDAPI_URL}
 - Apify Store: ${APIFY_URL}
 - Pro License Checkout (Polar.sh): ${POLAR_CHECKOUT_URL}
