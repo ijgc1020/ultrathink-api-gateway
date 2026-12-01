@@ -9,27 +9,27 @@ const I18N = {
   en: {
     lang: 'en',
     title: 'EuroCompliance Studio — Free XRechnung / Factur-X Viewer, EUDR GeoJSON Medic & EU BFSG/DSGVO Scanner',
-    desc: 'Zero-upload EU compliance toolkit: validate & view XRechnung 3.0.2 / Factur-X e-invoices with DATEV CSV & EPC GiroCode, auto-repair EUDR TRACES GeoJSON polygons, and audit BFSG/DSGVO/DMARC/llms.txt.',
+    desc: 'Stateless zero-storage EU compliance toolkit: validate & view XRechnung 3.0.2 / Factur-X e-invoices with DATEV CSV & EPC GiroCode, auto-repair EUDR TRACES GeoJSON polygons, and audit BFSG/DSGVO/DMARC/llms.txt.',
     h1: 'EuroCompliance Studio',
-    sub: 'Instant, zero-upload EU statutory compliance toolkit for the Dec 2026 EUDR & Jan 2027 E-Rechnung mandates.',
+    sub: 'Instant, zero-storage EU statutory compliance toolkit for the Dec 2026 EUDR & Jan 2027 E-Rechnung mandates.',
     t1: 'E-Rechnung / Factur-X',
     t2: 'EUDR Polygon Medic',
     t3: 'BFSG / DSGVO / GEO Audit',
-    t4: '20 Global Data APIs',
-    privacy: 'Zero Server Storage · DSGVO & § 203 StGB Safe · Powered by Ultrathink Labs',
+    t4: '21 Global Data APIs',
+    privacy: 'Zero Server Storage · Stateless Edge Processing · DSGVO & § 203 StGB Safe · Ultrathink Labs',
     proBtn: 'Unlock Pro Key ($9/mo)',
   },
   de: {
     lang: 'de',
     title: 'EuroCompliance Studio — Kostenloser XRechnung & ZUGFeRD Prüfer, DATEV EXTF Export, EUDR GeoJSON & BFSG-Check',
-    desc: 'DSGVO-konformer E-Rechnung Viewer & Prüfer (EN 16931 / BR-DE-15 / DATEV Buchungsstapel EXTF / GiroCode), EUDR TRACES GeoJSON Reparatur & BFSG/DSGVO/Google-Fonts Website-Check.',
+    desc: 'DSGVO-konformer E-Rechnung Viewer & Prüfer ohne Speicherung (EN 16931 / BR-DE-15 / DATEV Buchungsstapel EXTF / GiroCode), EUDR TRACES GeoJSON Reparatur & BFSG/DSGVO/Google-Fonts Website-Check.',
     h1: 'EuroCompliance Studio (DE)',
     sub: 'Sofort-Prüfung ohne Dokumenten-Speicherung für die E-Rechnungspflicht (1. Jan. 2027), EUDR (30. Dez. 2026) & BFSG.',
     t1: 'E-Rechnung / ZUGFeRD',
     t2: 'EUDR GeoJSON-Reparatur',
     t3: 'BFSG / DSGVO / Impressum',
-    t4: '20 Globale Daten-APIs',
-    privacy: 'Keine Datei-Speicherung · DSGVO & § 203 StGB konform · Ultrathink Labs',
+    t4: '21 Globale Daten-APIs',
+    privacy: 'Keine Datei-Speicherung · Zustandslose Prüfung · DSGVO & § 203 StGB konform',
     proBtn: 'Pro-Lizenz freischalten ($9/Mt.)',
   },
   fr: {
@@ -41,8 +41,8 @@ const I18N = {
     t1: 'Factur-X / XRechnung',
     t2: 'RDUE GeoJSON Medic',
     t3: 'Audit EAA / RGPD / GEO',
-    t4: '20 APIs Données Mondiales',
-    privacy: 'Zéro stockage serveur · Conforme RGPD · Ultrathink Labs',
+    t4: '21 APIs Données Mondiales',
+    privacy: 'Zéro stockage serveur · Traitement sans état · Conforme RGPD',
     proBtn: 'Activer la licence Pro ($9/mois)',
   },
   es: {
@@ -54,8 +54,8 @@ const I18N = {
     t1: 'Factura XML EN 16931',
     t2: 'EUDR GeoJSON Medic',
     t3: 'Auditoría EAA / RGPD / GEO',
-    t4: '20 APIs Globales',
-    privacy: 'Sin almacenamiento en servidor · Privacidad por diseño · Ultrathink Labs',
+    t4: '21 APIs Globales',
+    privacy: 'Sin almacenamiento en servidor · Procesamiento sin estado · Privacidad por diseño',
     proBtn: 'Activar Licencia Pro ($9/mes)',
   },
 };
@@ -215,9 +215,9 @@ export function renderStudioHtml(langKey, origin) {
     <div id="siteOut" class="box">Enter any EU, German, or global domain to scan live across 4 statutory &amp; AI-search compliance pillars.</div>
   </section>
 
-  <!-- TAB 4: 20 GLOBAL EDGE APIS -->
+  <!-- TAB 4: 21 GLOBAL EDGE APIS -->
   <section id="p4" class="panel">
-    <strong>20 Live Cross-Nation Pure-HTTP Edge Endpoints + Remote MCP Server (<code>POST /mcp</code>)</strong>
+    <strong>21 Live Cross-Nation Pure-HTTP Edge Endpoints + 22 Remote MCP Tools (<code>POST /mcp</code>)</strong>
     <p style="color:var(--mut);font-size:12px">Click any live endpoint to inspect real-time JSON straight from Cloudflare's global edge:</p>
     <div class="row">
       <a class="btn pri" href="/v1/taiwan-monthly-revenue?symbols=2330,2317,2454,2382,6669" target="_blank">Taiwan Semi Monthly Rev (TSMC)</a>
@@ -237,7 +237,7 @@ export function renderStudioHtml(langKey, origin) {
   <section class="probar">
     <div>
       <strong>Pro License Key (Polar.sh)</strong> <span id="proBadge" style="color:#34d399;font-weight:800"></span>
-      <div style="font-size:12px;color:var(--mut)">Unlock unlimited batch exports, white-label agency compliance PDFs &amp; commercial API keys.</div>
+      <div style="font-size:12px;color:var(--mut)">Unlocks Chrome GEO Auditor Pro + multi-file batch DATEV exports &amp; authenticated API key access.</div>
     </div>
     <div class="row" style="margin:0">
       <input id="polarKey" type="text" placeholder="UTGEO-XXXX-XXXX..." />
@@ -254,6 +254,12 @@ export function renderStudioHtml(langKey, origin) {
 
 <script>
 let lastDatev='', lastGeo=null, lastAudit=null;
+function esc(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function dlBlob(content,mime,filename){
+  const u=URL.createObjectURL(new Blob([content],{type:mime}));
+  const a=document.createElement('a');a.href=u;a.download=filename;a.click();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);
+}
 function showTab(n,btn){
   document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('active',i===n-1));
   document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
@@ -303,24 +309,25 @@ async function runEinvoice(){
   if(!d){document.getElementById('einvoiceOut').textContent='Validation failed.';return;}
   lastDatev=d.datev_extf_csv||'';
   const inv=d.invoice||{};
+  const grossDisp=typeof inv.gross_total==='number'?inv.gross_total.toFixed(2):'0.00';
   document.getElementById('einvoiceOut').innerHTML=\`
     <div class="kpi">
-      <div class="k"><b class="\${d.valid?'good':'err'}">\${d.valid?'PASS':'FAIL'}</b><span>\${d.profile_detected}</span></div>
-      <div class="k"><b>\${inv.gross_total?.toFixed(2)||0} \${inv.currency||'EUR'}</b><span>Gross Payable</span></div>
-      <div class="k"><b>\${d.error_count} err / \${d.warning_count} warn</b><span>EN 16931 / BR-DE</span></div>
+      <div class="k"><b class="\${d.valid?'good':'err'}">\${d.valid?'PASS':'FAIL'}</b><span>\${esc(d.profile_detected)}</span></div>
+      <div class="k"><b>\${esc(grossDisp)} \${esc(inv.currency||'—')}</b><span>Gross Payable</span></div>
+      <div class="k"><b>\${Number(d.error_count)||0} err / \${Number(d.warning_count)||0} warn</b><span>EN 16931 / BR-DE</span></div>
     </div>
-    <div><b>Invoice:</b> \${inv.invoice_number} · <b>Date:</b> \${inv.issue_date} · <b>Leitweg-ID:</b> \${inv.buyer_reference||'—'}</div>
-    <div><b>Seller:</b> \${inv.seller_name} (\${inv.seller_vat||'—'}) → <b>Buyer:</b> \${inv.buyer_name}</div>
-    <div><b>Net:</b> \${inv.net_total} + <b>Tax:</b> \${inv.tax_total} = <b>\${inv.gross_total} \${inv.currency}</b> · <b>IBAN:</b> \${inv.iban||'—'}</div>
-    \${d.errors.length?'<ul class="err">'+d.errors.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'<p class="good">✓ Zero EN 16931 / XRechnung errors.</p>'}
-    \${d.warnings.length?'<ul class="warn">'+d.warnings.map(x=>'<li>'+x+'</li>').join('')+'</ul>':''}
-    \${d.epc_girocode_payload?'<pre style="font-size:11px;overflow:auto;color:#7dd3fc">EPC SEPA GiroCode:\\n'+d.epc_girocode_payload+'</pre>':''}\`;
+    <div><b>Invoice:</b> \${esc(inv.invoice_number||'—')} · <b>Date:</b> \${esc(inv.issue_date||'—')} · <b>Leitweg-ID:</b> \${esc(inv.buyer_reference||'—')}</div>
+    <div><b>Seller:</b> \${esc(inv.seller_name||'—')} (\${esc(inv.seller_vat||'—')}) → <b>Buyer:</b> \${esc(inv.buyer_name||'—')}</div>
+    <div><b>Net:</b> \${esc(inv.net_total)} + <b>Tax:</b> \${esc(inv.tax_total)} = <b>\${esc(inv.gross_total)} \${esc(inv.currency)}</b> · <b>IBAN:</b> \${esc(inv.iban||'—')}</div>
+    \${(d.errors||[]).length?'<ul class="err">'+d.errors.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p class="good">✓ Zero EN 16931 / XRechnung errors.</p>'}
+    \${(d.warnings||[]).length?'<ul class="warn">'+d.warnings.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''}
+    \${d.epc_girocode_payload?'<pre style="font-size:11px;overflow:auto;color:#7dd3fc">EPC SEPA GiroCode:\\n'+esc(d.epc_girocode_payload)+'</pre>':''}\`;
 }
 function downloadDatev(){
   if(!lastDatev)return alert('Validate an invoice first.');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lastDatev],{type:'text/csv'}));a.download='EXTF_Buchungsstapel.csv';a.click();
+  dlBlob(lastDatev,'text/csv','EXTF_Buchungsstapel.csv');
 }
-function genQuickUbl(){loadSampleXml();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([document.getElementById('xmlIn').value],{type:'application/xml'}));a.download='XRechnung_3.0.2_Sample.xml';a.click();}
+function genQuickUbl(){loadSampleXml();dlBlob(document.getElementById('xmlIn').value,'application/xml','XRechnung_3.0.2_Sample.xml');}
 async function runEudr(){
   if(!document.getElementById('geoIn').value.trim())loadBrokenGeo();
   const r=await fetch('/v1/compliance-validate?mode=eudr',{method:'POST',headers:{'content-type':'application/json'},body:document.getElementById('geoIn').value});
@@ -331,16 +338,22 @@ async function runEudr(){
   const diag=d.diagnostics||[];
   document.getElementById('eudrOut').innerHTML=\`
     <div class="kpi">
-      <div class="k"><b class="\${d.valid_original?'good':'warn'}">\${d.valid_original?'CLEAN':d.total_errors_found+' FIXED'}</b><span>TRACES Status</span></div>
-      <div class="k"><b>\${d.total_area_ha} ha</b><span>Geodesic Area</span></div>
-      <div class="k"><b>\${d.feature_count}</b><span>Plots Checked</span></div>
-    </div>\`+diag.map(f=>\`<div><b>\${f.plot_name}</b> (\${f.geometry_type}, \${f.computed_area_ha} ha)</div>\`+(f.errors.length?'<ul class="err">'+f.errors.map(e=>'<li>'+e+'</li>').join('')+'</ul>':'<p class="good">✓ TRACES Compliant</p>')+(f.auto_fixes_applied.length?'<ul class="good">'+f.auto_fixes_applied.map(x=>'<li>Auto-Fix: '+x+'</li>').join('')+'</ul>':'')).join('');
+      <div class="k"><b class="\${d.valid_original?'good':'warn'}">\${d.valid_original?'CLEAN':(Number(d.total_errors_found)||0)+' FIXED'}</b><span>TRACES Status</span></div>
+      <div class="k"><b>\${esc(d.total_area_ha)} ha</b><span>Geodesic Area</span></div>
+      <div class="k"><b>\${Number(d.feature_count)||0}</b><span>Plots Checked</span></div>
+    </div>\`+diag.map(f=>\`<div><b>\${esc(f.plot_name)}</b> (\${esc(f.geometry_type)}, \${esc(f.computed_area_ha)} ha)</div>\`+((f.errors||[]).length?'<ul class="err">'+f.errors.map(e=>'<li>'+esc(e)+'</li>').join('')+'</ul>':'<p class="good">✓ TRACES Compliant</p>')+((f.warnings||[]).length?'<ul class="warn">'+f.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul>':'')+((f.auto_fixes_applied||[]).length?'<ul class="good">'+f.auto_fixes_applied.map(x=>'<li>Auto-Fix: '+esc(x)+'</li>').join('')+'</ul>':'')).join('');
 }
 function drawPolygon(fc){
   const svg=document.getElementById('geoSvg');
-  const ring=fc?.features?.[0]?.geometry?.coordinates?.[0];
+  const g=fc?.features?.[0]?.geometry;
+  if(g?.type==='Point'&&Array.isArray(g.coordinates)){
+    svg.innerHTML='<circle cx="200" cy="100" r="7" fill="#10b981" stroke="#34d399" stroke-width="2" /><text x="12" y="18" fill="#7dd3fc" font-size="11">WGS84 Point Plot (&lt;4 ha): '+esc(g.coordinates.join(', '))+'</text>';
+    return;
+  }
+  const ring=g?.type==='MultiPolygon'?g?.coordinates?.[0]?.[0]:g?.coordinates?.[0];
   if(!Array.isArray(ring)||ring.length<3){svg.innerHTML='<text x="20" y="100" fill="#94a3b8">No polygon vertices</text>';return;}
-  const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
+  const xs=ring.map(p=>Number(p[0])),ys=ring.map(p=>Number(p[1]));
+  if(xs.some(n=>!Number.isFinite(n))||ys.some(n=>!Number.isFinite(n))){svg.innerHTML='<text x="20" y="100" fill="#fca5a5">Invalid coordinates</text>';return;}
   const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
   const dx=Math.max(1e-6,maxX-minX),dy=Math.max(1e-6,maxY-minY);
   const pts=ring.map(p=>\`\${(40+((p[0]-minX)/dx)*320).toFixed(1)},\${(175-((p[1]-minY)/dy)*150).toFixed(1)}\`).join(' ');
@@ -348,7 +361,7 @@ function drawPolygon(fc){
 }
 function downloadRepairedGeo(){
   if(!lastGeo)return alert('Validate & repair a GeoJSON first.');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(lastGeo,null,2)],{type:'application/geo+json'}));a.download='TRACES_EUDR_Repaired.geojson';a.click();
+  dlBlob(JSON.stringify(lastGeo,null,2),'application/geo+json','TRACES_EUDR_Repaired.geojson');
 }
 async function runSiteAudit(){
   const u=document.getElementById('siteUrl').value.trim();
@@ -358,25 +371,30 @@ async function runSiteAudit(){
   const d=(await r.json()).data?.[0];
   lastAudit=d;
   if(!d){document.getElementById('siteOut').textContent='Scan failed.';return;}
+  const score=Number(d.compliance_score)||0;
+  const gFonts=Boolean(d.dsgvo_privacy?.remote_google_fonts_detected);
+  const hasDmarc=Boolean(d.email_auth?.has_dmarc);
   document.getElementById('siteOut').innerHTML=\`
     <div class="kpi">
-      <div class="k"><b class="\${d.compliance_score>=85?'good':d.compliance_score>=60?'warn':'err'}">\${d.compliance_score}/100</b><span>Compliance Score</span></div>
-      <div class="k"><b class="\${d.dsgvo_privacy.remote_google_fonts_detected?'err':'good'}">\${d.dsgvo_privacy.remote_google_fonts_detected?'LEAK':'CLEAN'}</b><span>Google Fonts DSGVO</span></div>
-      <div class="k"><b class="\${d.email_auth.has_dmarc?'good':'warn'}">\${d.email_auth.has_dmarc?'DMARC OK':'NO DMARC'}</b><span>DNS Email Auth</span></div>
+      <div class="k"><b class="\${score>=85?'good':score>=60?'warn':'err'}">\${score}/100</b><span>Compliance Score</span></div>
+      <div class="k"><b class="\${gFonts?'err':'good'}">\${gFonts?'LEAK':'CLEAN'}</b><span>Google Fonts DSGVO</span></div>
+      <div class="k"><b class="\${hasDmarc?'good':'warn'}">\${hasDmarc?'DMARC OK':'NO DMARC'}</b><span>DNS Email Auth</span></div>
     </div>
-    <div style="font-size:12px"><b>Impressum:</b> \${d.dsgvo_privacy.has_impressum} · <b>Accessibility Stmt:</b> \${d.bfsg_accessibility.has_accessibility_statement} · <b>llms.txt:</b> \${d.ai_search_geo.has_llms_txt} · <b>SPF:</b> \${d.email_auth.has_spf}</div>
-    \${d.findings.length?'<ul class="warn">'+d.findings.map(f=>'<li>'+f+'</li>').join('')+'</ul>':'<p class="good">✓ Zero automated compliance risks detected!</p>'}\`;
+    <div style="font-size:12px"><b>Impressum:</b> \${esc(d.dsgvo_privacy?.has_impressum)} · <b>Accessibility Stmt:</b> \${esc(d.bfsg_accessibility?.has_accessibility_statement)} · <b>llms.txt:</b> \${esc(d.ai_search_geo?.has_llms_txt)} · <b>SPF:</b> \${esc(d.email_auth?.has_spf)}</div>
+    \${(d.findings||[]).length?'<ul class="warn">'+d.findings.map(f=>'<li>'+esc(f)+'</li>').join('')+'</ul>':'<p class="good">✓ Zero automated compliance risks detected!</p>'}\`;
 }
 function copyAuditMd(){
   if(!lastAudit)return alert('Run a scan first.');
-  navigator.clipboard.writeText('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+lastAudit.findings.map(f=>'- '+f).join('\\n'));
+  navigator.clipboard.writeText('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+(lastAudit.findings||[]).map(f=>'- '+f).join('\\n'));
 }
 async function activatePolar(){
   const key=document.getElementById('polarKey').value.trim();
   if(!key)return;
   const r=await fetch('https://api.polar.sh/v1/customer-portal/license-keys/validate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key,organization_id:'${POLAR_ORG_ID}'})});
-  document.getElementById('proBadge').textContent=r.ok?' · PRO ACTIVE ✓':' · Invalid key';
-  if(r.ok)localStorage.setItem('ut_pro','1');
+  let valid=false;
+  try{const j=await r.json();valid=Boolean(r.ok&&String(j?.status||'').toLowerCase()==='granted');}catch{}
+  document.getElementById('proBadge').textContent=valid?' · PRO ACTIVE ✓':' · Invalid key';
+  if(valid)localStorage.setItem('ut_pro','1'); else localStorage.removeItem('ut_pro');
 }
 if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').textContent=' · PRO ACTIVE ✓';
 </script>
@@ -388,7 +406,7 @@ if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').text
 export function renderLlmsTxt(origin) {
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free zero-upload EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC/llms.txt scanner) and 20 sub-second pure-HTTP global data APIs + Remote MCP server.
+> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC/llms.txt scanner) and 21 sub-second pure-HTTP global data APIs + 22 Remote MCP tools.
 
 ## Interactive Web Tools (Zero Upload)
 - [EuroCompliance Studio (English)](${origin}/en)

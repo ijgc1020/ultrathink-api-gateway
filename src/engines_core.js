@@ -1,6 +1,6 @@
-/** Core v1.0 pure-HTTP intelligence engines (10 endpoints — preserved with full backward compatibility). */
+/** Core v1.0 pure-HTTP intelligence engines (10 endpoints — SSRF-hardened & bounds-clamped). */
 
-import { fetchJson, fetchText, parseBlockedAiBots } from './utils.js';
+import { clampInt, fetchJson, fetchText, parseBlockedAiBots, safeFetchJson, safeFetchText, sanitizeToken, toStringArray } from './utils.js';
 
 const TECH_SIGNATURES = [
   ['Cloudflare', /cloudflare/i],
@@ -30,8 +30,10 @@ export async function engineAtsJobs({
   limit = 20,
 }) {
   const out = [];
-  const kws = keywords.map((k) => k.toLowerCase()).filter(Boolean);
-  for (const raw of companies.slice(0, 10)) {
+  const safeLimit = clampInt(limit, 20, 1, 100);
+  const compList = toStringArray(companies, ['greenhouse:stripe', 'ashby:linear']).slice(0, 10);
+  const kws = toStringArray(keywords, []).map((k) => k.toLowerCase()).filter(Boolean);
+  for (const raw of compList) {
     const [provRaw, slugRaw] = raw.includes(':') ? raw.split(':', 2) : ['greenhouse', raw];
     const prov = provRaw.toLowerCase().trim();
     const slug = slugRaw.trim();
@@ -81,21 +83,32 @@ export async function engineAtsJobs({
       if (kws.length && !kws.some((k) => j.title.toLowerCase().includes(k))) return false;
       return true;
     });
-    out.push(...filtered.slice(0, limit));
+    out.push(...filtered.slice(0, safeLimit));
+    if (out.length >= safeLimit) break;
   }
-  return out;
+  return out.slice(0, safeLimit);
 }
 
 /** 2. Technical SEO & AI-Search (llms.txt / GEO) 0-100 auditor. */
 export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = true }) {
   const out = [];
-  for (const raw of urls.slice(0, 5)) {
-    const u = raw.startsWith('http') ? raw : `https://${raw}`;
+  for (const raw of toStringArray(urls, ['https://apify.com']).slice(0, 5)) {
     const t0 = Date.now();
-    const page = await fetchText(u);
+    const page = await safeFetchText(raw);
     const ttfb = Date.now() - t0;
+    if (page.blocked_ssrf) {
+      out.push({ url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] });
+      continue;
+    }
     const html = page.text || '';
-    const origin = new URL(page.url || u).origin;
+    let origin = '';
+    try {
+      origin = new URL(page.url).origin;
+    } catch {
+      out.push({ url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] });
+      continue;
+    }
+    const u = page.url;
     const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim();
     const metaDesc = (html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] || '').trim();
     const canonical = (html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']*)["']/i)?.[1] || '').trim();
@@ -108,14 +121,14 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     let hasLlms = false;
     let blockedAiBots = [];
     if (checkAux) {
-      const [rob, llms] = await Promise.all([fetchText(`${origin}/robots.txt`), fetchText(`${origin}/llms.txt`)]);
+      const [rob, llms] = await Promise.all([safeFetchText(`${origin}/robots.txt`), safeFetchText(`${origin}/llms.txt`)]);
       if (rob.ok && (/user-agent/i.test(rob.text) || /sitemap/i.test(rob.text))) {
         hasRobots = true;
         hasSitemap = /sitemap:/i.test(rob.text);
         blockedAiBots = parseBlockedAiBots(rob.text);
       }
       if (!hasSitemap) {
-        const sm = await fetchText(`${origin}/sitemap.xml`);
+        const sm = await safeFetchText(`${origin}/sitemap.xml`);
         hasSitemap = sm.ok && /<(urlset|sitemapindex)/i.test(sm.text);
       }
       hasLlms = llms.ok && llms.text.trim().length > 20 && !/<html/i.test(llms.text.slice(0, 200));
@@ -162,29 +175,37 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
 /** 3. Google News RSS intelligence feed. */
 export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', country = 'US', lang = 'en', limit = 15 }) {
   const out = [];
-  for (const q of queries.slice(0, 5)) {
-    const qs = encodeURIComponent(when ? `${q} when:${when}` : q);
-    const r = await fetchText(`https://news.google.com/rss/search?q=${qs}&hl=${lang}-${country}&gl=${country}&ceid=${country}:${lang}`);
+  const safeLimit = clampInt(limit, 15, 1, 50);
+  const cc = sanitizeToken(country, 'US', 4).toUpperCase();
+  const lg = sanitizeToken(lang, 'en', 4).toLowerCase();
+  const wh = sanitizeToken(when, '7d', 8);
+  for (const q of toStringArray(queries, ['NVIDIA']).slice(0, 5)) {
+    const qs = encodeURIComponent(wh ? `${q} when:${wh}` : q);
+    const r = await fetchText(`https://news.google.com/rss/search?q=${qs}&hl=${lg}-${cc}&gl=${cc}&ceid=${cc}:${lg}`);
     if (!r.ok) continue;
-    for (const m of [...r.text.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, limit)) {
+    for (const m of [...r.text.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, safeLimit)) {
       const blk = m[1];
       const title = (blk.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
       const link = (blk.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '').trim();
       const pub = (blk.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '').trim();
       const src = (blk.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '').trim();
       const srcUrl = (blk.match(/<source[^>]+url="([^"]+)"/)?.[1] || '').trim();
-      out.push({ query: q, title, source_name: src, source_url: srcUrl, published_utc: pub, google_news_url: link, sentiment_label: 'neutral' });
+      out.push({ query: q, title, source_name: src, source_url: srcUrl, published_utc: pub, google_news_url: link });
     }
   }
-  return out;
+  return out.slice(0, safeLimit);
 }
 
-/** 4. B2B domain email, social, and tech-stack extractor. */
+/** 4. B2B domain email, social, and tech-stack extractor (SSRF-safe). */
 export async function engineEnrichDomain({ domains = ['apify.com'] }) {
   const out = [];
-  for (const raw of domains.slice(0, 5)) {
-    const dom = raw.replace(/^https?:\/\//i, '').split('/')[0].trim();
-    const r = await fetchText(`https://${dom}`);
+  for (const raw of toStringArray(domains, ['apify.com']).slice(0, 5)) {
+    const dom = raw.replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
+    const r = await safeFetchText(`https://${dom}`);
+    if (r.blocked_ssrf) {
+      out.push({ domain: dom, url: r.url, status: 'blocked_ssrf', error: r.error, dns_resolves: false, emails: [], email_count: 0, linkedin: '', twitter_x: '', tech_stack: [] });
+      continue;
+    }
     const html = r.text || '';
     const emails = [
       ...new Set(
@@ -203,7 +224,6 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
       dns_resolves: r.status > 0,
       emails,
       email_count: emails.length,
-      phones: [],
       linkedin,
       twitter_x: twitter,
       tech_stack: tech,
@@ -215,9 +235,12 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
 /** 5. Live 2026 Apple App Store reviews extractor. */
 export async function engineAppStore({ appIds = ['1232780281'], countries = ['us'] }) {
   const out = [];
-  for (const id of appIds.slice(0, 3)) {
-    for (const cc of countries.slice(0, 2)) {
-      const r = await fetchText(`https://apps.apple.com/${cc}/app/id${encodeURIComponent(id)}?see-all=reviews`);
+  for (const id of toStringArray(appIds, ['1232780281']).slice(0, 3)) {
+    const cleanId = id.replace(/\D/g, '');
+    if (!cleanId) continue;
+    for (const rawCc of toStringArray(countries, ['us']).slice(0, 2)) {
+      const cc = sanitizeToken(rawCc, 'us', 4).toLowerCase();
+      const r = await fetchText(`https://apps.apple.com/${cc}/app/id${encodeURIComponent(cleanId)}?see-all=reviews`);
       const m = r.text.match(/<script[^>]+id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/);
       if (!m) continue;
       try {
@@ -227,24 +250,27 @@ export async function engineAppStore({ appIds = ['1232780281'], countries = ['us
           const tags = [];
           if (/crash|bug|freeze|broken/i.test(content)) tags.push('bug_crash');
           if (/paywall|subscription|price|expensive/i.test(content)) tags.push('pricing_paywall');
-          out.push({ app_id: id, country: cc, rating: Number(rev[1]), title: rev[2], content, signal_tags: tags });
+          out.push({ app_id: cleanId, country: cc, rating: Number(rev[1]), title: rev[2], content, signal_tags: tags });
         }
-      } catch {}
+      } catch {
+        continue;
+      }
     }
   }
   return out;
 }
 
-/** 6. Apple Podcasts host email & RSS extractor. */
+/** 6. Apple Podcasts host email & RSS extractor (SSRF-safe RSS fetch). */
 export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }) {
   const out = [];
-  for (const kw of keywords.slice(0, 3)) {
-    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${limit}&term=${encodeURIComponent(kw)}`);
-    for (const p of (r.data?.results || []).slice(0, limit)) {
+  const safeLimit = clampInt(limit, 6, 1, 15);
+  for (const kw of toStringArray(keywords, ['SaaS founders']).slice(0, 3)) {
+    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`);
+    for (const p of (r.data?.results || []).slice(0, safeLimit)) {
       let hostEmail = '';
       if (p.feedUrl) {
-        const rss = await fetchText(p.feedUrl, { timeoutMs: 5000 });
-        hostEmail = (rss.text.match(/<itunes:email>([^<]+)<\/itunes:email>/i)?.[1] || '').trim();
+        const rss = await safeFetchText(p.feedUrl, { timeoutMs: 5000 });
+        if (rss.ok) hostEmail = (rss.text.match(/<itunes:email>([^<]+)<\/itunes:email>/i)?.[1] || '').trim();
       }
       out.push({
         keyword: kw,
@@ -256,17 +282,25 @@ export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }
       });
     }
   }
-  return out;
+  return out.slice(0, safeLimit * 2);
 }
 
-/** 7. Shopify product catalog & installed app-stack detector. */
+/** 7. Shopify product catalog & installed app-stack detector (SSRF-safe). */
 export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) {
   const out = [];
-  for (const raw of stores.slice(0, 3)) {
-    const dom = raw.replace(/^https?:\/\//i, '').split('/')[0].trim();
-    const [prod, home] = await Promise.all([fetchJson(`https://${dom}/products.json?limit=${limit}`), fetchText(`https://${dom}`)]);
+  const safeLimit = clampInt(limit, 20, 1, 50);
+  for (const raw of toStringArray(stores, ['colourpop.com']).slice(0, 3)) {
+    const dom = raw.replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
+    const [prod, home] = await Promise.all([
+      safeFetchJson(`https://${dom}/products.json?limit=${safeLimit}`),
+      safeFetchText(`https://${dom}`),
+    ]);
+    if (prod.blocked_ssrf || home.blocked_ssrf) {
+      out.push({ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error });
+      continue;
+    }
     const apps = SHOPIFY_APPS.filter((a) => new RegExp(a.replace('.', '\\.'), 'i').test(home.text || ''));
-    for (const p of (prod.data?.products || []).slice(0, limit)) {
+    for (const p of (prod.data?.products || []).slice(0, safeLimit)) {
       const prices = (p.variants || []).map((v) => Number(v.price || 0)).filter((n) => n > 0);
       out.push({
         store_domain: dom,
@@ -282,16 +316,22 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
       });
     }
   }
-  return out;
+  return out.slice(0, safeLimit);
 }
 
-/** 8. Substack newsletter archive extractor. */
+/** 8. Substack newsletter archive extractor (SSRF-safe, strips fragments/query). */
 export async function engineSubstack({ publications = ['https://www.lennysnewsletter.com'], limit = 10 }) {
   const out = [];
-  for (const pub of publications.slice(0, 3)) {
-    const base = (pub.startsWith('http') ? pub : `https://${pub}`).replace(/\/+$/, '');
-    const r = await fetchJson(`${base}/api/v1/archive?sort=new&limit=${limit}`);
-    for (const p of (Array.isArray(r.data) ? r.data : []).slice(0, limit)) {
+  const safeLimit = clampInt(limit, 10, 1, 30);
+  for (const pub of toStringArray(publications, ['https://www.lennysnewsletter.com']).slice(0, 3)) {
+    const cleaned = pub.split('#')[0].split('?')[0].replace(/\/+$/, '');
+    const base = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    const r = await safeFetchJson(`${base}/api/v1/archive?sort=new&limit=${safeLimit}`);
+    if (r.blocked_ssrf) {
+      out.push({ publication: pub, blocked_ssrf: true, error: r.error });
+      continue;
+    }
+    for (const p of (Array.isArray(r.data) ? r.data : []).slice(0, safeLimit)) {
       out.push({
         publication: base,
         title: p.title || '',
@@ -303,12 +343,14 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
       });
     }
   }
-  return out;
+  return out.slice(0, safeLimit);
 }
 
 /** 9. SEC EDGAR Form 4 Code-P executive open-market cash buys. */
 export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
-  const atom = await fetchText(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count=${Math.min(40, limit)}&output=atom`);
+  const safeLimit = clampInt(limit, 20, 1, 40);
+  const safeMinUsd = clampInt(minUsd, 10000, 0, 100_000_000);
+  const atom = await fetchText(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count=${safeLimit}&output=atom`);
   const links = [...atom.text.matchAll(/href="(https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/[^"]+-index\.htm)"/g)]
     .map((m) => m[1])
     .slice(0, 12);
@@ -326,7 +368,7 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
     const shares = Number(xml.match(/<transactionShares>\s*<value>([^<]+)</)?.[1] || 0);
     const price = Number(xml.match(/<transactionPricePerShare>\s*<value>([^<]+)</)?.[1] || 0);
     const total = Math.round(shares * price * 100) / 100;
-    if (total >= minUsd) {
+    if (total >= safeMinUsd) {
       out.push({
         ticker,
         issuer_name: issuer,
@@ -345,10 +387,11 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
 
 /** 10. Biotech Phase-3 industry clinical trial completion catalysts. */
 export async function engineBiotech({ condition = '', limit = 15 }) {
+  const safeLimit = clampInt(limit, 15, 1, 50);
   const condQ = condition ? `&query.cond=${encodeURIComponent(condition)}` : '';
-  const url = `https://clinicaltrials.gov/api/v2/studies?filter.overallStatus=ACTIVE_NOT_RECRUITING,RECRUITING&query.term=AREA[Phase]PHASE3+AND+AREA[LeadSponsorClass]INDUSTRY${condQ}&pageSize=${Math.min(50, limit)}`;
+  const url = `https://clinicaltrials.gov/api/v2/studies?filter.overallStatus=ACTIVE_NOT_RECRUITING,RECRUITING&query.term=AREA[Phase]PHASE3+AND+AREA[LeadSponsorClass]INDUSTRY${condQ}&pageSize=${safeLimit}`;
   const r = await fetchJson(url);
-  return (r.data?.studies || []).map((s) => {
+  return (r.data?.studies || []).slice(0, safeLimit).map((s) => {
     const p = s.protocolSection || {};
     return {
       nct_id: p.identificationModule?.nctId || '',

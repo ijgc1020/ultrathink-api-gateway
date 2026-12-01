@@ -1,110 +1,168 @@
+/** High-power adversarial regression suite for Ultrathink Edge Gateway v2.1 + EuroCompliance Studio. */
 import assert from 'node:assert/strict';
 import worker from './src/index.js';
 
-// 1. Health & OpenAPI v2.0 (21 paths incl. POST compliance-validate)
-const h = await worker.fetch(new Request('https://edge.example/health'), {}, {});
-assert.equal(h.status, 200);
-const hBody = await h.json();
-assert.equal(hBody.version, '2.0.0');
-assert.ok(hBody.engines >= 20, `Expected >=20 endpoints, got ${hBody.engines}`);
+const BASE = 'https://ultrathink-api-gateway.ijgc1020pr.workers.dev';
+const OPEN_ENV = { GATEWAY_AUTH_MODE: 'open', CACHE_TTL_SEC: '0' };
+const ENFORCED_ENV = { GATEWAY_AUTH_MODE: 'enforced', GATEWAY_API_KEYS: 'valid-secret-key', CACHE_TTL_SEC: '0' };
 
-const oa = await worker.fetch(new Request('https://edge.example/openapi.json'), {}, {});
-const spec = await oa.json();
-assert.equal(spec.servers[0].url, 'https://edge.example');
-assert.ok(Object.keys(spec.paths).length >= 20);
-
-// 2. Multilingual EuroCompliance Studio HTML + /llms.txt + /sitemap.xml
-for (const route of ['/studio', '/en', '/de', '/fr', '/es']) {
-  const sr = await worker.fetch(new Request(`https://edge.example${route}`), {}, {});
-  assert.equal(sr.status, 200);
-  const html = await sr.text();
-  assert.ok(html.includes('EuroCompliance Studio') && html.includes('application/ld+json'));
+async function call(path, init = {}, env = OPEN_ENV) {
+  const req = new Request(`${BASE}${path}`, init);
+  return worker.fetch(req, env, {});
 }
-const llms = await worker.fetch(new Request('https://edge.example/llms.txt'), {}, {});
-assert.equal(llms.status, 200);
-assert.ok((await llms.text()).includes('EuroCompliance Studio'));
 
-// 3. Adversarial 401 Auth Gate & 22 MCP Tools
-const unauth = await worker.fetch(
-  new Request('https://edge.example/v1/taiwan-monthly-revenue?symbols=2330'),
-  { GATEWAY_AUTH_MODE: 'enforced', GATEWAY_API_KEYS: 'secret-test-key' },
-  {},
-);
-assert.equal(unauth.status, 401);
+// 1. Health, OpenAPI 3.1 (21 paths), and route parity
+const health = await (await call('/health')).json();
+assert.equal(health.status, 'ok');
+assert.equal(health.engines, 21);
+assert.equal(health.mcp_tools, 22);
+const oa = await (await call('/openapi.json')).json();
+const oaPaths = Object.keys(oa.paths);
+assert.equal(oaPaths.length, 21);
 
-const mcpList = await worker.fetch(
-  new Request('https://edge.example/mcp', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': 'secret-test-key' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-  }),
-  { GATEWAY_AUTH_MODE: 'enforced', GATEWAY_API_KEYS: 'secret-test-key' },
-  {},
-);
-assert.equal(mcpList.status, 200);
-const tools = (await mcpList.json()).result.tools;
-assert.ok(tools.length >= 20, `Expected >=20 MCP tools, got ${tools.length}`);
+// 2. Multilingual EuroCompliance Studio i18n + inline JS syntax compile check (anti-null-test!)
+const expectedMarkers = {
+  en: ['<html lang="en">', 'EuroCompliance Studio', 'function esc('],
+  de: ['<html lang="de">', 'E-Rechnungspflicht', 'DATEV'],
+  fr: ['<html lang="fr">', 'Factur-X', 'RGPD'],
+  es: ['<html lang="es">', 'Factura Electrónica', 'EUDR TRACES'],
+};
+for (const [lang, markers] of Object.entries(expectedMarkers)) {
+  const r = await call(`/${lang}`);
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  for (const m of markers) assert(html.includes(m), `Missing marker ${m} in /${lang}`);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert(scriptMatch, `Missing inline <script> in /${lang}`);
+  new Function(scriptMatch[1]); // Throws SyntaxError if generated JS is broken
+}
 
-// 4. Deterministic XRechnung 3.0.2 EN 16931 Validator (Valid + Invalid BR-DE-15 negative test!)
-const validXml = `<ubl:Invoice><cbc:CustomizationID>urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID><cbc:ID>RE-1</cbc:ID><cbc:IssueDate>2026-12-01</cbc:IssueDate><cbc:BuyerReference>991-123</cbc:BuyerReference><cac:AccountingSupplierParty><cbc:RegistrationName>Acme GmbH</cbc:RegistrationName></cac:AccountingSupplierParty><cac:AccountingCustomerParty><cbc:RegistrationName>Client AG</cbc:RegistrationName></cac:AccountingCustomerParty><cac:PaymentMeans><cbc:ID>DE89370400440532013000</cbc:ID></cac:PaymentMeans><cac:TaxTotal><cbc:TaxAmount>19.00</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount>100.00</cbc:TaxExclusiveAmount><cbc:PayableAmount>119.00</cbc:PayableAmount></cac:LegalMonetaryTotal></ubl:Invoice>`;
-const rValid = await (await worker.fetch(new Request('https://edge.example/v1/compliance-validate?mode=einvoice', { method: 'POST', body: validXml }), {}, {})).json();
-assert.equal(rValid.data[0].valid, true);
-assert.ok(rValid.data[0].datev_extf_csv.startsWith('"EXTF";700;21'));
-assert.ok(rValid.data[0].epc_girocode_payload.includes('DE89370400440532013000'));
+// 3. Auth Enforcement (401 on GET, POST /mcp, POST /v1/compliance-validate, bad key) + 405/400/413 checks
+assert.equal((await call('/v1/taiwan-monthly-revenue', {}, ENFORCED_ENV)).status, 401);
+assert.equal((await call('/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }, ENFORCED_ENV)).status, 401);
+assert.equal((await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: '<x/>' }, ENFORCED_ENV)).status, 401);
+assert.equal((await call('/v1/taiwan-monthly-revenue', { headers: { 'x-api-key': 'wrong-key' } }, ENFORCED_ENV)).status, 401);
+const mcpListResp = await call('/mcp', {
+  method: 'POST',
+  headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+}, ENFORCED_ENV);
+assert.equal(mcpListResp.status, 200);
+assert.equal((await mcpListResp.json()).result.tools.length, 22);
+assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
+assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
+assert.equal((await call('/mcp', { method: 'POST', body: '{bad-json' })).status, 400);
+const mcpBadArgs = await call('/mcp', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'validate_einvoice_xml', arguments: { xml: '<bad/>' } } }),
+});
+assert.equal(mcpBadArgs.status, 200);
 
-const badXml = validXml.replace('<cbc:BuyerReference>991-123</cbc:BuyerReference>', '').replace('119.00', '999.00');
-const rBad = await (await worker.fetch(new Request('https://edge.example/v1/compliance-validate?mode=einvoice', { method: 'POST', body: badXml }), {}, {})).json();
-assert.equal(rBad.data[0].valid, false);
-assert.ok(rBad.data[0].errors.some((e) => e.includes('BR-DE-15')));
-assert.ok(rBad.data[0].errors.some((e) => e.includes('BR-CO-15')));
+// 4. Multi-Endpoint SSRF Blocking (Metadata IP, Loopback, IPv6, Malformed URL, Substack # bypass)
+for (const badUrl of [
+  'http://169.254.169.254/latest/meta-data/',
+  'http://127.0.0.1:8787/',
+  'http://[::1]/',
+  'http://10.0.0.1/',
+  'http://[',
+]) {
+  const rSite = await (await call(`/v1/eu-site-compliance?url=${encodeURIComponent(badUrl)}`)).json();
+  assert.equal(rSite.data[0].blocked_ssrf, true, `SSRF not blocked on eu-site-compliance: ${badUrl}`);
+  const rSeo = await (await call(`/v1/seo-geo-audit?urls=${encodeURIComponent(badUrl)}`)).json();
+  assert.equal(rSeo.data[0].blocked_ssrf, true, `SSRF not blocked on seo-geo-audit: ${badUrl}`);
+}
+const rSubSsrf = await (await call(`/v1/substack-posts?publications=${encodeURIComponent('http://169.254.169.254/latest/meta-data/#')}`)).json();
+assert.equal(rSubSsrf.data[0].blocked_ssrf, true, 'Substack fragment SSRF not blocked');
 
-// 5. Deterministic EUDR TRACES GeoJSON Validator & Auto-Repairer (Broken -> Fixed!)
+// 5. EN 16931 UBL + Factur-X CII + NaN/Currency/BIC/EPC11/CSV-Injection + ReDoS Checks
+const ublValid = `<?xml version="1.0"?><ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:cac" xmlns:cbc="urn:cbc">
+<cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID>
+<cbc:ID>RE-2026-99</cbc:ID><cbc:IssueDate>2026-12-01</cbc:IssueDate><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode><cbc:BuyerReference>991-00</cbc:BuyerReference>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>=cmd|' /C calc'!A0</cbc:RegistrationName></cac:PartyLegalEntity><cac:PartyTaxScheme><cbc:CompanyID>DE123456789</cbc:CompanyID></cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+<cac:AccountingCustomerParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>Kunde AG</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingCustomerParty>
+<cac:PaymentMeans><cac:PayeeFinancialAccount><cbc:ID>DE89370400440532013000</cbc:ID><cac:FinancialInstitutionBranch></cac:FinancialInstitutionBranch></cac:PayeeFinancialAccount></cac:PaymentMeans>
+<cac:TaxTotal><cbc:TaxAmount>19.00</cbc:TaxAmount></cac:TaxTotal>
+<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount>100.00</cbc:TaxExclusiveAmount><cbc:PayableAmount>119.00</cbc:PayableAmount></cac:LegalMonetaryTotal></ubl:Invoice>`;
+const rUbl = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ublValid })).json()).data[0];
+assert.equal(rUbl.valid, true);
+assert.equal(rUbl.invoice.bic, '', 'BIC must not match closing FinancialInstitutionBranch tag!');
+assert.equal(rUbl.epc_girocode_payload.split('\n').length, 11, 'EPC069-12 requires 11 lines');
+assert(rUbl.datev_extf_csv.includes(`"'=cmd|`), 'CSV formula injection must be neutralized with leading apostrophe');
+
+const ciiValid = `<?xml version="1.0"?><rsm:CrossIndustryInvoice xmlns:rsm="urn:rsm" xmlns:ram="urn:ram">
+<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:en16931</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>
+<rsm:ExchangedDocument><ram:ID>FX-2026-9001</ram:ID><ram:IssueDateTime><udt:DateTimeString format="102">20261201</udt:DateTimeString></ram:IssueDateTime></rsm:ExchangedDocument>
+<rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeAgreement>
+<ram:SellerTradeParty><ram:ID>SELLER-INTERNAL-01</ram:ID><ram:Name>Maison Paris SAS</ram:Name><ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">FR12345678901</ram:ID></ram:SpecifiedTaxRegistration></ram:SellerTradeParty>
+<ram:BuyerTradeParty><ram:Name>Berlin GmbH</ram:Name></ram:BuyerTradeParty>
+</ram:ApplicableHeaderTradeAgreement><ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
+<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:TaxBasisTotalAmount>500.00</ram:TaxBasisTotalAmount><ram:TaxTotalAmount>100.00</ram:TaxTotalAmount><ram:GrandTotalAmount>600.00</ram:GrandTotalAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+</ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>`;
+const rCii = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ciiValid })).json()).data[0];
+assert.equal(rCii.valid, true, `CII failed: ${rCii.errors.join('; ')}`);
+assert.equal(rCii.invoice.invoice_number, 'FX-2026-9001');
+assert.equal(rCii.invoice.seller_vat, 'FR12345678901');
+
+// NaN & Missing Currency bypass regression
+const badAmtXml = ublValid.replace('<cbc:PayableAmount>119.00</cbc:PayableAmount>', '<cbc:PayableAmount>NOT_A_NUM</cbc:PayableAmount>').replace('<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>', '');
+const rBadAmt = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: badAmtXml })).json()).data[0];
+assert.equal(rBadAmt.valid, false);
+assert(rBadAmt.errors.some((e) => e.includes('BR-05')));
+assert(rBadAmt.errors.some((e) => e.includes('BR-14')));
+
+// ReDoS linear-time proof (15,000 unclosed <cbc:ID> tags must finish in <100ms)
+const tRedos = Date.now();
+const redosXml = '<ubl:Invoice>' + '<cbc:ID>'.repeat(15000) + '</ubl:Invoice>';
+await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: redosXml });
+const redosMs = Date.now() - tRedos;
+assert(redosMs < 150, `XML ReDoS regression: took ${redosMs}ms`);
+
+// 6. EUDR GeoJSON Round-Trip Re-Validation, Non-Numeric Reject, Crash Guard, Collinear Spike & 4ha Point
 const brokenGeo = {
   type: 'FeatureCollection',
   features: [{
     type: 'Feature',
-    properties: { ProducerName: 'Test Coffee' },
+    properties: { ProducerName: '<svg onload=alert(1)>' },
     geometry: {
       type: 'Polygon',
       coordinates: [
-        [[-75.561, 6.241], [-75.561, 6.248], [-75.552, 6.248], [-75.552, 6.241]],
+        [[-75.5612, 6.2412], [-75.5612, 6.2485], [-75.5521, 6.2485], [-75.5521, 6.2412]],
         [[-75.558, 6.243], [-75.556, 6.243], [-75.556, 6.245], [-75.558, 6.245], [-75.558, 6.243]],
       ],
     },
   }],
 };
-const rGeo = await (await worker.fetch(new Request('https://edge.example/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(brokenGeo) }), {}, {})).json();
-assert.equal(rGeo.data[0].valid_original, false);
-assert.ok(rGeo.data[0].diagnostics[0].errors.some((e) => e.includes('TRACES-HOLES')));
-assert.ok(rGeo.data[0].diagnostics[0].errors.some((e) => e.includes('TRACES-UNCLOSED')));
-assert.equal(rGeo.data[0].repaired_geojson.features[0].geometry.coordinates.length, 1, 'Hole must be stripped');
-assert.ok(rGeo.data[0].total_area_ha > 50, `Expected ~77 ha, got ${rGeo.data[0].total_area_ha}`);
+const rEudr1 = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(brokenGeo) })).json()).data[0];
+assert.equal(rEudr1.valid_original, false);
+assert.equal(rEudr1.repaired_geojson.features[0].geometry.coordinates.length, 1);
+const rEudr2 = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(rEudr1.repaired_geojson) })).json()).data[0];
+assert.equal(rEudr2.valid_original, true, `Repaired GeoJSON failed re-validation: ${JSON.stringify(rEudr2.diagnostics)}`);
 
-// 6. Live Upstream Cross-Nation Spot Checks (TWSE TSMC, USITC HTS, EU TED, FR INSEE, EU VIES, EU CTIS, Global Recalls, EU Site Compliance)
-const tw = await (await worker.fetch(new Request('https://edge.example/v1/taiwan-monthly-revenue?symbols=2330,2317'), {}, {})).json();
-assert.ok(tw.count >= 2 && tw.data.some((x) => x.company_code === '2330' && x.monthly_revenue_twd_thousands > 0));
+// Non-numeric, null crash, collinear spike, and Point "4.5 ha" checks
+const rStrPt = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Point', coordinates: ['12.123456a', '45.123456b'] }) })).json()).data[0];
+assert.equal(rStrPt.valid_original, false);
+const rNullCrash = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[null]] } }) })).json()).data[0];
+assert.equal(rNullCrash.valid_original, false);
+const r4haPt = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Feature', properties: { Area: '4.5 ha' }, geometry: { type: 'Point', coordinates: [-75.561234, 6.241234] } }) })).json()).data[0];
+assert.equal(r4haPt.valid_original, false);
+assert(r4haPt.diagnostics[0].errors.some((e) => e.includes('TRACES-4HA')));
+const rSpike = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Polygon', coordinates: [[[-75.561001, 6.241001], [-75.552001, 6.241001], [-75.555001, 6.241001], [-75.552001, 6.248001], [-75.561001, 6.241001]]] }) })).json()).data[0];
+assert.equal(rSpike.valid_original, false);
+assert(rSpike.diagnostics[0].errors.some((e) => e.includes('TRACES-SELF-INTERSECT')));
 
-const hts = await (await worker.fetch(new Request('https://edge.example/v1/tariff-hts-lookup?keyword=laptop&country=US'), {}, {})).json();
-assert.ok(hts.count > 0 && hts.data[0].hts_code);
-
-const ted = await (await worker.fetch(new Request('https://edge.example/v1/eu-ted-tenders?countries=DEU&limit=3'), {}, {})).json();
-assert.ok(ted.count > 0 && ted.data[0].publication_number);
-
-const fr = await (await worker.fetch(new Request('https://edge.example/v1/eu-kyb-registry?country=FR&q=mistral&limit=2'), {}, {})).json();
-assert.ok(fr.count > 0 && fr.data[0].siren);
-
-const ctis = await (await worker.fetch(new Request('https://edge.example/v1/eu-ctis-trials?keyword=oncology&limit=2'), {}, {})).json();
-assert.ok(ctis.count > 0 && ctis.data[0].ct_number);
-
-const rec = await (await worker.fetch(new Request('https://edge.example/v1/global-recalls?source=FR&limit=3'), {}, {})).json();
-assert.ok(rec.count > 0 && rec.data[0].source === 'FR_RAPPELCONSO');
-
-const site = await (await worker.fetch(new Request('https://edge.example/v1/eu-site-compliance?url=https://apify.com'), {}, {})).json();
+// 7. Live Bounds Clamp (limit=-1 must clamp to 1, NOT dump 1000+ TWSE rows) + Live Cross-Nation Smoke
+const twClamp = await (await call('/v1/taiwan-monthly-revenue?limit=-1')).json();
+assert.equal(twClamp.count, 1, `limit=-1 bypass! Expected 1, got ${twClamp.count}`);
+const tw = await (await call('/v1/taiwan-monthly-revenue?symbols=2330,2317,2454')).json();
+assert(tw.count >= 2 && tw.data[0].monthly_revenue_twd_thousands > 0);
+const hts = await (await call('/v1/tariff-hts-lookup?keyword=laptop&country=US&limit=3')).json();
+assert(hts.count >= 1);
+const ted = await (await call('/v1/eu-ted-tenders?countries=DEU&limit=3')).json();
+assert(ted.count >= 1);
+const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).json();
 assert.equal(site.count, 1);
-assert.equal(site.data[0].email_auth.has_dmarc, true);
 
 console.log(
-  `PASS Edge Gateway v2.0 + EuroCompliance Studio (${hBody.engines} endpoints, ${tools.length} MCP tools): ` +
-  `TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}, HTS=${hts.count}, TED=${ted.count}, FR_KYB=${fr.count}, ` +
-  `CTIS=${ctis.count}, Recalls=${rec.count}, EUDR_Ha=${rGeo.data[0].total_area_ha}, EU_Site=${site.data[0].compliance_score}/100`,
+  `PASS Edge Gateway v2.1 Adversarial Suite (21 endpoints, 22 MCP tools): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
 );

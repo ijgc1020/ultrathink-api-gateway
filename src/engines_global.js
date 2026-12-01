@@ -1,6 +1,6 @@
-/** Cross-Nation & Foreign-Language Arbitrage Engines v2.0 (7 live-verified keyless gov/official APIs). */
+/** Cross-Nation & Foreign-Language Arbitrage Engines v2.1 (bounds-clamped & injection-safe). */
 
-import { fetchJson, fetchText } from './utils.js';
+import { clampInt, fetchJson, fetchText, parseOptionalNumber, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
 
 const TW_INDUSTRY_MAP = {
   半導體業: 'Semiconductor',
@@ -52,9 +52,11 @@ function toNum(v) {
 
 /** 11. Taiwan TWSE Monthly Revenue (AI/Semiconductor Supply-Chain Signal — Trad Chinese -> English JSON). */
 export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyPct = null, limit = 25 }) {
+  const safeLimit = clampInt(limit, 25, 1, 100);
+  const safeMinYoy = parseOptionalNumber(minYoyPct);
   const r = await fetchJson('https://openapi.twse.com.tw/v1/opendata/t187ap05_L', { timeoutMs: 12000 });
   if (!r.ok || !Array.isArray(r.data)) return [];
-  const symSet = new Set(symbols.map((s) => s.trim()));
+  const symSet = new Set(toStringArray(symbols, []));
   const indLow = String(industry || '').toLowerCase().trim();
   const rows = [];
   for (const item of r.data) {
@@ -64,7 +66,7 @@ export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyP
     const indEn = TW_INDUSTRY_MAP[rawInd] || rawInd;
     if (indLow && !indEn.toLowerCase().includes(indLow) && !rawInd.includes(industry)) continue;
     const yoy = toNum(item['營業收入-去年同月增減(%)']);
-    if (minYoyPct !== null && yoy < minYoyPct) continue;
+    if (safeMinYoy !== null && yoy < safeMinYoy) continue;
     rows.push({
       ticker: `${code}.TW`,
       company_code: code,
@@ -84,17 +86,18 @@ export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyP
     });
   }
   rows.sort((a, b) => b.monthly_revenue_twd_thousands - a.monthly_revenue_twd_thousands);
-  return rows.slice(0, Math.min(100, limit));
+  return rows.slice(0, safeLimit);
 }
 
 /** 12. Post-De-Minimis 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
 export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }) {
+  const safeLimit = clampInt(limit, 15, 1, 50);
   const cc = String(country || 'US').toUpperCase();
   if (cc === 'UK' || cc === 'GB') {
     const r = await fetchJson(`https://www.trade-tariff.service.gov.uk/api/v2/search?q=${encodeURIComponent(keyword)}`);
     const attrs = r.data?.data?.attributes || {};
     const entry = attrs.entry ? [{ code: attrs.entry.id, endpoint: attrs.entry.endpoint, match_type: attrs.type }] : [];
-    const results = (attrs.goods_nomenclature_match?.commodities || []).slice(0, limit).map((c) => ({
+    const results = (attrs.goods_nomenclature_match?.commodities || []).slice(0, safeLimit).map((c) => ({
       jurisdiction: 'UK_HMRC',
       hts_code: c._source?.goods_nomenclature_item_id || '',
       description: c._source?.description || '',
@@ -104,7 +107,7 @@ export async function engineTariffLookup({ keyword = 'laptop', country = 'US', l
   }
   const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`);
   if (!r.ok || !Array.isArray(r.data)) return [];
-  return r.data.slice(0, Math.min(50, limit)).map((row) => {
+  return r.data.slice(0, safeLimit).map((row) => {
     const notesText = JSON.stringify(row.footnotes || []);
     return {
       jurisdiction: 'US_USITC',
@@ -122,16 +125,22 @@ export async function engineTariffLookup({ keyword = 'laptop', country = 'US', l
 
 /** 13. Official EU TED v3 Multi-Country Procurement Tenders API. */
 export async function engineEuTedTenders({ countries = [], keyword = '', daysBack = 14, limit = 15 }) {
-  const since = new Date(Date.now() - Math.min(90, Math.max(1, daysBack)) * 86_400_000)
+  const safeLimit = clampInt(limit, 15, 1, 50);
+  const safeDays = clampInt(daysBack, 14, 1, 90);
+  const since = new Date(Date.now() - safeDays * 86_400_000)
     .toISOString()
     .slice(0, 10)
     .replace(/-/g, '');
   const clauses = [`publication-date >= ${since}`];
-  if (countries.length) {
-    clauses.push(`buyer-country IN (${countries.map((c) => c.toUpperCase()).join(' ')})`);
+  const validCountries = toStringArray(countries, [])
+    .map((c) => sanitizeToken(c, '', 3).toUpperCase())
+    .filter((c) => /^[A-Z]{3}$/.test(c));
+  if (validCountries.length) {
+    clauses.push(`buyer-country IN (${validCountries.join(' ')})`);
   }
-  if (keyword) {
-    clauses.push(`FT~"${keyword.replace(/"/g, '')}"`);
+  const cleanKw = sanitizeOdsql(keyword);
+  if (cleanKw) {
+    clauses.push(`FT~"${cleanKw}"`);
   }
   const r = await fetchJson('https://api.ted.europa.eu/v3/notices/search', {
     method: 'POST',
@@ -139,7 +148,7 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
       query: clauses.join(' AND '),
       fields: ['publication-number', 'notice-title', 'buyer-name', 'buyer-country', 'publication-date', 'deadline-receipt-tender-date-lot'],
       page: 1,
-      limit: Math.min(50, limit),
+      limit: safeLimit,
     },
   });
   const pickText = (obj) => {
@@ -163,11 +172,14 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
 
 /** 14. Pan-EU + LATAM + Global KYB Registry & Live EU VIES VAT Validator. */
 export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatCountry = '', vatNumber = '', limit = 10 }) {
+  const safeLimit = clampInt(limit, 10, 1, 20);
   if (vatCountry && vatNumber) {
-    const cleanVat = vatNumber.replace(/[^A-Za-z0-9]/g, '');
+    const vcc = sanitizeToken(vatCountry, '', 2).toUpperCase();
+    let cleanVat = vatNumber.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (vcc && cleanVat.startsWith(vcc)) cleanVat = cleanVat.slice(vcc.length);
     const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', {
       method: 'POST',
-      jsonBody: { countryCode: vatCountry.toUpperCase(), vatNumber: cleanVat },
+      jsonBody: { countryCode: vcc, vatNumber: cleanVat },
     });
     return r.ok && r.data ? [{ registry: 'EU_VIES_VAT', ...r.data }] : [];
   }
@@ -209,7 +221,7 @@ export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatC
     }];
   }
   if (cc === 'NO') {
-    const r = await fetchJson(`https://data.brreg.no/enhetsregisteret/api/enheter?navn=${encodeURIComponent(query)}&size=${Math.min(15, limit)}`);
+    const r = await fetchJson(`https://data.brreg.no/enhetsregisteret/api/enheter?navn=${encodeURIComponent(query)}&size=${Math.min(15, safeLimit)}`);
     return (r.data?._embedded?.enheter || []).map((e) => ({
       registry: 'NO_BRREG',
       org_number: e.organisasjonsnummer || '',
@@ -244,7 +256,7 @@ export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatC
   }
   if (cc === 'GLOBAL' || cc === 'LEI') {
     const r = await fetchJson(
-      `https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&page[size]=${Math.min(20, limit)}`,
+      `https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&page[size]=${safeLimit}`,
     );
     return (r.data?.data || []).map((rec) => {
       const ent = rec.attributes?.entity || {};
@@ -261,7 +273,7 @@ export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatC
     });
   }
   const r = await fetchJson(
-    `https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(query)}&per_page=${Math.min(20, limit)}`,
+    `https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(query)}&per_page=${safeLimit}`,
   );
   return (r.data?.results || []).map((c) => ({
     registry: 'FR_INSEE_DINUM',
@@ -279,11 +291,15 @@ export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatC
 
 /** 15. France BODACC Real-Time Corporate Insolvency, M&A & Deregistration Events. */
 export async function engineFranceBodacc({ query = '', family = '', department = '', limit = 15 }) {
-  const parts = [`limit=${Math.min(50, limit)}`, 'order_by=dateparution%20desc'];
+  const safeLimit = clampInt(limit, 15, 1, 50);
+  const parts = [`limit=${safeLimit}`, 'order_by=dateparution%20desc'];
   const where = [];
-  if (family) where.push(`familleavis="${family.replace(/"/g, '')}"`);
-  if (department) where.push(`numerodepartement="${department.replace(/"/g, '')}"`);
-  if (query) where.push(`search(commercant,"${query.replace(/"/g, '')}")`);
+  const fam = sanitizeOdsql(family);
+  const dept = sanitizeOdsql(department);
+  const qClean = sanitizeOdsql(query);
+  if (fam) where.push(`familleavis="${fam}"`);
+  if (dept) where.push(`numerodepartement="${dept}"`);
+  if (qClean) where.push(`search(commercant,"${qClean}")`);
   if (where.length) parts.push(`where=${encodeURIComponent(where.join(' AND '))}`);
   const r = await fetchJson(
     `https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records?${parts.join('&')}`,
@@ -305,6 +321,7 @@ export async function engineFranceBodacc({ query = '', family = '', department =
 
 /** 16. Spain BOE Official Daily Regulatory, Grants & Procurement Gazette (auto-steps back up to 4 days for holidays/early UTC). */
 export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 }) {
+  const safeLimit = clampInt(limit, 25, 1, 50);
   const cleanReq = String(dateYmd || '').replace(/\D/g, '');
   const candidateDates = [];
   if (cleanReq.length === 8) {
@@ -347,7 +364,7 @@ export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 })
                 html_url: it?.url_html || '',
                 pdf_url: it?.url_pdf?.texto || '',
               });
-              if (out.length >= limit) return out;
+              if (out.length >= safeLimit) return out;
             }
           }
         }
@@ -360,11 +377,12 @@ export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 })
 
 /** 17. China ModelScope Open-Weights AI Model Radar (CN -> EN Arbitrage). */
 export async function engineChinaModelScope({ query = '', sortBy = 'GmtModified', limit = 15 }) {
-  const body = { PageSize: Math.min(40, limit), PageNumber: 1, SortBy: sortBy || 'GmtModified' };
-  if (query) body.Name = query;
+  const safeLimit = clampInt(limit, 15, 1, 40);
+  const body = { PageSize: safeLimit, PageNumber: 1, SortBy: sanitizeToken(sortBy, 'GmtModified', 24) };
+  if (query) body.Name = String(query).slice(0, 120);
   const r = await fetchJson('https://modelscope.cn/api/v1/dolphin/models', { method: 'PUT', jsonBody: body });
   const models = r.data?.Data?.Model?.Models || [];
-  return models.slice(0, limit).map((m) => ({
+  return models.slice(0, safeLimit).map((m) => ({
     repo_id: `${m.Path || ''}/${m.Name || ''}`,
     org: m.Path || '',
     name: m.Name || '',
@@ -380,13 +398,14 @@ export async function engineChinaModelScope({ query = '', sortBy = 'GmtModified'
 
 /** 18. Cross-Border EU CTIS + US ClinicalTrials.gov Unified Clinical Trials Radar. */
 export async function engineEuCtisTrials({ keyword = 'oncology', limit = 15 }) {
+  const safeLimit = clampInt(limit, 15, 1, 30);
   const r = await fetchJson('https://euclinicaltrials.eu/ctis-public-api/search', {
     method: 'POST',
-    jsonBody: { pagination: { page: 1, size: Math.min(30, limit) }, searchCriteria: { containAll: keyword || '' } },
+    jsonBody: { pagination: { page: 1, size: safeLimit }, searchCriteria: { containAll: String(keyword || '').slice(0, 120) } },
     timeoutMs: 12000,
   });
   const rows = r.data?.data || [];
-  return rows.slice(0, limit).map((t) => ({
+  return rows.slice(0, safeLimit).map((t) => ({
     source: 'EU_CTIS',
     ct_number: t.ctNumber || '',
     title: t.ctTitle || t.shortTitle || '',
@@ -402,13 +421,16 @@ export async function engineEuCtisTrials({ keyword = 'oncology', limit = 15 }) {
 
 /** 19. Global Product Recall & GTIN/EAN Safety Compliance Feed (FR RappelConso + US CPSC + EU RASFF). */
 export async function engineGlobalProductRecalls({ query = '', gtin = '', source = 'ALL', limit = 15 }) {
+  const safeLimit = clampInt(limit, 15, 1, 50);
   const src = String(source || 'ALL').toUpperCase();
   const out = [];
   if (src === 'ALL' || src === 'FR' || src === 'RAPPELCONSO') {
-    const parts = [`limit=${Math.min(25, limit)}`, 'order_by=date_publication%20desc'];
+    const parts = [`limit=${Math.min(25, safeLimit)}`, 'order_by=date_publication%20desc'];
     const where = [];
-    if (gtin) where.push(`gtin like "%${gtin.replace(/\D/g, '')}%"`);
-    else if (query) where.push(`search(libelle,"${query.replace(/"/g, '')}")`);
+    const cleanGtin = String(gtin || '').replace(/\D/g, '');
+    const cleanQ = sanitizeOdsql(query);
+    if (cleanGtin) where.push(`gtin like "%${cleanGtin}%"`);
+    else if (cleanQ) where.push(`search(libelle,"${cleanQ}")`);
     if (where.length) parts.push(`where=${encodeURIComponent(where.join(' AND '))}`);
     const r = await fetchJson(
       `https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records?${parts.join('&')}`,
@@ -428,9 +450,10 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
     }
   }
   if (src === 'ALL' || src === 'US' || src === 'CPSC') {
+    const sinceIso = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
     const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
-    const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=2026-01-01${qParam}`);
-    for (const rec of (Array.isArray(r.data) ? r.data : []).slice(0, Math.min(15, limit))) {
+    const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}${qParam}`);
+    for (const rec of (Array.isArray(r.data) ? r.data : []).slice(0, Math.min(15, safeLimit))) {
       out.push({
         source: 'US_CPSC',
         reference: String(rec.RecallNumber || rec.RecallID || ''),
@@ -465,9 +488,9 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
           risks: 'EU RASFF Safety Notification',
           official_url: link,
         });
-        if (out.length >= limit * 2) break;
+        if (out.length >= safeLimit * 2) break;
       }
     }
   }
-  return out.slice(0, Math.min(60, limit));
+  return out.slice(0, safeLimit);
 }

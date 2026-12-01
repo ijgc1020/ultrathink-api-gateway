@@ -1,13 +1,13 @@
-/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.0 (20 live endpoints). */
+/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.1 (21 live endpoints). */
 
 export function buildOpenApi(origin) {
   return {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Cross-Nation Registry & EU Compliance API',
-      version: '2.0.0',
+      version: '2.1.0',
       description:
-        '20 sub-second pure-HTTP global edge APIs & Remote MCP server covering Direct ATS Jobs, SEO/GEO llms.txt Audits, Taiwan Semiconductor Monthly Revenue (TWSE), Post-De-Minimis US/UK HTS Tariffs, EU TED Tenders, Pan-EU/LATAM KYB + VIES VAT (FR/PL/CZ/NO/BR/GLEIF), France BODACC Insolvencies, Spain BOE Gazette, China ModelScope AI Radar, EU CTIS Clinical Trials, Global GTIN Product Recalls, XRechnung/Factur-X EN 16931 Validation, EUDR TRACES GeoJSON Auto-Repair, and EU BFSG/DSGVO/DMARC Compliance.',
+        '21 sub-second pure-HTTP global edge APIs & 22 Remote MCP tools covering Direct ATS Jobs, SEO/GEO llms.txt Audits, Taiwan Semiconductor Monthly Revenue (TWSE), Post-De-Minimis US/UK HTS Tariffs, EU TED Tenders, Pan-EU/LATAM KYB + VIES VAT (FR/PL/CZ/NO/BR/GLEIF), France BODACC Insolvencies, Spain BOE Gazette, China ModelScope AI Radar, EU CTIS Clinical Trials, Global GTIN Product Recalls, XRechnung/Factur-X EN 16931 Validation, EUDR TRACES GeoJSON Auto-Repair, and EU BFSG/DSGVO/DMARC Compliance.',
     },
     servers: [{ url: origin }],
     paths: {

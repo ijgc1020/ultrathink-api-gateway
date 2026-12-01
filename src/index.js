@@ -1,6 +1,6 @@
 /**
- * Ultrathink Labs — Cloudflare Workers Edge Data Gateway v2.0 + EuroCompliance Studio
- * 20 live pure-HTTP endpoints + 20 Remote MCP tools + 4-language interactive compliance web app ($0/mo).
+ * Ultrathink Labs — Cloudflare Workers Edge Data Gateway v2.1 + EuroCompliance Studio
+ * 21 live pure-HTTP endpoints + 22 Remote MCP tools + 4-language interactive compliance web app ($0/mo).
  */
 
 import {
@@ -29,9 +29,10 @@ import {
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson, validateEinvoiceXml } from './engines_compliance.js';
 import { buildOpenApi } from './openapi.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
-import { checkAuth, jsonResponse, parseCsv, textResponse } from './utils.js';
+import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse } from './utils.js';
 
 const STUDIO_ROUTES = { '/studio': 'en', '/en': 'en', '/de': 'de', '/fr': 'fr', '/es': 'es' };
+const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
 
 const MCP_TOOLS = {
   ats_direct_jobs: ['Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a)],
@@ -58,46 +59,54 @@ const MCP_TOOLS = {
   repair_eudr_geojson: ['Validate & auto-repair EU EUDR TRACES-NT GeoJSON polygons (area ha, holes, winding, precision).', async (a) => [validateAndRepairEudrGeoJson(a.geojson || a)]],
 };
 
+async function readBoundedText(request) {
+  const cl = Number(request.headers.get('content-length') || 0);
+  if (Number.isFinite(cl) && cl > MAX_POST_BODY_BYTES) return null;
+  const text = await request.text();
+  if (text.length > MAX_POST_BODY_BYTES) return null;
+  return text;
+}
+
 async function routeGetApi(pathname, sp) {
   switch (pathname) {
     case '/v1/ats-jobs':
-      return ['ats-direct-jobs-api', await engineAtsJobs({ companies: parseCsv(sp.get('companies'), 'greenhouse:stripe,ashby:linear'), keywords: parseCsv(sp.get('keywords'), ''), remoteOnly: sp.get('remote_only') === 'true', limit: Math.min(100, Number(sp.get('limit')) || 20) })];
+      return ['ats-direct-jobs-api', await engineAtsJobs({ companies: parseCsv(sp.get('companies'), 'greenhouse:stripe,ashby:linear'), keywords: parseCsv(sp.get('keywords'), ''), remoteOnly: sp.get('remote_only') === 'true', limit: clampInt(sp.get('limit'), 20, 1, 100) })];
     case '/v1/seo-geo-audit':
       return ['technical-seo-audit-pro', await engineSeoGeo({ urls: parseCsv(sp.get('urls') || sp.get('url'), 'https://apify.com'), checkAux: sp.get('check_aux') !== 'false' })];
     case '/v1/google-news':
-      return ['google-news-intelligence', await engineGoogleNews({ queries: parseCsv(sp.get('q'), 'NVIDIA'), when: sp.get('when') || '7d', country: sp.get('country') || 'US', lang: sp.get('lang') || 'en', limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['google-news-intelligence', await engineGoogleNews({ queries: parseCsv(sp.get('q'), 'NVIDIA'), when: sp.get('when') || '7d', country: sp.get('country') || 'US', lang: sp.get('lang') || 'en', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/enrich-domain':
       return ['website-contact-email-tech-extractor', await engineEnrichDomain({ domains: parseCsv(sp.get('domains') || sp.get('domain'), 'apify.com') })];
     case '/v1/appstore-reviews':
       return ['appstore-reviews-intelligence', await engineAppStore({ appIds: parseCsv(sp.get('app_ids') || sp.get('app_id'), '1232780281'), countries: parseCsv(sp.get('countries'), 'us') })];
     case '/v1/podcast-leads':
-      return ['podcast-leads-transcript-finder', await enginePodcasts({ keywords: parseCsv(sp.get('keywords') || sp.get('q'), 'SaaS founders'), limit: Math.min(15, Number(sp.get('limit')) || 6) })];
+      return ['podcast-leads-transcript-finder', await enginePodcasts({ keywords: parseCsv(sp.get('keywords') || sp.get('q'), 'SaaS founders'), limit: clampInt(sp.get('limit'), 6, 1, 15) })];
     case '/v1/shopify-catalog':
-      return ['shopify-store-catalog-intel', await engineShopify({ stores: parseCsv(sp.get('stores') || sp.get('store'), 'colourpop.com'), limit: Math.min(50, Number(sp.get('limit')) || 20) })];
+      return ['shopify-store-catalog-intel', await engineShopify({ stores: parseCsv(sp.get('stores') || sp.get('store'), 'colourpop.com'), limit: clampInt(sp.get('limit'), 20, 1, 50) })];
     case '/v1/substack-posts':
-      return ['substack-newsletter-extractor', await engineSubstack({ publications: parseCsv(sp.get('publications') || sp.get('pub'), 'https://www.lennysnewsletter.com'), limit: Math.min(30, Number(sp.get('limit')) || 10) })];
+      return ['substack-newsletter-extractor', await engineSubstack({ publications: parseCsv(sp.get('publications') || sp.get('pub'), 'https://www.lennysnewsletter.com'), limit: clampInt(sp.get('limit'), 10, 1, 30) })];
     case '/v1/sec-form4-buys':
-      return ['sec-edgar-insider-clusters', await engineSecForm4({ limit: Math.min(40, Number(sp.get('filings')) || 20), minUsd: Number(sp.get('min_usd')) || 10000 })];
+      return ['sec-edgar-insider-clusters', await engineSecForm4({ limit: clampInt(sp.get('filings'), 20, 1, 40), minUsd: clampInt(sp.get('min_usd'), 10000, 0, 100_000_000) })];
     case '/v1/biotech-catalysts':
-      return ['biotech-fda-catalyst-radar', await engineBiotech({ condition: sp.get('condition') || '', limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['biotech-fda-catalyst-radar', await engineBiotech({ condition: sp.get('condition') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/taiwan-monthly-revenue':
-      return ['taiwan-semiconductor-monthly-revenue', await engineTaiwanRevenue({ symbols: parseCsv(sp.get('symbols'), ''), industry: sp.get('industry') || '', minYoyPct: sp.get('min_yoy_pct') ? Number(sp.get('min_yoy_pct')) : null, limit: Math.min(100, Number(sp.get('limit')) || 25) })];
+      return ['taiwan-semiconductor-monthly-revenue', await engineTaiwanRevenue({ symbols: parseCsv(sp.get('symbols'), ''), industry: sp.get('industry') || '', minYoyPct: parseOptionalNumber(sp.get('min_yoy_pct')), limit: clampInt(sp.get('limit'), 25, 1, 100) })];
     case '/v1/tariff-hts-lookup':
-      return ['us-uk-hts-tariff-duty-api', await engineTariffLookup({ keyword: sp.get('keyword') || sp.get('q') || 'laptop', country: sp.get('country') || 'US', limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['us-uk-hts-tariff-duty-api', await engineTariffLookup({ keyword: sp.get('keyword') || sp.get('q') || 'laptop', country: sp.get('country') || 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/eu-ted-tenders':
-      return ['eu-ted-procurement-tenders', await engineEuTedTenders({ countries: parseCsv(sp.get('countries') || sp.get('country'), ''), keyword: sp.get('keyword') || sp.get('q') || '', daysBack: Number(sp.get('days')) || 14, limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['eu-ted-procurement-tenders', await engineEuTedTenders({ countries: parseCsv(sp.get('countries') || sp.get('country'), ''), keyword: sp.get('keyword') || sp.get('q') || '', daysBack: clampInt(sp.get('days'), 14, 1, 90), limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/eu-kyb-registry':
-      return ['eu-latam-kyb-company-registry', await engineEuLatamKyb({ query: sp.get('q') || sp.get('query') || 'mistral', country: sp.get('country') || 'FR', vatCountry: sp.get('vat_country') || '', vatNumber: sp.get('vat_number') || '', limit: Math.min(20, Number(sp.get('limit')) || 10) })];
+      return ['eu-latam-kyb-company-registry', await engineEuLatamKyb({ query: sp.get('q') || sp.get('query') || 'mistral', country: sp.get('country') || 'FR', vatCountry: sp.get('vat_country') || '', vatNumber: sp.get('vat_number') || '', limit: clampInt(sp.get('limit'), 10, 1, 20) })];
     case '/v1/france-bodacc-events':
-      return ['france-bodacc-insolvency-events', await engineFranceBodacc({ query: sp.get('q') || '', family: sp.get('family') || '', department: sp.get('department') || '', limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['france-bodacc-insolvency-events', await engineFranceBodacc({ query: sp.get('q') || '', family: sp.get('family') || '', department: sp.get('department') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/spain-boe-gazette':
-      return ['spain-boe-regulatory-gazette', await engineSpainBoe({ dateYmd: sp.get('date') || '', keyword: sp.get('keyword') || sp.get('q') || '', limit: Math.min(50, Number(sp.get('limit')) || 25) })];
+      return ['spain-boe-regulatory-gazette', await engineSpainBoe({ dateYmd: sp.get('date') || '', keyword: sp.get('keyword') || sp.get('q') || '', limit: clampInt(sp.get('limit'), 25, 1, 50) })];
     case '/v1/china-modelscope-radar':
-      return ['china-modelscope-ai-radar', await engineChinaModelScope({ query: sp.get('q') || '', sortBy: sp.get('sort') || 'GmtModified', limit: Math.min(40, Number(sp.get('limit')) || 15) })];
+      return ['china-modelscope-ai-radar', await engineChinaModelScope({ query: sp.get('q') || '', sortBy: sp.get('sort') || 'GmtModified', limit: clampInt(sp.get('limit'), 15, 1, 40) })];
     case '/v1/eu-ctis-trials':
-      return ['eu-ctis-clinical-trials', await engineEuCtisTrials({ keyword: sp.get('keyword') || sp.get('q') || 'oncology', limit: Math.min(30, Number(sp.get('limit')) || 15) })];
+      return ['eu-ctis-clinical-trials', await engineEuCtisTrials({ keyword: sp.get('keyword') || sp.get('q') || 'oncology', limit: clampInt(sp.get('limit'), 15, 1, 30) })];
     case '/v1/global-recalls':
-      return ['global-gtin-product-recalls', await engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: Math.min(50, Number(sp.get('limit')) || 15) })];
+      return ['global-gtin-product-recalls', await engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: clampInt(sp.get('limit'), 15, 1, 50) })];
     case '/v1/eu-site-compliance':
       return ['eu-site-compliance-auditor', [await auditEuSiteCompliance(sp.get('url') || 'https://apify.com')]];
     default:
@@ -106,10 +115,17 @@ async function routeGetApi(pathname, sp) {
 }
 
 async function handleMcp(request) {
-  const body = await request.json();
-  const { id, method, params } = body || {};
+  const raw = await readBoundedText(request);
+  if (raw === null) return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Payload exceeds 1 MB limit' } }, 413);
+  let body;
+  try {
+    body = JSON.parse(raw || '{}');
+  } catch {
+    return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: invalid JSON' } }, 400);
+  }
+  const { id = null, method, params } = body && typeof body === 'object' ? body : {};
   if (method === 'initialize') {
-    return jsonResponse({ jsonrpc: '2.0', id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.0.0' }, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.1.0' }, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') {
     return jsonResponse({
@@ -121,80 +137,102 @@ async function handleMcp(request) {
   if (method === 'tools/call') {
     const entry = MCP_TOOLS[params?.name];
     if (!entry) return jsonResponse({ jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown tool: ${params?.name}` } });
-    const t0 = Date.now();
-    const rows = await entry[1](params?.arguments || {});
-    return jsonResponse({
-      jsonrpc: '2.0',
-      id,
-      result: { content: [{ type: 'text', text: JSON.stringify({ count: rows.length, latency_ms: Date.now() - t0, data: rows.slice(0, 25) }) }] },
-    });
+    const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+    try {
+      const t0 = Date.now();
+      const rows = await entry[1](args);
+      return jsonResponse({
+        jsonrpc: '2.0',
+        id,
+        result: { content: [{ type: 'text', text: JSON.stringify({ count: rows.length, latency_ms: Date.now() - t0, data: rows.slice(0, 25) }) }] },
+      });
+    } catch (err) {
+      return jsonResponse({ jsonrpc: '2.0', id, error: { code: -32602, message: `Tool execution error: ${err?.message || 'Invalid arguments'}` } }, 400);
+    }
   }
   return jsonResponse({ jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported method: ${method}` } });
 }
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === 'OPTIONS') return jsonResponse({ ok: true }, 204);
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
+    try {
+      if (request.method === 'OPTIONS') return jsonResponse({ ok: true }, 204);
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (path in STUDIO_ROUTES) {
-      return textResponse(renderStudioHtml(STUDIO_ROUTES[path], url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
-    }
-    if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
-    if (path === '/robots.txt') {
-      return textResponse(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
-    }
-    if (path === '/sitemap.xml') {
-      const urls = ['/studio', '/en', '/de', '/fr', '/es', '/openapi.json', '/llms.txt']
-        .map((p) => `<url><loc>${url.origin}${p}</loc></url>`)
-        .join('');
-      return textResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`, 'application/xml', 200);
-    }
-    if (path === '/' || path === '/health') {
-      const paths = Object.keys(buildOpenApi(url.origin).paths);
-      return jsonResponse({
-        status: 'ok',
-        provider: 'ultrathink-labs',
-        version: '2.0.0',
-        runtime: 'cloudflare-workers-edge',
-        engines: paths.length,
-        studio_url: `${url.origin}/studio`,
-        endpoints: paths,
-      });
-    }
-    if (path === '/openapi.json') {
-      return jsonResponse(buildOpenApi(url.origin), 200, { 'cache-control': 'public, max-age=300' });
-    }
+      if (path in STUDIO_ROUTES) {
+        return textResponse(renderStudioHtml(STUDIO_ROUTES[path], url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+      }
+      if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/robots.txt') {
+        return textResponse(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
+      }
+      if (path === '/sitemap.xml') {
+        const urls = ['/studio', '/en', '/de', '/fr', '/es', '/openapi.json', '/llms.txt']
+          .map((p) => `<url><loc>${url.origin}${p}</loc></url>`)
+          .join('');
+        return textResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`, 'application/xml', 200);
+      }
+      if (path === '/' || path === '/health') {
+        const paths = Object.keys(buildOpenApi(url.origin).paths);
+        return jsonResponse({
+          status: 'ok',
+          provider: 'ultrathink-labs',
+          version: '2.1.0',
+          runtime: 'cloudflare-workers-edge',
+          engines: paths.length,
+          mcp_tools: Object.keys(MCP_TOOLS).length,
+          studio_url: `${url.origin}/studio`,
+          endpoints: paths,
+        });
+      }
+      if (path === '/openapi.json') {
+        return jsonResponse(buildOpenApi(url.origin), 200, { 'cache-control': 'public, max-age=300' });
+      }
 
-    const authErr = await checkAuth(request, env);
-    if (authErr) return authErr;
+      const authErr = await checkAuth(request, env);
+      if (authErr) return authErr;
 
-    if (path === '/mcp' && request.method === 'POST') return handleMcp(request);
-    if (path === '/v1/compliance-validate' && request.method === 'POST') {
-      const mode = (url.searchParams.get('mode') || 'einvoice').toLowerCase();
-      const raw = await request.text();
+      if (path === '/mcp') {
+        if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /mcp.' }, 405);
+        return handleMcp(request);
+      }
+      if (path === '/v1/compliance-validate') {
+        if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/compliance-validate.' }, 405);
+        const mode = (url.searchParams.get('mode') || 'einvoice').toLowerCase();
+        if (mode !== 'einvoice' && mode !== 'eudr') {
+          return jsonResponse({ error: 'Invalid mode. Supported modes: einvoice, eudr.' }, 400);
+        }
+        const raw = await readBoundedText(request);
+        if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
+        const t0 = Date.now();
+        const out = mode === 'eudr' ? validateAndRepairEudrGeoJson(raw) : validateEinvoiceXml(raw);
+        return jsonResponse({ provider: 'ultrathink-labs', engine: `compliance-${mode}`, count: 1, latency_ms: Date.now() - t0, data: [out] });
+      }
+
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method Not Allowed. Use GET for data query routes.' }, 405);
+      }
+
+      const ttl = clampInt(env?.CACHE_TTL_SEC, 180, 0, 3600);
+      const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      if (cache) {
+        const hit = await cache.match(new Request(url.toString()));
+        if (hit) return hit;
+      }
       const t0 = Date.now();
-      const out = mode === 'eudr' ? validateAndRepairEudrGeoJson(raw) : validateEinvoiceXml(raw);
-      return jsonResponse({ provider: 'ultrathink-labs', engine: `compliance-${mode}`, count: 1, latency_ms: Date.now() - t0, data: [out] });
+      const res = await routeGetApi(path, url.searchParams);
+      if (!res) return jsonResponse({ error: 'Not found', studio: `${url.origin}/studio`, endpoints: Object.keys(buildOpenApi(url.origin).paths) }, 404);
+      const [engine, rows] = res;
+      const response = jsonResponse(
+        { provider: 'ultrathink-labs', engine, count: rows.length, latency_ms: Date.now() - t0, data: rows },
+        200,
+        { 'cache-control': `public, max-age=${ttl}` },
+      );
+      if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(new Request(url.toString()), response.clone()));
+      return response;
+    } catch (err) {
+      return jsonResponse({ error: 'Internal Gateway Error', message: err?.message || 'Unexpected error' }, 500);
     }
-
-    const ttl = Number(env?.CACHE_TTL_SEC || 180);
-    const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    if (cache && request.method === 'GET') {
-      const hit = await cache.match(new Request(url.toString()));
-      if (hit) return hit;
-    }
-    const t0 = Date.now();
-    const res = await routeGetApi(path, url.searchParams);
-    if (!res) return jsonResponse({ error: 'Not found', studio: `${url.origin}/studio`, endpoints: Object.keys(buildOpenApi(url.origin).paths) }, 404);
-    const [engine, rows] = res;
-    const response = jsonResponse(
-      { provider: 'ultrathink-labs', engine, count: rows.length, latency_ms: Date.now() - t0, data: rows },
-      200,
-      { 'cache-control': `public, max-age=${ttl}` },
-    );
-    if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(new Request(url.toString()), response.clone()));
-    return response;
   },
 };
