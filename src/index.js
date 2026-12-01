@@ -34,6 +34,19 @@ import { buildOpenApi } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse, validatePolarKey } from './utils.js';
+import {
+  buildA2aAgentCard,
+  buildAgenticLinkHeader,
+  compareTwoDomainsUcp,
+  CURATED_COMPARISONS,
+  markdownAgentResponse,
+  normalizePublicDomain,
+  renderCompareHtml,
+  renderCompareOgSvg,
+  renderEmbedWidgetJs,
+  renderPageMarkdown,
+  wantsMarkdownForAgents,
+} from './viral_agentic.js';
 
 const POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
 const STUDIO_ROUTES = {
@@ -45,14 +58,15 @@ const STUDIO_ROUTES = {
   ...Object.fromEntries(Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }])),
 };
 const MCP_SERVER_INSTRUCTIONS =
-  'Ultrathink Labs Edge MCP provides 23 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES GeoJSON repair, BFSG/DSGVO/DMARC site scans), Google Universal Commerce Protocol (UCP /.well-known/ucp) & AI-Search GEO audits, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK HTS customs tariffs, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
+  'Ultrathink Labs Edge MCP provides 24 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES GeoJSON repair, BFSG/DSGVO/DMARC site scans), Google Universal Commerce Protocol (UCP /.well-known/ucp), Google A2A agent card & AI-Search GEO audits, head-to-head brand comparisons, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK HTS customs tariffs, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
 const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
 const MAX_BATCH_ITEMS = 25;
 
 const MCP_TOOLS = {
   ats_direct_jobs: ['Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs (e.g. greenhouse:stripe,ashby:linear)' }, keywords: { type: 'string' }, limit: { type: 'integer' } }],
   seo_geo_audit: ['Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }],
-  ucp_commerce_audit: ['Audit a domain for Google Universal Commerce Protocol (/.well-known/ucp), Gemini Shopping AP2 readiness, /llms.txt, and AI bot access.', async (a) => [await auditUcpAndAgenticCommerce(a.url || 'https://eurocompliancestudio.com')], { url: { type: 'string', description: 'Public store or website HTTPS URL to audit for /.well-known/ucp' } }],
+  ucp_commerce_audit: ['Audit a domain for Google Universal Commerce Protocol (/.well-known/ucp), Google A2A agent card, Markdown-for-Agents, /llms.txt, and AI bot access.', async (a) => [await auditUcpAndAgenticCommerce(a.url || 'https://eurocompliancestudio.com')], { url: { type: 'string', description: 'Public store or website HTTPS URL to audit for /.well-known/ucp' } }],
+  ucp_compare: ['Compare two public domains head-to-head on Google UCP (/.well-known/ucp), A2A agent card, /llms.txt, and AI crawler permissions.', async (a) => [await compareTwoDomainsUcp(a.a || 'allbirds.com', a.b || 'amazon.com')], { a: { type: 'string', description: 'First public domain (e.g. allbirds.com)' }, b: { type: 'string', description: 'Second public domain (e.g. amazon.com)' } }],
   google_news_intel: ['Fetch Google News articles and publishers for any query.', (a) => engineGoogleNews(a), { queries: { type: 'string', description: 'Search topic or ticker' }, when: { type: 'string' }, limit: { type: 'integer' } }],
   enrich_domain_tech: ['Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string', description: 'Public domain(s) to enrich' } }],
   appstore_reviews: ['Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a), { appIds: { type: 'string', description: 'Apple App Store numeric ID(s)' }, countries: { type: 'string' } }],
@@ -129,6 +143,10 @@ async function routeGetApi(pathname, sp) {
       return ['google-ucp-agentic-commerce-auditor', [await auditUcpAndAgenticCommerce(sp.get('url') || 'https://eurocompliancestudio.com')]];
     case '/v1/ucp-leaderboard':
       return ['google-ucp-2026-global-benchmark', [{ ...UCP_BENCHMARK_META, rows: UCP_BENCHMARK_ROWS }]];
+    case '/v1/ucp-compare': {
+      const cmp = await compareTwoDomainsUcp(sp.get('a') || 'allbirds.com', sp.get('b') || 'amazon.com');
+      return ['google-ucp-head-to-head-compare', [cmp]];
+    }
     default:
       return null;
   }
@@ -150,7 +168,7 @@ async function handleMcp(request) {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.3.0' },
+        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.5.0' },
         instructions: MCP_SERVER_INSTRUCTIONS,
         capabilities: { tools: {} },
       },
@@ -258,18 +276,49 @@ export default {
       if (request.method === 'OPTIONS') return jsonResponse({ ok: true }, 204);
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, '') || '/';
+      const linkHdr = buildAgenticLinkHeader(url.origin);
+      const wantMd = wantsMarkdownForAgents(request, url);
 
-      if (path === '/' && !url.hostname.startsWith('api.') && (request.headers.get('accept') || '').includes('text/html')) {
-        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+      if (path === '/' && !url.hostname.startsWith('api.') && (wantMd || (request.headers.get('accept') || '').includes('text/html'))) {
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/', url.origin), url.origin);
+        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300', vary: 'Accept', link: linkHdr });
       }
       if (path === '/' && (url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')) {
-        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/', url.origin), url.origin);
+        return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300', vary: 'Accept', link: linkHdr });
       }
       if (path === '/ucp-leaderboard') {
-        return textResponse(renderUcpLeaderboardHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/ucp-leaderboard', url.origin), url.origin);
+        return textResponse(renderUcpLeaderboardHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/compare' || (path.startsWith('/compare/') && path.length > 9)) {
+        const slug = path.startsWith('/compare/') ? decodeURIComponent(path.slice(9)).toLowerCase() : '';
+        const pair = slug ? CURATED_COMPARISONS[slug] : null;
+        if (slug && !pair) return jsonResponse({ error: 'Unknown curated matchup slug. Use /compare?a=<domainA>&b=<domainB>.' }, 404);
+        const domA = pair ? pair[0] : (url.searchParams.get('a') || 'allbirds.com');
+        const domB = pair ? pair[1] : (url.searchParams.get('b') || 'amazon.com');
+        const cmp = await compareTwoDomainsUcp(domA, domB);
+        if (cmp.status !== 200) return jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400);
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin, { compare: cmp }), url.origin);
+        return textResponse(renderCompareHtml(url.origin, cmp, slug), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/widget.js') {
+        return textResponse(renderEmbedWidgetJs(url.origin), 'application/javascript', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path === '/feed.xml') {
         return textResponse(renderAtomFeedXml(url.origin), 'application/atom+xml', 200, { 'cache-control': 'public, max-age=600' });
+      }
+      if (path === '/og/vs.svg') {
+        const a = url.searchParams.get('a') || 'allbirds.com';
+        const b = url.searchParams.get('b') || 'amazon.com';
+        const sa = parseOptionalNumber(url.searchParams.get('sa'));
+        const sb = parseOptionalNumber(url.searchParams.get('sb'));
+        return textResponse(renderCompareOgSvg(a, b, sa, sb), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
+      }
+      if (path.startsWith('/og/compare-') && path.endsWith('.svg')) {
+        const slug = decodeURIComponent(path.slice(12, -4)).toLowerCase();
+        const pair = CURATED_COMPARISONS[slug] || ['allbirds.com', 'amazon.com'];
+        return textResponse(renderCompareOgSvg(pair[0], pair[1]), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path.startsWith('/og/') && path.endsWith('.svg')) {
         const slug = decodeURIComponent(path.slice(4, -4));
@@ -281,32 +330,37 @@ export default {
             : pCfg?.h1 || 'EuroCompliance Studio';
         const cardSub = slug === 'ucp-leaderboard'
           ? 'Top 30 Global Brands Measured Live: Shopify DTC 100/100 vs Amazon 5/100'
-          : pCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 23 Remote MCP Tools';
+          : pCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 24 Remote MCP Tools';
         return textResponse(renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path.startsWith('/audit/') && path.length > 7) {
-        const rawDomain = decodeURIComponent(path.slice(7)).trim().replace(/^https?:\/\//i, '').split(/[/?#]/)[0].toLowerCase();
-        if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(rawDomain)) {
+        const rawDomain = normalizePublicDomain(decodeURIComponent(path.slice(7)));
+        if (!rawDomain) {
           return jsonResponse({ error: 'Invalid public domain for /audit/<domain>' }, 400);
         }
         const targetUrl = `https://${rawDomain}`;
         const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl)]);
         if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return jsonResponse({ error: 'Private or forbidden target domain' }, 400);
-        return textResponse(renderPublicAuditReportHtml(url.origin, rawDomain, ucpRes, euRes), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } }), url.origin);
+        return textResponse(renderPublicAuditReportHtml(url.origin, rawDomain, ucpRes, euRes), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
       }
       if (path in STUDIO_ROUTES) {
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin), url.origin);
         const cfg = STUDIO_ROUTES[path];
-        return textResponse(renderStudioHtml(cfg.lang, url.origin, cfg.tab, path), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+        return textResponse(renderStudioHtml(cfg.lang, url.origin, cfg.tab, path), 'text/html', 200, { 'cache-control': 'public, max-age=300', vary: 'Accept', link: linkHdr });
       }
       if (path === '/privacy') return textResponse(renderPrivacyHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/terms') return textResponse(renderTermsHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms-full.txt') return textResponse(buildLlmsFullTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
       if (path === `/${INDEXNOW_KEY}.txt`) return textResponse(INDEXNOW_KEY, 'text/plain', 200, { 'cache-control': 'public, max-age=86400' });
-      if (path === '/.well-known/ucp') return jsonResponse(buildSelfUcpManifest(url.origin), 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/.well-known/ucp') return jsonResponse(buildSelfUcpManifest(url.origin), 200, { 'cache-control': 'public, max-age=600', link: linkHdr });
+      if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') {
+        return jsonResponse(buildA2aAgentCard(url.origin, Object.keys(MCP_TOOLS).length), 200, { 'cache-control': 'public, max-age=600', link: linkHdr });
+      }
       if (path === '/.well-known/mcp.json') {
         const toolList = Object.entries(MCP_TOOLS).map(([name, [description]]) => ({ name, description }));
-        return jsonResponse(buildMcpDiscoveryJson(url.origin, toolList), 200, { 'cache-control': 'public, max-age=600' });
+        return jsonResponse(buildMcpDiscoveryJson(url.origin, toolList), 200, { 'cache-control': 'public, max-age=600', link: linkHdr });
       }
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {
         const scoreRaw = clampInt(url.searchParams.get('score'), 95, 0, 100);
@@ -337,26 +391,35 @@ export default {
         return textResponse(robots, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path === '/sitemap.xml') {
-        return textResponse(buildSitemapXml(url.origin), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
+        const comparePaths = [['/compare', '0.9', 'daily'], ...Object.keys(CURATED_COMPARISONS).map((s) => [`/compare/${s}`, '0.85', 'weekly'])];
+        return textResponse(buildSitemapXml(url.origin, comparePaths), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
       }
       if (path === '/' || path === '/health') {
         const paths = Object.keys(buildOpenApi(url.origin).paths);
-        return jsonResponse({
-          status: 'ok',
-          provider: 'ultrathink-labs',
-          version: '2.4.0',
-          runtime: 'cloudflare-workers-edge',
-          engines: paths.length,
-          mcp_tools: Object.keys(MCP_TOOLS).length,
-          pseo_pages: Object.keys(PSEO_PAGES).length,
-          studio_url: `${url.origin}/studio`,
-          leaderboard_url: `${url.origin}/ucp-leaderboard`,
-          feed_url: `${url.origin}/feed.xml`,
-          ucp_url: `${url.origin}/.well-known/ucp`,
-          mcp_discovery_url: `${url.origin}/.well-known/mcp.json`,
-          privacy_url: `${url.origin}/privacy`,
-          endpoints: paths,
-        });
+        return jsonResponse(
+          {
+            status: 'ok',
+            provider: 'ultrathink-labs',
+            version: '2.5.0',
+            runtime: 'cloudflare-workers-edge',
+            engines: paths.length,
+            mcp_tools: Object.keys(MCP_TOOLS).length,
+            pseo_pages: Object.keys(PSEO_PAGES).length,
+            markdown_for_agents: true,
+            studio_url: `${url.origin}/studio`,
+            leaderboard_url: `${url.origin}/ucp-leaderboard`,
+            compare_url: `${url.origin}/compare`,
+            widget_js_url: `${url.origin}/widget.js`,
+            feed_url: `${url.origin}/feed.xml`,
+            ucp_url: `${url.origin}/.well-known/ucp`,
+            a2a_agent_card_url: `${url.origin}/.well-known/agent-card.json`,
+            mcp_discovery_url: `${url.origin}/.well-known/mcp.json`,
+            privacy_url: `${url.origin}/privacy`,
+            endpoints: paths,
+          },
+          200,
+          { link: linkHdr },
+        );
       }
       if (path === '/openapi.json') {
         return jsonResponse(buildOpenApi(url.origin), 200, { 'cache-control': 'public, max-age=300' });
@@ -400,6 +463,9 @@ export default {
       const res = await routeGetApi(path, url.searchParams);
       if (!res) return jsonResponse({ error: 'Not found', studio: `${url.origin}/studio`, endpoints: Object.keys(buildOpenApi(url.origin).paths) }, 404);
       const [engine, rows] = res;
+      if (path === '/v1/ucp-compare' && rows[0]?.status === 400) {
+        return jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400);
+      }
       const response = jsonResponse(
         { provider: 'ultrathink-labs', engine, count: rows.length, latency_ms: Date.now() - t0, data: rows },
         200,

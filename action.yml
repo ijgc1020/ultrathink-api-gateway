@@ -1,0 +1,82 @@
+name: 'Ultrathink Google UCP, A2A & /llms.txt Audit'
+description: 'Zero-config CI/CD gate auditing /.well-known/ucp, Google A2A agent cards, /llms.txt, and AI shopping bot rules via EuroCompliance Studio.'
+author: 'Ultrathink Labs'
+branding:
+  icon: 'shield'
+  color: 'blue'
+inputs:
+  url:
+    description: 'Public store or website HTTPS URL to audit (e.g. https://yourstore.com)'
+    required: true
+  min_score:
+    description: 'Minimum required Agentic Commerce & UCP score (0-100). Default 0 (advisory summary only).'
+    required: false
+    default: '0'
+  compare_with:
+    description: 'Optional competitor domain to generate a Head-to-Head Battle Card link (e.g. amazon.com)'
+    required: false
+    default: ''
+outputs:
+  score:
+    description: 'Measured 0-100 Agentic Commerce & Google UCP score'
+    value: ${{ steps.audit.outputs.score }}
+  has_ucp:
+    description: 'Whether /.well-known/ucp is valid (true/false)'
+    value: ${{ steps.audit.outputs.has_ucp }}
+  has_llms_txt:
+    description: 'Whether /llms.txt is present (true/false)'
+    value: ${{ steps.audit.outputs.has_llms_txt }}
+  has_a2a:
+    description: 'Whether /.well-known/agent-card.json or /.well-known/agent.json is live (true/false)'
+    value: ${{ steps.audit.outputs.has_a2a }}
+  report_url:
+    description: 'Shareable live scorecard URL on EuroCompliance Studio'
+    value: ${{ steps.audit.outputs.report_url }}
+runs:
+  using: 'composite'
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        TARGET_URL: ${{ inputs.url }}
+        MIN_SCORE: ${{ inputs.min_score }}
+        COMPARE_WITH: ${{ inputs.compare_with }}
+      run: |
+        set -euo pipefail
+        ENCODED_URL=$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["TARGET_URL"], safe=""))')
+        RESP=$(curl -fsSL "https://api.eurocompliancestudio.com/v1/ucp-audit?url=${ENCODED_URL}")
+        SCORE=$(echo "$RESP" | jq -r '.data[0].agentic_commerce_score // 0')
+        DOMAIN=$(echo "$RESP" | jq -r '.data[0].domain // ""')
+        UCP_VALID=$(echo "$RESP" | jq -r '.data[0].ucp_valid // false')
+        UCP_VER=$(echo "$RESP" | jq -r '.data[0].ucp_version // "missing"')
+        HAS_LLMS=$(echo "$RESP" | jq -r '.data[0].has_llms_txt // false')
+        HAS_A2A=$(echo "$RESP" | jq -r '.data[0].has_a2a_agent_card // false')
+        BLOCKED=$(echo "$RESP" | jq -r '(.data[0].blocked_ai_bots // []) | join(", ")')
+        REPORT_URL="https://eurocompliancestudio.com/audit/${DOMAIN}"
+        BADGE_URL="https://eurocompliancestudio.com/badge/ucp?domain=${DOMAIN}&score=${SCORE}"
+        echo "score=${SCORE}" >> "$GITHUB_OUTPUT"
+        echo "has_ucp=${UCP_VALID}" >> "$GITHUB_OUTPUT"
+        echo "has_llms_txt=${HAS_LLMS}" >> "$GITHUB_OUTPUT"
+        echo "has_a2a=${HAS_A2A}" >> "$GITHUB_OUTPUT"
+        echo "report_url=${REPORT_URL}" >> "$GITHUB_OUTPUT"
+        {
+          echo "## Google UCP, A2A & /llms.txt Audit — \`${DOMAIN}\`"
+          echo ""
+          echo "[![Google UCP Audited](${BADGE_URL})](${REPORT_URL})"
+          echo ""
+          echo "| Metric | Value |"
+          echo "| :--- | :--- |"
+          echo "| **Agentic Commerce Score** | **${SCORE}/100** |"
+          echo "| **\`/.well-known/ucp\`** | \`${UCP_VALID}\` (${UCP_VER}) |"
+          echo "| **\`/llms.txt\`** | \`${HAS_LLMS}\` |"
+          echo "| **Google A2A Agent Card** | \`${HAS_A2A}\` |"
+          echo "| **Blocked AI Bots** | ${BLOCKED:-None} |"
+          echo "| **Full Live Scorecard** | ${REPORT_URL} |"
+          if [ -n "$COMPARE_WITH" ]; then
+            echo "| **Competitor Battle Card** | https://eurocompliancestudio.com/compare?a=${DOMAIN}&b=${COMPARE_WITH} |"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "${SCORE}" -lt "${MIN_SCORE}" ]; then
+          echo "::error::Agentic Commerce score ${SCORE}/100 is below min_score ${MIN_SCORE}. Fix guide: ${REPORT_URL}"
+          exit 1
+        fi

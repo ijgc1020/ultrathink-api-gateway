@@ -250,16 +250,18 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
       <button class="pri" onclick="runUcpAudit()">Audit Google UCP &amp; GEO</button>
       <button class="ok" onclick="downloadUcpJson()">Download /.well-known/ucp</button>
       <a class="btn" href="/ucp-leaderboard">Top 30 Brands Leaderboard →</a>
+      <a class="btn" href="/compare/allbirds-vs-amazon">⚔️ Brand vs Brand Battle</a>
     </div>
     <div id="ucpOut" class="box">Enter any ecommerce or SaaS domain to audit <code>/.well-known/ucp</code> (Google AI Mode &amp; Gemini Shopping), <code>/llms.txt</code>, and AI bot rules (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) — plus generate a copy-paste UCP manifest &amp; trust badge.</div>
   </section>
 
-  <!-- TAB 5: 23 GLOBAL EDGE APIS & REMOTE MCP -->
+  <!-- TAB 5: 25 GLOBAL EDGE APIS & REMOTE MCP -->
   <section id="p5" class="panel ${initialTab === 5 ? 'active' : ''}">
-    <strong>23 Live Cross-Nation Pure-HTTP Edge Endpoints + 23 Google Connected Apps Ready MCP Tools (<code>POST /mcp</code>)</strong>
+    <strong>25 Live Cross-Nation Pure-HTTP Edge Endpoints + 24 Google Connected Apps Ready MCP Tools (<code>POST /mcp</code>)</strong>
     <p style="color:var(--mut);font-size:12px">Click any live endpoint to inspect real-time JSON straight from Cloudflare's global edge:</p>
     <div class="row">
       <a class="btn pri" href="/v1/ucp-audit?url=https://eurocompliancestudio.com" target="_blank">Google UCP Audit API</a>
+      <a class="btn pri" href="/v1/ucp-compare?a=allbirds.com&b=amazon.com" target="_blank">UCP Brand vs Brand API</a>
       <a class="btn pri" href="/v1/taiwan-monthly-revenue?symbols=2330,2317,2454,2382,6669" target="_blank">Taiwan Semi Monthly Rev (TSMC)</a>
       <a class="btn" href="/v1/tariff-hts-lookup?keyword=laptop&country=US" target="_blank">USITC 10-Digit HTS Tariff</a>
       <a class="btn" href="/v1/eu-ted-tenders?countries=DEU,FRA&limit=5" target="_blank">EU TED v3 Tenders</a>
@@ -271,8 +273,10 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
       <a class="btn" href="/v1/eu-ctis-trials?keyword=oncology&limit=5" target="_blank">EU CTIS Clinical Trials</a>
       <a class="btn" href="/v1/global-recalls?source=ALL&limit=6" target="_blank">Global GTIN Product Recalls</a>
       <a class="btn ok" href="/.well-known/ucp" target="_blank">/.well-known/ucp</a>
+      <a class="btn ok" href="/.well-known/agent-card.json" target="_blank">/.well-known/agent-card.json (A2A)</a>
       <a class="btn ok" href="/.well-known/mcp.json" target="_blank">/.well-known/mcp.json</a>
       <a class="btn ok" href="/openapi.json" target="_blank">OpenAPI 3.1 Spec</a>
+      <a class="btn" href="/widget.js" target="_blank">Embed /widget.js</a>
       <a class="btn" href="https://app.eurocompliancestudio.com/app" target="_blank" rel="noopener">Shopify GEO &amp; Recall Shield</a>
     </div>
   </section>
@@ -292,7 +296,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/mcp.json">/.well-known/mcp.json</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
+    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/agent-card.json">A2A Card</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
     <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON/UCP tools; not legal advice.</div>
   </footer>
 </div>
@@ -495,11 +499,13 @@ if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').text
 export function renderLlmsTxt(origin) {
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC scanner), Google Universal Commerce Protocol (UCP /.well-known/ucp) validator, and 23 Remote MCP tools.
+> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC scanner), Google Universal Commerce Protocol (UCP /.well-known/ucp) & Google A2A validator, and 24 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
 
 ## Interactive Web Tools (Zero Upload · EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)
 - [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard)
+- [Head-to-Head Brand vs Brand UCP Battle (Allbirds vs Amazon)](${origin}/compare/allbirds-vs-amazon)
+- [Compare Any Two Domains Live](${origin}/compare)
 - [Live Shareable Domain Audit Scorecard](${origin}/audit/allbirds.com)
 - [Atom 1.0 Updates Feed](${origin}/feed.xml)
 - [Google UCP (/.well-known/ucp) Validator & Generator](${origin}/ucp-validator)
@@ -509,13 +515,16 @@ export function renderLlmsTxt(origin) {
 - [EUDR TRACES-NT GeoJSON Auto-Repairer](${origin}/eudr-geojson-validator)
 - [BFSG & DSGVO Website Scanner (DE)](${origin}/bfsg-accessibility-check)
 - [EU GPSR & US CPSC Product Recall GTIN Checker](${origin}/gpsr-recall-checker)
-- [23 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
+- [24 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 
-## Machine-Readable APIs, UCP & MCP
+## Machine-Readable APIs, UCP, A2A & MCP
 - [Complete AI Reference (/llms-full.txt)](${origin}/llms-full.txt)
 - [Google UCP Business Profile](${origin}/.well-known/ucp)
+- [Google A2A Protocol Agent Card](${origin}/.well-known/agent-card.json)
 - [MCP Discovery Manifest](${origin}/.well-known/mcp.json)
 - [OpenAPI 3.1 Specification](${origin}/openapi.json)
+- [Embeddable Blog/Agency Checker Widget](/widget.js): \`<script src="${origin}/widget.js" async></script>\`
+- Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Streamable JSON-RPC 2.0 Remote MCP: \`POST ${origin}/mcp\`
 - Shopify App (GEO & Recall Shield): https://app.eurocompliancestudio.com/app
 - RapidAPI Hub: ${RAPIDAPI_URL}

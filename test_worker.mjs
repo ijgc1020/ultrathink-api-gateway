@@ -13,18 +13,49 @@ async function call(path, init = {}, env = OPEN_ENV) {
   return worker.fetch(req, env, {});
 }
 
-// 1. Health, OpenAPI 3.1 (23 paths), Root SEO HTML vs API JSON, Discovery manifests, Badges & all 24 pSEO routes
-const health = await (await call('/health')).json();
+// 1. Health, OpenAPI 3.1 (25 paths), Root SEO HTML vs API JSON, Discovery manifests, Badges & all 24 pSEO routes
+const healthResp = await call('/health');
+assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
+const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.4.0');
-assert.equal(health.engines, 24);
-assert.equal(health.mcp_tools, 23);
+assert.equal(health.version, '2.5.0');
+assert.equal(health.engines, 25);
+assert.equal(health.mcp_tools, 24);
 assert.equal(health.pseo_pages, 24);
+assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 24);
+assert.equal(oaPaths.length, 25);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
+
+// v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
+const a2aCard = await (await call('/.well-known/agent-card.json')).json();
+assert.equal(a2aCard.version, '2.5.0');
+assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
+const a2aLegacy = await (await call('/.well-known/agent.json')).json();
+assert.equal(a2aLegacy.name, a2aCard.name);
+
+const mdLbResp = await call('/ucp-leaderboard', { headers: { accept: 'text/markdown' } });
+assert((mdLbResp.headers.get('content-type') || '').includes('text/markdown'), 'Markdown-for-Agents negotiation failed');
+assert(Number(mdLbResp.headers.get('x-markdown-tokens')) > 100);
+assert((await mdLbResp.text()).includes('# 2026 Google UCP & /llms.txt Global Adoption Leaderboard'));
+const mdToolResp = await call('/ucp-validator?format=md');
+assert((mdToolResp.headers.get('content-type') || '').includes('text/markdown'));
+assert((await mdToolResp.text()).includes('Frequently Asked Questions'));
+
+const vsSvg = await (await call('/og/vs.svg?a=allbirds.com&b=amazon.com')).text();
+assert(vsSvg.includes('100/100') && vsSvg.includes('5/100') && vsSvg.includes('VS') && !vsSvg.includes('<script>'));
+const vsCuratedSvg = await (await call('/og/compare-gymshark-vs-nike.svg')).text();
+assert(vsCuratedSvg.includes('Gymshark') && vsCuratedSvg.includes('Nike'));
+
+const widgetJs = await (await call('/widget.js')).text();
+assert(widgetJs.includes('attachShadow') && !widgetJs.includes('innerHTML'), 'Widget must use Shadow DOM with zero innerHTML XSS sinks');
+new Function(widgetJs); // Throws SyntaxError if widget JS is invalid!
+
+assert.equal((await call('/compare?a=127.0.0.1&b=amazon.com')).status, 400);
+assert.equal((await call('/v1/ucp-compare?a=169.254.169.254&b=amazon.com')).status, 400);
+assert.equal((await call('/compare/nonexistent-matchup')).status, 404);
 
 // v2.4 Viral Growth Assets: Leaderboard HTML + JSON API, Atom Feed, Dynamic OG Card SVG, Live /audit SSRF guard & Object-Map UCP validation
 const lbHtml = await (await call('/ucp-leaderboard')).text();
@@ -51,11 +82,11 @@ const selfUcp = await (await call('/.well-known/ucp')).json();
 assert.equal(validateUcpManifestObject(selfUcp).valid, true);
 assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
 const mcpDisc = await (await call('/.well-known/mcp.json')).json();
-assert.equal(mcpDisc.tool_count, 23);
-assert((await (await call('/llms-full.txt')).text()).includes('Google UCP'));
+assert.equal(mcpDisc.tool_count, 24);
+assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 34, 'Sitemap must include >=34 canonical URLs');
+assert((smXml.match(/<url>/g) || []).length >= 45, 'Sitemap must include >=45 canonical URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
 
@@ -98,7 +129,7 @@ const mcpInit = await (await call('/mcp', {
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
 }, ENFORCED_ENV)).json();
-assert(mcpInit.result.instructions.includes('23 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
+assert(mcpInit.result.instructions.includes('24 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -106,7 +137,7 @@ const mcpListResp = await call('/mcp', {
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
 const mcpListJson = await mcpListResp.json();
-assert.equal(mcpListJson.result.tools.length, 23);
+assert.equal(mcpListJson.result.tools.length, 24);
 assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
@@ -240,7 +271,13 @@ const ted = await (await call('/v1/eu-ted-tenders?countries=DEU&limit=3')).json(
 assert(ted.count >= 1);
 const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).json();
 assert.equal(site.count, 1);
+const cmpLive = await (await call('/v1/ucp-compare?a=allbirds.com&b=amazon.com')).json();
+assert.equal(cmpLive.count, 1);
+assert.equal(cmpLive.data[0].winner, 'allbirds.com');
+assert(cmpLive.data[0].score_margin >= 60, `Expected Allbirds to crush Amazon by >=60pts, got ${cmpLive.data[0].score_margin}`);
+const cmpHtml = await (await call('/compare/allbirds-vs-amazon')).text();
+assert(cmpHtml.includes('allbirds.com vs amazon.com') && cmpHtml.includes('og/compare-allbirds-vs-amazon.svg'));
 
 console.log(
-  `PASS Edge Gateway v2.4 Viral Growth, Leaderboard & UCP Suite (24 endpoints, 23 Google-Connected-Apps MCP tools, 24 pSEO pages + Top-30 Leaderboard + /audit SSR + OG SVG): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, UCP_ObjMap=VALID, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
+  `PASS Edge Gateway v2.5 Agentic Web Viral Stack (25 endpoints, 24 MCP tools, A2A Agent Card, Markdown-for-Agents, /compare VS Battles, Shadow-DOM /widget.js, GitHub Action): ReDoS=${redosMs}ms, SSRF=BLOCKED, AllbirdsVsAmazon=+${cmpLive.data[0].score_margin}pts, Sitemap=${(smXml.match(/<url>/g) || []).length} URLs, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
 );

@@ -143,7 +143,7 @@ export function renderUcpLeaderboardHtml(origin) {
 <div class="wrap">
   <div class="row" style="justify-content:space-between;margin-bottom:14px">
     <div class="brand">ULTRATHINK LABS · 2026 ORIGINAL BENCHMARK DATA</div>
-    <div class="row"><a class="btn" href="/">← EuroCompliance Studio</a><a class="btn pri" href="/ucp-validator">Free UCP Validator</a><a class="btn" href="/v1/ucp-leaderboard" target="_blank">JSON API</a></div>
+    <div class="row"><a class="btn" href="/">← EuroCompliance Studio</a><a class="btn" href="/compare">⚔️ Brand vs Brand Battle</a><a class="btn pri" href="/ucp-validator">Free UCP Validator</a><a class="btn" href="/v1/ucp-leaderboard" target="_blank">JSON API</a></div>
   </div>
   <h1>2026 Google UCP (<code>/.well-known/ucp</code>) &amp; <code>/llms.txt</code> Global Leaderboard</h1>
   <p class="sub">Measured live on <strong>${UCP_BENCHMARK_META.measured_at_utc}</strong> across 30 major ecommerce, SaaS, EU retail, and AI domains. Key finding: <strong>100% of audited Shopify Plus DTC brands already publish live <code>/.well-known/ucp</code> manifests (100/100)</strong>, while Amazon (5/100), eBay (5/100), Walmart (35/100), Nike (35/100), IKEA (35/100), Zalando (60/100), and Decathlon (35/100) have zero UCP support.</p>
@@ -181,6 +181,24 @@ export function renderUcpLeaderboardHtml(origin) {
         <tbody id="tb">${rowsHtml}</tbody>
       </table>
     </div>
+  </div>
+
+  <div class="card">
+    <strong>⚔️ Trending 2026 Head-to-Head Brand Battles &amp; Free Blog Embed Widget</strong>
+    <div class="row" style="margin:10px 0 12px">
+      <a class="btn" href="/compare/allbirds-vs-amazon">Allbirds (100) vs Amazon (5)</a>
+      <a class="btn" href="/compare/gymshark-vs-nike">Gymshark (100) vs Nike (35)</a>
+      <a class="btn" href="/compare/brooklinen-vs-ikea">Brooklinen (100) vs IKEA (35)</a>
+      <a class="btn" href="/compare/zalando-vs-decathlon">Zalando (60) vs Decathlon (35)</a>
+      <a class="btn pri" href="/compare">Compare Any 2 Brands →</a>
+    </div>
+    <p style="color:var(--mut);font-size:12.5px;margin:6px 0"><strong>Embed a free live UCP &amp; /llms.txt checker on your blog or agency site (1 line, Shadow DOM, zero cookies):</strong></p>
+    <pre>&lt;script src="${origin}/widget.js" data-theme="dark" async&gt;&lt;/script&gt;</pre>
+    <p style="color:var(--mut);font-size:12.5px;margin:8px 0 4px"><strong>Add automated CI/CD UCP + A2A checks to GitHub Actions:</strong></p>
+    <pre>- uses: ijgc1020/ultrathink-api-gateway@main
+  with:
+    url: https://yourstore.com
+    compare_with: amazon.com</pre>
   </div>
 
   <div class="card">
@@ -244,7 +262,7 @@ export function renderPublicAuditReportHtml(origin, domain, ucp, eu) {
 <div class="wrap">
   <div class="row" style="justify-content:space-between;margin-bottom:14px">
     <div class="brand">ULTRATHINK LABS · LIVE EDGE SCORECARD</div>
-    <div class="row"><a class="btn" href="/ucp-leaderboard">Top 30 Leaderboard</a><a class="btn pri" href="/ucp-validator">Audit Another Site</a></div>
+    <div class="row"><a class="btn" href="/ucp-leaderboard">Top 30 Leaderboard</a><a class="btn" href="/compare?a=${encodeURIComponent(domain)}&amp;b=amazon.com">⚔️ Battle vs Amazon</a><a class="btn pri" href="/ucp-validator">Audit Another Site</a></div>
   </div>
   <h1>${safeDom} — Live Agentic Commerce &amp; EU Compliance Report</h1>
   <p class="sub">Real-time stateless audit checking Google Universal Commerce Protocol (<code>/.well-known/ucp</code>), <code>/llms.txt</code>, AI crawler permissions, EU BFSG accessibility, DSGVO Google Fonts, and DNS DMARC/SPF.</p>

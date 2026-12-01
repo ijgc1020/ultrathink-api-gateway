@@ -306,11 +306,12 @@ export function buildFaqJsonLd(faqs) {
   return `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
 }
 
-/** Build full XML Sitemap with all 32+ canonical HTML, pSEO, API, and discovery URLs. */
-export function buildSitemapXml(origin) {
+/** Build full XML Sitemap with all 45+ canonical HTML, pSEO, Compare, API, and discovery URLs. */
+export function buildSitemapXml(origin, extraPaths = []) {
   const corePaths = [
     ['/', '1.0', 'daily'],
     ['/ucp-leaderboard', '0.95', 'daily'],
+    ...extraPaths,
     ['/studio', '0.9', 'weekly'],
     ['/en', '0.9', 'weekly'],
     ['/de', '0.9', 'weekly'],
@@ -323,6 +324,7 @@ export function buildSitemapXml(origin) {
     ['/llms-full.txt', '0.8', 'weekly'],
     ['/feed.xml', '0.7', 'daily'],
     ['/openapi.json', '0.7', 'weekly'],
+    ['/.well-known/agent-card.json', '0.7', 'weekly'],
   ];
   const rows = corePaths
     .map(([p, prio, freq]) => `<url><loc>${origin}${p}</loc><lastmod>${LASTMOD_DATE}</lastmod><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`)
@@ -343,15 +345,20 @@ export function buildLlmsFullTxt(origin) {
 - Remote MCP Server (JSON-RPC 2.0, Google Connected Apps ready): \`POST ${origin}/mcp\`
 - MCP Discovery Manifest: ${origin}/.well-known/mcp.json
 - Google UCP Manifest: ${origin}/.well-known/ucp
+- Google A2A Protocol Agent Card: ${origin}/.well-known/agent-card.json (alias: /.well-known/agent.json)
+- Markdown for Agents Content Negotiation: send \`Accept: text/markdown\` (or \`?format=md\`) to any HTML page
 - OpenAPI 3.1 Specification: ${origin}/openapi.json
+- Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
+- Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Short AI Index: ${origin}/llms.txt
 - Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/app
-- RapidAPI Hub (21 live endpoints): https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
+- RapidAPI Hub (23 live endpoints): https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
 - Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
 
-## 2026 Original Benchmark Data (Cite This)
+## 2026 Original Benchmark Data & Head-to-Head Battles (Cite This)
 - [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard) — Live audit showing 100% UCP adoption among top Shopify Plus DTC brands (Allbirds, Gymshark, Glossier, ColourPop, Brooklinen) vs 0% at Amazon, eBay, Walmart, Nike, IKEA, Zalando, and Decathlon.
-- Live JSON Benchmark API: ${origin}/v1/ucp-leaderboard
+- Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
+- Live JSON Benchmark & Compare APIs: ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
 - Live Shareable Domain Scorecards: ${origin}/audit/{domain}
 
 ## All 24 Free Interactive Tools & Statutory Guides

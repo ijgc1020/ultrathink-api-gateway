@@ -1,15 +1,16 @@
-# EuroCompliance Studio & Ultrathink Global Edge MCP (`v2.3`)
+# EuroCompliance Studio & Ultrathink Global Edge MCP (`v2.5`)
 
 [![Google UCP Ready](https://eurocompliancestudio.com/badge/ucp?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/ucp-validator?url=https://eurocompliancestudio.com)
 [![AI-Search GEO](https://eurocompliancestudio.com/badge/geo?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/llms-txt-generator)
 [![EU Compliance](https://eurocompliancestudio.com/badge/compliance?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/bfsg-accessibility-check)
 
-**Zero-storage, stateless European statutory compliance studio, first-mover Google Universal Commerce Protocol (`/.well-known/ucp`) validator, AI-Search GEO auditor, and 23 live pure-HTTP Edge APIs + Remote MCP tools (`POST https://api.eurocompliancestudio.com/mcp`) running on Cloudflare Workers.**
+**Zero-storage, stateless European statutory compliance studio, first-mover Google Universal Commerce Protocol (`/.well-known/ucp`) & Google A2A validator, Top-30 Global UCP Leaderboard, Head-to-Head Brand Battle Engine, Free GitHub Action, Embeddable Shadow-DOM Widget, and 25 live Edge APIs + 24 Remote MCP tools (`POST https://api.eurocompliancestudio.com/mcp`) running on Cloudflare Workers.**
 
 - **Web Studio (EN · DE · FR · ES):** https://eurocompliancestudio.com
-- **API & Remote MCP Endpoint:** https://api.eurocompliancestudio.com (`POST /mcp`, Google Connected Apps Platform ready with `instructions`, `readOnlyHint` annotations & typed JSON schemas)
-- **Machine-Readable Discovery:** [OpenAPI 3.1](https://eurocompliancestudio.com/openapi.json) · [`/.well-known/ucp`](https://eurocompliancestudio.com/.well-known/ucp) · [`/.well-known/mcp.json`](https://eurocompliancestudio.com/.well-known/mcp.json) · [`/llms.txt`](https://eurocompliancestudio.com/llms.txt) · [`/llms-full.txt`](https://eurocompliancestudio.com/llms-full.txt)
-- **Ecosystem Distribution:** [Shopify App (`Ultrathink GEO & Recall Shield`)](https://app.eurocompliancestudio.com/app) · [RapidAPI Hub (21 Endpoints)](https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api) · [Apify Store (27 Actors)](https://apify.com/ultrathink-labs) · [Pro License (Polar.sh)](https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN)
+- **2026 Original Benchmark:** [Top-30 Google UCP & `/llms.txt` Global Leaderboard](https://eurocompliancestudio.com/ucp-leaderboard) — **100% of audited Shopify Plus DTC brands (`Allbirds`, `Brooklinen`, `ColourPop`, `Glossier`, `Gymshark`) score 100/100 on UCP, while `Amazon` (5/100), `eBay` (5/100), `Walmart` (35/100), `Nike`, `IKEA`, `Zalando`, and `Decathlon` have zero UCP support.**
+- **Viral Head-to-Head Battle Cards:** [Allbirds vs Amazon](https://eurocompliancestudio.com/compare/allbirds-vs-amazon) · [Gymshark vs Nike](https://eurocompliancestudio.com/compare/gymshark-vs-nike) · [Brooklinen vs IKEA](https://eurocompliancestudio.com/compare/brooklinen-vs-ikea) · [Compare Any 2 Stores](https://eurocompliancestudio.com/compare) · [Live Domain Scorecard (`/audit/<domain>`)](https://eurocompliancestudio.com/audit/allbirds.com)
+- **Full 5-Protocol 2026 Agentic Discovery:** [OpenAPI 3.1](https://eurocompliancestudio.com/openapi.json) · [`/.well-known/ucp`](https://eurocompliancestudio.com/.well-known/ucp) · [`/.well-known/agent-card.json` (Google A2A)](https://eurocompliancestudio.com/.well-known/agent-card.json) · [`/.well-known/mcp.json`](https://eurocompliancestudio.com/.well-known/mcp.json) · [`/llms.txt`](https://eurocompliancestudio.com/llms.txt) · [`/llms-full.txt`](https://eurocompliancestudio.com/llms-full.txt) · **Markdown for Agents (`Accept: text/markdown` or `?format=md`)**
+- **Ecosystem Distribution:** [Shopify App (`Ultrathink GEO & Recall Shield`)](https://app.eurocompliancestudio.com/app) · [RapidAPI Hub](https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api) · [Apify Store (27 Actors)](https://apify.com/ultrathink-labs) · [Pro License (Polar.sh)](https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN)
 
 ---
 
@@ -37,7 +38,25 @@
 | **Pan-EU E-Invoicing** | [Peppol BIS Billing 3.0 Validator](https://eurocompliancestudio.com/peppol-bis-validator) · [EN 16931 XML Validator](https://eurocompliancestudio.com/en16931-xml-validator) · [Factura Electrónica EN 16931](https://eurocompliancestudio.com/factura-electronica-en16931) | EN / ES |
 | **EU GPSR & US CPSC Recalls** | [EU GPSR & US CPSC Product Recall GTIN Checker](https://eurocompliancestudio.com/gpsr-recall-checker) | EN |
 | **KYB, VAT & Customs Tariffs** | [Live EU VIES VAT & Pan-EU KYB Checker](https://eurocompliancestudio.com/eu-vat-vies-checker) · [10-Digit USITC HTS & UK HMRC Tariff Checker](https://eurocompliancestudio.com/us-hts-tariff-checker) | EN |
-| **MCP Agents** | [23 Live Remote MCP Tools Directory](https://eurocompliancestudio.com/mcp-tools-directory) | EN |
+| **MCP Agents** | [24 Live Remote MCP Tools Directory](https://eurocompliancestudio.com/mcp-tools-directory) | EN |
+
+---
+
+## Free GitHub Action (CI/CD Google UCP, A2A & `/llms.txt` Gate)
+
+```yaml
+- uses: ijgc1020/ultrathink-api-gateway@main
+  with:
+    url: https://yourstore.com
+    min_score: 70
+    compare_with: amazon.com
+```
+
+## 1-Line Embeddable Blog & Agency Checker Widget (Shadow DOM, Zero Cookies)
+
+```html
+<script src="https://eurocompliancestudio.com/widget.js" data-theme="dark" async></script>
+```
 
 ---
 

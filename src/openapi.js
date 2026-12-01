@@ -268,6 +268,17 @@ export function buildOpenApi(origin) {
           responses: { 200: { description: 'OK' } },
         },
       },
+      '/v1/ucp-compare': {
+        get: {
+          operationId: 'compareDomainsUcp',
+          summary: 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains',
+          parameters: [
+            { name: 'a', in: 'query', schema: { type: 'string', default: 'allbirds.com' } },
+            { name: 'b', in: 'query', schema: { type: 'string', default: 'amazon.com' } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
     },
   };
 }

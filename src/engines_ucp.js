@@ -99,6 +99,7 @@ export function buildMcpDiscoveryJson(origin, tools) {
     openapi_url: `${cleanOrigin}/openapi.json`,
     llms_txt_url: `${cleanOrigin}/llms.txt`,
     ucp_url: `${cleanOrigin}/.well-known/ucp`,
+    a2a_agent_card_url: `${cleanOrigin}/.well-known/agent-card.json`,
     privacy_policy_url: `${cleanOrigin}/privacy`,
     terms_url: `${cleanOrigin}/terms`,
     authentication: { type: 'none_or_api_key', pro_checkout: 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN' },
@@ -184,11 +185,21 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
   }
   const origin = parsed.origin;
   const domain = parsed.hostname.replace(/^www\./i, '');
-  const [ucpResp, llmsResp, robResp] = await Promise.all([
+  const [ucpResp, llmsResp, robResp, a2aResp, mdResp] = await Promise.all([
     safeFetchText(`${origin}/.well-known/ucp`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, headers: { accept: 'application/json' } }),
     safeFetchText(`${origin}/llms.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS }),
     safeFetchText(`${origin}/robots.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS }),
+    safeFetchText(`${origin}/.well-known/agent-card.json`, { timeoutMs: 4500, headers: { accept: 'application/json' } }),
+    safeFetchText(origin, { timeoutMs: 4500, headers: { accept: 'text/markdown' } }),
   ]);
+
+  let hasA2a = Boolean(a2aResp.ok && a2aResp.text.trim().startsWith('{') && /"skills"|"name"/i.test(a2aResp.text.slice(0, 600)));
+  if (!hasA2a) {
+    const legacyA2a = await safeFetchText(`${origin}/.well-known/agent.json`, { timeoutMs: 3500, headers: { accept: 'application/json' } });
+    hasA2a = Boolean(legacyA2a.ok && legacyA2a.text.trim().startsWith('{') && /"skills"|"name"/i.test(legacyA2a.text.slice(0, 600)));
+  }
+  const mdCt = String(mdResp.headers?.get?.('content-type') || '').toLowerCase();
+  const supportsMarkdownForAgents = Boolean(mdResp.ok && mdCt.includes('text/markdown'));
 
   let hasUcp = false;
   let ucpValidation = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['No /.well-known/ucp manifest found (HTTP ' + (ucpResp.status || 0) + ').'], warnings: [] };
@@ -231,6 +242,8 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
     ucp_capabilities: ucpValidation.capabilities,
     ucp_signing_keys_count: ucpValidation.key_count,
     has_llms_txt: hasLlmsTxt,
+    has_a2a_agent_card: hasA2a,
+    supports_markdown_for_agents: supportsMarkdownForAgents,
     blocked_ai_bots: blockedAiBots,
     issues,
     generated_ucp_manifest: generateUcpManifest(origin),
