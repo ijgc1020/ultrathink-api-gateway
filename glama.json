@@ -1,0 +1,9 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/connector.json",
+  "maintainers": ["ijgc1020"],
+  "name": "Ultrathink Labs EuroCompliance & Google UCP MCP",
+  "homepage": "https://eurocompliancestudio.com",
+  "endpoint": "https://api.eurocompliancestudio.com/mcp",
+  "transport": "streamable-http",
+  "discovery": "https://eurocompliancestudio.com/.well-known/mcp.json"
+}

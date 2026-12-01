@@ -102,10 +102,13 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   <meta property="og:title" content="${pageTitle}" />
   <meta property="og:description" content="${pageDesc}" />
   <meta property="og:url" content="${canonical}" />
+  <meta property="og:image" content="${origin}/og/${(reqPath || 'home').replace(/^\/+/, '') || 'home'}.svg" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${pageTitle}" />
   <meta name="twitter:description" content="${pageDesc}" />
+  <meta name="twitter:image" content="${origin}/og/${(reqPath || 'home').replace(/^\/+/, '') || 'home'}.svg" />
+  <link rel="alternate" type="application/atom+xml" title="EuroCompliance Studio &amp; Google UCP Feed" href="${origin}/feed.xml" />
   <script type="application/ld+json">${jsonLd}</script>${faqJsonLd}
   <style>
     :root{--bg:#070d1a;--card:#0f172a;--line:#1e293b;--fg:#f8fafc;--mut:#94a3b8;--acc:#06b6d4;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;}
@@ -246,6 +249,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
       <input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="max-width:420px" />
       <button class="pri" onclick="runUcpAudit()">Audit Google UCP &amp; GEO</button>
       <button class="ok" onclick="downloadUcpJson()">Download /.well-known/ucp</button>
+      <a class="btn" href="/ucp-leaderboard">Top 30 Brands Leaderboard →</a>
     </div>
     <div id="ucpOut" class="box">Enter any ecommerce or SaaS domain to audit <code>/.well-known/ucp</code> (Google AI Mode &amp; Gemini Shopping), <code>/llms.txt</code>, and AI bot rules (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) — plus generate a copy-paste UCP manifest &amp; trust badge.</div>
   </section>
@@ -445,6 +449,7 @@ async function runUcpAudit(){
     </div>
     <div style="font-size:12px"><b>UCP Version:</b> \${esc(d.ucp_version||'—')} · <b>Transports:</b> \${esc((d.ucp_transports||[]).join(', ')||'—')} · <b>Blocked AI Bots:</b> \${esc((d.blocked_ai_bots||[]).join(', ')||'None')}</div>
     \${(d.issues||[]).length?'<ul class="warn">'+d.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p class="good">✓ Full Google UCP + AI Search GEO readiness verified!</p>'}
+    <div style="margin-top:8px"><strong style="font-size:12px;color:#34d399">Shareable Scorecard Link:</strong> <a href="/audit/\${encodeURIComponent(d.domain||'')}" target="_blank" style="color:#38bdf8">\${esc(location.origin)}/audit/\${esc(d.domain||'')}</a></div>
     <div style="margin-top:8px"><strong style="font-size:12px;color:#34d399">Embeddable Badge Markdown:</strong><input type="text" readonly value="\${esc(d.embed_badge_markdown||'')}" onclick="this.select()" style="margin-top:4px;font-size:11px" /></div>
     <pre style="font-size:11px;overflow:auto;max-height:180px;color:#7dd3fc;margin-top:8px">\${esc(JSON.stringify(d.generated_ucp_manifest||{},null,2))}</pre>\`;
 }
@@ -494,6 +499,9 @@ export function renderLlmsTxt(origin) {
 
 ## Interactive Web Tools (Zero Upload · EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)
+- [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard)
+- [Live Shareable Domain Audit Scorecard](${origin}/audit/allbirds.com)
+- [Atom 1.0 Updates Feed](${origin}/feed.xml)
 - [Google UCP (/.well-known/ucp) Validator & Generator](${origin}/ucp-validator)
 - [Free /llms.txt & AI Bot Checker](${origin}/llms-txt-generator)
 - [XRechnung 3.0.2 & ZUGFeRD Viewer (DE)](${origin}/xrechnung-viewer)

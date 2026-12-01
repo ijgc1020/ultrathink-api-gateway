@@ -1,11 +1,11 @@
-/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.3 (23 live endpoints). */
+/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.4 (24 live endpoints). */
 
 export function buildOpenApi(origin) {
   return {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP & EU Compliance API',
-      version: '2.3.0',
+      version: '2.4.0',
       description:
         '21 sub-second pure-HTTP global edge APIs & 22 Remote MCP tools covering Direct ATS Jobs, SEO/GEO llms.txt Audits, Taiwan Semiconductor Monthly Revenue (TWSE), Post-De-Minimis US/UK HTS Tariffs, EU TED Tenders, Pan-EU/LATAM KYB + VIES VAT (FR/PL/CZ/NO/BR/GLEIF), France BODACC Insolvencies, Spain BOE Gazette, China ModelScope AI Radar, EU CTIS Clinical Trials, Global GTIN Product Recalls, XRechnung/Factur-X EN 16931 Validation, EUDR TRACES GeoJSON Auto-Repair, and EU BFSG/DSGVO/DMARC Compliance.',
     },
@@ -258,6 +258,13 @@ export function buildOpenApi(origin) {
           operationId: 'auditUcpCommerce',
           summary: 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator',
           parameters: [{ name: 'url', in: 'query', schema: { type: 'string', default: 'https://eurocompliancestudio.com' } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/ucp-leaderboard': {
+        get: {
+          operationId: 'getUcpBenchmarkLeaderboard',
+          summary: '2026 Global Google UCP (/.well-known/ucp) & /llms.txt Adoption Benchmark Dataset (Top 30 Brands)',
           responses: { 200: { description: 'OK' } },
         },
       },

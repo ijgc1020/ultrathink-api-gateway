@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "com.eurocompliancestudio/ultrathink-edge-mcp",
+  "description": "23 stateless read-only MCP tools for EU statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, EUDR GeoJSON auto-repair, BFSG/DSGVO), Google UCP (/.well-known/ucp) validation, global GTIN safety recalls, US/UK HTS tariffs, and sovereign company registries.",
+  "repository": {
+    "url": "https://github.com/ijgc1020/ultrathink-api-gateway",
+    "source": "github"
+  },
+  "version": "2.4.0",
+  "remotes": [
+    {
+      "transport_type": "streamable-http",
+      "url": "https://api.eurocompliancestudio.com/mcp"
+    }
+  ]
+}

@@ -27,7 +27,8 @@ import {
   engineTariffLookup,
 } from './engines_global.js';
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson, validateEinvoiceXml } from './engines_compliance.js';
-import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderTrustBadgeSvg } from './engines_ucp.js';
+import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
+import { renderAtomFeedXml, renderPublicAuditReportHtml, renderUcpLeaderboardHtml, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './leaderboard_html.js';
 import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
@@ -126,6 +127,8 @@ async function routeGetApi(pathname, sp) {
       return ['eu-site-compliance-auditor', [await auditEuSiteCompliance(sp.get('url') || 'https://apify.com')]];
     case '/v1/ucp-audit':
       return ['google-ucp-agentic-commerce-auditor', [await auditUcpAndAgenticCommerce(sp.get('url') || 'https://eurocompliancestudio.com')]];
+    case '/v1/ucp-leaderboard':
+      return ['google-ucp-2026-global-benchmark', [{ ...UCP_BENCHMARK_META, rows: UCP_BENCHMARK_ROWS }]];
     default:
       return null;
   }
@@ -262,6 +265,35 @@ export default {
       if (path === '/' && (url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')) {
         return textResponse(renderStudioHtml('en', url.origin, 1, '/'), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
       }
+      if (path === '/ucp-leaderboard') {
+        return textResponse(renderUcpLeaderboardHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
+      }
+      if (path === '/feed.xml') {
+        return textResponse(renderAtomFeedXml(url.origin), 'application/atom+xml', 200, { 'cache-control': 'public, max-age=600' });
+      }
+      if (path.startsWith('/og/') && path.endsWith('.svg')) {
+        const slug = decodeURIComponent(path.slice(4, -4));
+        const pCfg = PSEO_PAGES[`/${slug}`];
+        const cardTitle = slug === 'ucp-leaderboard'
+          ? '2026 Google UCP & /llms.txt Leaderboard'
+          : slug.startsWith('audit-')
+            ? `${slug.slice(6)} — Live UCP & Compliance Audit`
+            : pCfg?.h1 || 'EuroCompliance Studio';
+        const cardSub = slug === 'ucp-leaderboard'
+          ? 'Top 30 Global Brands Measured Live: Shopify DTC 100/100 vs Amazon 5/100'
+          : pCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 23 Remote MCP Tools';
+        return textResponse(renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
+      }
+      if (path.startsWith('/audit/') && path.length > 7) {
+        const rawDomain = decodeURIComponent(path.slice(7)).trim().replace(/^https?:\/\//i, '').split(/[/?#]/)[0].toLowerCase();
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(rawDomain)) {
+          return jsonResponse({ error: 'Invalid public domain for /audit/<domain>' }, 400);
+        }
+        const targetUrl = `https://${rawDomain}`;
+        const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl)]);
+        if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return jsonResponse({ error: 'Private or forbidden target domain' }, 400);
+        return textResponse(renderPublicAuditReportHtml(url.origin, rawDomain, ucpRes, euRes), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
+      }
       if (path in STUDIO_ROUTES) {
         const cfg = STUDIO_ROUTES[path];
         return textResponse(renderStudioHtml(cfg.lang, url.origin, cfg.tab, path), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
@@ -312,12 +344,14 @@ export default {
         return jsonResponse({
           status: 'ok',
           provider: 'ultrathink-labs',
-          version: '2.3.0',
+          version: '2.4.0',
           runtime: 'cloudflare-workers-edge',
           engines: paths.length,
           mcp_tools: Object.keys(MCP_TOOLS).length,
           pseo_pages: Object.keys(PSEO_PAGES).length,
           studio_url: `${url.origin}/studio`,
+          leaderboard_url: `${url.origin}/ucp-leaderboard`,
+          feed_url: `${url.origin}/feed.xml`,
           ucp_url: `${url.origin}/.well-known/ucp`,
           mcp_discovery_url: `${url.origin}/.well-known/mcp.json`,
           privacy_url: `${url.origin}/privacy`,

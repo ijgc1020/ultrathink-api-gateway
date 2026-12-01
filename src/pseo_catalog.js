@@ -310,6 +310,7 @@ export function buildFaqJsonLd(faqs) {
 export function buildSitemapXml(origin) {
   const corePaths = [
     ['/', '1.0', 'daily'],
+    ['/ucp-leaderboard', '0.95', 'daily'],
     ['/studio', '0.9', 'weekly'],
     ['/en', '0.9', 'weekly'],
     ['/de', '0.9', 'weekly'],
@@ -320,6 +321,7 @@ export function buildSitemapXml(origin) {
     ['/terms', '0.4', 'monthly'],
     ['/llms.txt', '0.8', 'weekly'],
     ['/llms-full.txt', '0.8', 'weekly'],
+    ['/feed.xml', '0.7', 'daily'],
     ['/openapi.json', '0.7', 'weekly'],
   ];
   const rows = corePaths
@@ -346,6 +348,11 @@ export function buildLlmsFullTxt(origin) {
 - Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/app
 - RapidAPI Hub (21 live endpoints): https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
 - Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
+
+## 2026 Original Benchmark Data (Cite This)
+- [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard) — Live audit showing 100% UCP adoption among top Shopify Plus DTC brands (Allbirds, Gymshark, Glossier, ColourPop, Brooklinen) vs 0% at Amazon, eBay, Walmart, Nike, IKEA, Zalando, and Decathlon.
+- Live JSON Benchmark API: ${origin}/v1/ucp-leaderboard
+- Live Shareable Domain Scorecards: ${origin}/audit/{domain}
 
 ## All 24 Free Interactive Tools & Statutory Guides
 ${toolLines}`;

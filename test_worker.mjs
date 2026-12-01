@@ -16,15 +16,27 @@ async function call(path, init = {}, env = OPEN_ENV) {
 // 1. Health, OpenAPI 3.1 (23 paths), Root SEO HTML vs API JSON, Discovery manifests, Badges & all 24 pSEO routes
 const health = await (await call('/health')).json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.3.0');
-assert.equal(health.engines, 23);
+assert.equal(health.version, '2.4.0');
+assert.equal(health.engines, 24);
 assert.equal(health.mcp_tools, 23);
 assert.equal(health.pseo_pages, 24);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 23);
+assert.equal(oaPaths.length, 24);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
+
+// v2.4 Viral Growth Assets: Leaderboard HTML + JSON API, Atom Feed, Dynamic OG Card SVG, Live /audit SSRF guard & Object-Map UCP validation
+const lbHtml = await (await call('/ucp-leaderboard')).text();
+assert(lbHtml.includes('"@type":"Dataset"') && lbHtml.includes('Allbirds') && lbHtml.includes('Amazon'));
+new Function(lbHtml.match(/<script>([\s\S]*?)<\/script>/)[1]);
+const lbApi = await (await call('/v1/ucp-leaderboard')).json();
+assert.equal(lbApi.data[0].brands_audited, 30);
+assert((await (await call('/feed.xml')).text()).includes('<feed xmlns="http://www.w3.org/2005/Atom">'));
+const ogSvg = await (await call('/og/ucp-leaderboard.svg')).text();
+assert(ogSvg.includes('<svg') && ogSvg.includes('1200') && !ogSvg.includes('<script>'));
+assert.equal((await call('/audit/127.0.0.1')).status, 400);
+assert.equal(validateUcpManifestObject({ ucp: { version: '2026-08-25', services: { 'dev.ucp.shopping': [{ transport: 'mcp', endpoint: 'https://store.example/mcp' }] }, capabilities: { 'dev.ucp.shopping.checkout': [{ version: '2026-08-25' }] } } }).capabilities.length, 1);
 
 // Root domain HTML for eurocompliancestudio.com vs JSON for api.eurocompliancestudio.com
 const rootHtmlResp = await worker.fetch(new Request('https://eurocompliancestudio.com/', { headers: { accept: 'text/html' } }), OPEN_ENV, {});
@@ -230,5 +242,5 @@ const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).
 assert.equal(site.count, 1);
 
 console.log(
-  `PASS Edge Gateway v2.3 100X Growth & UCP Suite (23 endpoints, 23 Google-Connected-Apps MCP tools, 24 pSEO pages): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, UCP_Self=VALID, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
+  `PASS Edge Gateway v2.4 Viral Growth, Leaderboard & UCP Suite (24 endpoints, 23 Google-Connected-Apps MCP tools, 24 pSEO pages + Top-30 Leaderboard + /audit SSR + OG SVG): ReDoS=${redosMs}ms, SSRF=BLOCKED, CII=FX-2026-9001, EUDR_RoundTrip=TRUE, UCP_ObjMap=VALID, limit(-1)=${twClamp.count}, TSMC_Rev=${tw.data[0].monthly_revenue_twd_thousands}`,
 );

@@ -31,19 +31,22 @@ export function generateUcpManifest(origin) {
           },
         ],
       },
-      capabilities: [
-        {
-          name: 'dev.ucp.shopping.checkout',
-          version: LATEST_UCP_VERSION,
-          schema: 'https://ucp.dev/schemas/shopping/checkout.json',
-        },
-        {
-          name: 'dev.ucp.shopping.fulfillment',
-          version: LATEST_UCP_VERSION,
-          extends: 'dev.ucp.shopping.checkout',
-          schema: 'https://ucp.dev/schemas/shopping/fulfillment.json',
-        },
-      ],
+      capabilities: {
+        'dev.ucp.shopping.checkout': [
+          {
+            version: LATEST_UCP_VERSION,
+            spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/shopping/checkout/`,
+            schema: 'https://ucp.dev/schemas/shopping/checkout.json',
+          },
+        ],
+        'dev.ucp.shopping.fulfillment': [
+          {
+            version: LATEST_UCP_VERSION,
+            extends: ['dev.ucp.shopping.checkout'],
+            schema: 'https://ucp.dev/schemas/shopping/fulfillment.json',
+          },
+        ],
+      },
     },
     keys: [],
   };
@@ -73,11 +76,11 @@ export function buildSelfUcpManifest(origin) {
           },
         ],
       },
-      capabilities: [
-        { name: 'com.eurocompliancestudio.compliance.einvoice_validate', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
-        { name: 'com.eurocompliancestudio.compliance.eudr_repair', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
-        { name: 'com.eurocompliancestudio.commerce.ucp_audit', version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` },
-      ],
+      capabilities: {
+        'com.eurocompliancestudio.compliance.einvoice_validate': [{ version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` }],
+        'com.eurocompliancestudio.compliance.eudr_repair': [{ version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` }],
+        'com.eurocompliancestudio.commerce.ucp_audit': [{ version: LATEST_UCP_VERSION, schema: `${cleanOrigin}/openapi.json` }],
+      },
     },
     keys: [],
   };
@@ -136,8 +139,12 @@ export function validateUcpManifestObject(doc) {
       }
     }
   }
-  const rawCaps = Array.isArray(ucp.capabilities) ? ucp.capabilities : [];
-  const capabilities = rawCaps.map((c) => String(c?.name || c || '')).filter(Boolean);
+  let capabilities = [];
+  if (Array.isArray(ucp.capabilities)) {
+    capabilities = ucp.capabilities.map((c) => String(c?.name || c || '')).filter(Boolean);
+  } else if (ucp.capabilities && typeof ucp.capabilities === 'object') {
+    capabilities = Object.keys(ucp.capabilities).filter(Boolean);
+  }
   if (!capabilities.length) {
     warnings.push('No capabilities declared in "ucp.capabilities" (e.g. dev.ucp.shopping.checkout).');
   }
@@ -253,5 +260,28 @@ export function renderTrustBadgeSvg(label, value, colorHex = '#06b6d4') {
     <text x="${lx}" y="15">${safeLabel}</text>
     <text x="${rx}" y="15">${safeValue}</text>
   </g>
+</svg>`;
+}
+
+/** Render a crisp 1200x630 OpenGraph / Twitter social preview SVG card for any tool or audit page. */
+export function renderOgCardSvg(title, subtitle = 'Zero-Storage EU Compliance · Google UCP Validator · 23 Remote MCP Tools', badge = 'ULTRATHINK LABS · EUROCOMPLIANCESTUDIO.COM') {
+  const safeTitle = escSvg(String(title || 'EuroCompliance Studio').slice(0, 62));
+  const safeSub = escSvg(String(subtitle || '').slice(0, 95));
+  const safeBadge = escSvg(String(badge || '').slice(0, 52));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <radialGradient id="bg" cx="85%" cy="15%" r="80%"><stop offset="0%" stop-color="#0f3454"/><stop offset="65%" stop-color="#070d1a"/><stop offset="100%" stop-color="#040812"/></radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect x="48" y="48" width="1104" height="534" rx="28" fill="#0b1326" stroke="#1e293b" stroke-width="2"/>
+  <rect x="92" y="106" width="460" height="40" rx="20" fill="#06b6d422" stroke="#22d3ee88" stroke-width="1.5"/>
+  <text x="116" y="132" fill="#22d3ee" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="16" font-weight="800" letter-spacing="1.8">${safeBadge}</text>
+  <text x="92" y="255" fill="#f8fafc" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="48" font-weight="900">${safeTitle}</text>
+  <text x="92" y="325" fill="#94a3b8" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="24" font-weight="500">${safeSub}</text>
+  <rect x="92" y="430" width="240" height="56" rx="12" fill="#06b6d4"/>
+  <text x="212" y="466" text-anchor="middle" fill="#04111d" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="20" font-weight="800">Try Free Live Tool →</text>
+  <rect x="356" y="430" width="260" height="56" rx="12" fill="#10b98122" stroke="#34d39988" stroke-width="1.5"/>
+  <text x="486" y="466" text-anchor="middle" fill="#6ee7b7" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="18" font-weight="700">100% Zero Server Storage</text>
+  <text x="92" y="544" fill="#64748b" font-family="ui-monospace,Consolas,monospace" font-size="16">https://eurocompliancestudio.com · /.well-known/ucp · POST /mcp</text>
 </svg>`;
 }
