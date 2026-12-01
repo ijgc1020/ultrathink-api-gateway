@@ -303,48 +303,59 @@ export async function engineFranceBodacc({ query = '', family = '', department =
   }));
 }
 
-/** 16. Spain BOE Official Daily Regulatory, Grants & Procurement Gazette. */
+/** 16. Spain BOE Official Daily Regulatory, Grants & Procurement Gazette (auto-steps back up to 4 days for holidays/early UTC). */
 export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 }) {
-  let ymd = String(dateYmd || '').replace(/\D/g, '');
-  if (ymd.length !== 8) {
+  const cleanReq = String(dateYmd || '').replace(/\D/g, '');
+  const candidateDates = [];
+  if (cleanReq.length === 8) {
+    candidateDates.push(cleanReq);
+  } else {
     const d = new Date();
-    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
-    ymd = d.toISOString().slice(0, 10).replace(/-/g, '');
+    for (let step = 0; step < 5; step++) {
+      const cur = new Date(d.getTime() - step * 86_400_000);
+      if (cur.getUTCDay() !== 0) {
+        candidateDates.push(cur.toISOString().slice(0, 10).replace(/-/g, ''));
+      }
+    }
   }
-  const r = await fetchJson(`https://www.boe.es/datosabiertos/api/boe/sumario/${ymd}`);
-  const diarios = r.data?.data?.sumario?.diario || [];
-  const arrDiarios = Array.isArray(diarios) ? diarios : [diarios];
   const kwLow = String(keyword || '').toLowerCase().trim();
-  const out = [];
-  for (const diario of arrDiarios) {
-    const secciones = Array.isArray(diario?.seccion) ? diario.seccion : diario?.seccion ? [diario.seccion] : [];
-    for (const sec of secciones) {
-      const deps = Array.isArray(sec?.departamento) ? sec.departamento : sec?.departamento ? [sec.departamento] : [];
-      for (const dep of deps) {
-        const epigs = Array.isArray(dep?.epigrafe) ? dep.epigrafe : dep?.epigrafe ? [dep.epigrafe] : [];
-        for (const ep of epigs) {
-          const items = Array.isArray(ep?.item) ? ep.item : ep?.item ? [ep.item] : [];
-          for (const it of items) {
-            const title = String(it?.titulo || '');
-            if (kwLow && !title.toLowerCase().includes(kwLow) && !String(dep?.nombre || '').toLowerCase().includes(kwLow)) {
-              continue;
+  for (const ymd of candidateDates) {
+    const r = await fetchJson(`https://www.boe.es/datosabiertos/api/boe/sumario/${ymd}`);
+    const diarios = r.data?.data?.sumario?.diario || [];
+    const arrDiarios = Array.isArray(diarios) ? diarios : diarios ? [diarios] : [];
+    if (!arrDiarios.length) continue;
+    const out = [];
+    for (const diario of arrDiarios) {
+      const secciones = Array.isArray(diario?.seccion) ? diario.seccion : diario?.seccion ? [diario.seccion] : [];
+      for (const sec of secciones) {
+        const deps = Array.isArray(sec?.departamento) ? sec.departamento : sec?.departamento ? [sec.departamento] : [];
+        for (const dep of deps) {
+          const epigs = Array.isArray(dep?.epigrafe) ? dep.epigrafe : dep?.epigrafe ? [dep.epigrafe] : [];
+          for (const ep of epigs) {
+            const items = Array.isArray(ep?.item) ? ep.item : ep?.item ? [ep.item] : [];
+            for (const it of items) {
+              const title = String(it?.titulo || '');
+              if (kwLow && !title.toLowerCase().includes(kwLow) && !String(dep?.nombre || '').toLowerCase().includes(kwLow)) {
+                continue;
+              }
+              out.push({
+                date: ymd,
+                boe_id: it?.identificador || '',
+                section: sec?.nombre || '',
+                department: dep?.nombre || '',
+                title,
+                html_url: it?.url_html || '',
+                pdf_url: it?.url_pdf?.texto || '',
+              });
+              if (out.length >= limit) return out;
             }
-            out.push({
-              date: ymd,
-              boe_id: it?.identificador || '',
-              section: sec?.nombre || '',
-              department: dep?.nombre || '',
-              title,
-              html_url: it?.url_html || '',
-              pdf_url: it?.url_pdf?.texto || '',
-            });
-            if (out.length >= limit) return out;
           }
         }
       }
     }
+    if (out.length) return out;
   }
-  return out;
+  return [];
 }
 
 /** 17. China ModelScope Open-Weights AI Model Radar (CN -> EN Arbitrage). */
