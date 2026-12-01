@@ -1,0 +1,251 @@
+/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.0 (20 live endpoints). */
+
+export function buildOpenApi(origin) {
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Ultrathink Labs Global Edge Data, Cross-Nation Registry & EU Compliance API',
+      version: '2.0.0',
+      description:
+        '20 sub-second pure-HTTP global edge APIs & Remote MCP server covering Direct ATS Jobs, SEO/GEO llms.txt Audits, Taiwan Semiconductor Monthly Revenue (TWSE), Post-De-Minimis US/UK HTS Tariffs, EU TED Tenders, Pan-EU/LATAM KYB + VIES VAT (FR/PL/CZ/NO/BR/GLEIF), France BODACC Insolvencies, Spain BOE Gazette, China ModelScope AI Radar, EU CTIS Clinical Trials, Global GTIN Product Recalls, XRechnung/Factur-X EN 16931 Validation, EUDR TRACES GeoJSON Auto-Repair, and EU BFSG/DSGVO/DMARC Compliance.',
+    },
+    servers: [{ url: origin }],
+    paths: {
+      '/v1/ats-jobs': {
+        get: {
+          operationId: 'getAtsJobs',
+          summary: 'Direct ATS Jobs (Greenhouse, Lever & Ashby)',
+          parameters: [
+            { name: 'companies', in: 'query', schema: { type: 'string', default: 'greenhouse:stripe,ashby:linear' } },
+            { name: 'keywords', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/seo-geo-audit': {
+        get: {
+          operationId: 'auditSeoGeo',
+          summary: 'Technical SEO & llms.txt AI-Search (GEO) Auditor',
+          parameters: [{ name: 'urls', in: 'query', schema: { type: 'string', default: 'https://apify.com' } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/google-news': {
+        get: {
+          operationId: 'getGoogleNews',
+          summary: 'Google News Articles & Publishers',
+          parameters: [
+            { name: 'q', in: 'query', schema: { type: 'string', default: 'NVIDIA' } },
+            { name: 'when', in: 'query', schema: { type: 'string', default: '7d' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/enrich-domain': {
+        get: {
+          operationId: 'enrichDomain',
+          summary: 'B2B Domain Emails, Socials & Tech Stack',
+          parameters: [{ name: 'domains', in: 'query', schema: { type: 'string', default: 'apify.com' } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/appstore-reviews': {
+        get: {
+          operationId: 'getAppStoreReviews',
+          summary: 'Live 2026 Apple App Store Reviews',
+          parameters: [
+            { name: 'app_ids', in: 'query', schema: { type: 'string', default: '1232780281' } },
+            { name: 'countries', in: 'query', schema: { type: 'string', default: 'us' } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/podcast-leads': {
+        get: {
+          operationId: 'getPodcastLeads',
+          summary: 'Podcast Host Booking Emails & RSS Feeds',
+          parameters: [
+            { name: 'keywords', in: 'query', schema: { type: 'string', default: 'SaaS founders' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 6 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/shopify-catalog': {
+        get: {
+          operationId: 'getShopifyCatalog',
+          summary: 'Shopify Store Products & Installed App Stack',
+          parameters: [
+            { name: 'stores', in: 'query', schema: { type: 'string', default: 'colourpop.com' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/substack-posts': {
+        get: {
+          operationId: 'getSubstackPosts',
+          summary: 'Substack Newsletter Archives',
+          parameters: [
+            { name: 'publications', in: 'query', schema: { type: 'string', default: 'https://www.lennysnewsletter.com' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/sec-form4-buys': {
+        get: {
+          operationId: 'getSecForm4Buys',
+          summary: 'SEC EDGAR Form 4 Code-P Executive Cash Buys',
+          parameters: [
+            { name: 'min_usd', in: 'query', schema: { type: 'number', default: 10000 } },
+            { name: 'filings', in: 'query', schema: { type: 'integer', default: 20 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/biotech-catalysts': {
+        get: {
+          operationId: 'getBiotechCatalysts',
+          summary: 'US ClinicalTrials.gov Phase-3 Biotech Catalysts',
+          parameters: [
+            { name: 'condition', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/taiwan-monthly-revenue': {
+        get: {
+          operationId: 'getTaiwanMonthlyRevenue',
+          summary: 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)',
+          parameters: [
+            { name: 'symbols', in: 'query', schema: { type: 'string', default: '2330,2317,2454,2382,6669' } },
+            { name: 'industry', in: 'query', schema: { type: 'string' } },
+            { name: 'min_yoy_pct', in: 'query', schema: { type: 'number' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/tariff-hts-lookup': {
+        get: {
+          operationId: 'lookupTariffHts',
+          summary: 'Post-De-Minimis 10-Digit USITC HTS & UK HMRC Tariff + Section 301 Lookup',
+          parameters: [
+            { name: 'keyword', in: 'query', schema: { type: 'string', default: 'laptop' } },
+            { name: 'country', in: 'query', schema: { type: 'string', default: 'US', enum: ['US', 'UK'] } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/eu-ted-tenders': {
+        get: {
+          operationId: 'getEuTedTenders',
+          summary: 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)',
+          parameters: [
+            { name: 'countries', in: 'query', schema: { type: 'string', default: 'DEU,FRA' } },
+            { name: 'keyword', in: 'query', schema: { type: 'string' } },
+            { name: 'days', in: 'query', schema: { type: 'integer', default: 14 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/eu-kyb-registry': {
+        get: {
+          operationId: 'queryEuLatamKyb',
+          summary: 'Pan-EU & LATAM KYB Registry (FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI, EU VIES VAT)',
+          parameters: [
+            { name: 'country', in: 'query', schema: { type: 'string', default: 'FR', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'] } },
+            { name: 'q', in: 'query', schema: { type: 'string', default: 'mistral' } },
+            { name: 'vat_country', in: 'query', schema: { type: 'string' } },
+            { name: 'vat_number', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/france-bodacc-events': {
+        get: {
+          operationId: 'getFranceBodaccEvents',
+          summary: 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events',
+          parameters: [
+            { name: 'q', in: 'query', schema: { type: 'string' } },
+            { name: 'family', in: 'query', schema: { type: 'string' } },
+            { name: 'department', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/spain-boe-gazette': {
+        get: {
+          operationId: 'getSpainBoeGazette',
+          summary: 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders',
+          parameters: [
+            { name: 'date', in: 'query', schema: { type: 'string' } },
+            { name: 'keyword', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/china-modelscope-radar': {
+        get: {
+          operationId: 'getChinaModelScopeRadar',
+          summary: 'China Alibaba ModelScope Open-Weights AI Model Releases (CN -> EN Arbitrage)',
+          parameters: [
+            { name: 'q', in: 'query', schema: { type: 'string' } },
+            { name: 'sort', in: 'query', schema: { type: 'string', default: 'GmtModified' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/eu-ctis-trials': {
+        get: {
+          operationId: 'getEuCtisTrials',
+          summary: 'EU Clinical Trials Information System (CTIS) Public Trial Search',
+          parameters: [
+            { name: 'keyword', in: 'query', schema: { type: 'string', default: 'oncology' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/global-recalls': {
+        get: {
+          operationId: 'getGlobalProductRecalls',
+          summary: 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)',
+          parameters: [
+            { name: 'q', in: 'query', schema: { type: 'string' } },
+            { name: 'gtin', in: 'query', schema: { type: 'string' } },
+            { name: 'source', in: 'query', schema: { type: 'string', default: 'ALL', enum: ['ALL', 'FR', 'US', 'EU'] } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/eu-site-compliance': {
+        get: {
+          operationId: 'auditEuSiteCompliance',
+          summary: 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)',
+          parameters: [{ name: 'url', in: 'query', schema: { type: 'string', default: 'https://apify.com' } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/compliance-validate': {
+        post: {
+          operationId: 'validateCompliancePayload',
+          summary: 'Deterministic EN 16931 XRechnung/Factur-X XML Validator & EU EUDR TRACES GeoJSON Auto-Repairer',
+          parameters: [{ name: 'mode', in: 'query', schema: { type: 'string', default: 'einvoice', enum: ['einvoice', 'eudr'] } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+    },
+  };
+}
