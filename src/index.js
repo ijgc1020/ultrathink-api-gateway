@@ -27,12 +27,25 @@ import {
   engineTariffLookup,
 } from './engines_global.js';
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson, validateEinvoiceXml } from './engines_compliance.js';
+import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi } from './openapi.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
-import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse } from './utils.js';
+import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse, validatePolarKey } from './utils.js';
 
-const STUDIO_ROUTES = { '/studio': 'en', '/en': 'en', '/de': 'de', '/fr': 'fr', '/es': 'es' };
+const POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
+const STUDIO_ROUTES = {
+  '/studio': { lang: 'en', tab: 1 },
+  '/en': { lang: 'en', tab: 1 },
+  '/de': { lang: 'de', tab: 1 },
+  '/fr': { lang: 'fr', tab: 1 },
+  '/es': { lang: 'es', tab: 1 },
+  '/xrechnung-viewer': { lang: 'de', tab: 1 },
+  '/eudr-geojson-validator': { lang: 'en', tab: 2 },
+  '/factur-x-validateur': { lang: 'fr', tab: 1 },
+  '/bfsg-accessibility-check': { lang: 'de', tab: 3 },
+};
 const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
+const MAX_BATCH_ITEMS = 25;
 
 const MCP_TOOLS = {
   ats_direct_jobs: ['Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a)],
@@ -153,6 +166,69 @@ async function handleMcp(request) {
   return jsonResponse({ jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported method: ${method}` } });
 }
 
+async function hasProEntitlement(request, env) {
+  const h = request.headers;
+  if (env?.RAPIDAPI_PROXY_SECRET && h.get('x-rapidapi-proxy-secret') === env.RAPIDAPI_PROXY_SECRET) return true;
+  const validKeys = new Set(parseCsv(env?.GATEWAY_API_KEYS, ''));
+  const bearer = (h.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const key = (h.get('x-polar-license-key') || h.get('x-api-key') || bearer || '').trim();
+  if (!key) return false;
+  if (validKeys.has(key)) return true;
+  return validatePolarKey(key, env);
+}
+
+async function handleComplianceBatch(request, env) {
+  if (!(await hasProEntitlement(request, env))) {
+    return jsonResponse(
+      {
+        error: 'Pro License Key required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).',
+        checkout_url: POLAR_CHECKOUT_URL,
+      },
+      402,
+    );
+  }
+  const raw = await readBoundedText(request);
+  if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
+  let body;
+  try {
+    body = JSON.parse(raw || '{}');
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+  }
+  const mode = String(body?.mode || 'einvoice').toLowerCase();
+  const items = Array.isArray(body?.items) ? body.items.slice(0, MAX_BATCH_ITEMS) : [];
+  if ((mode !== 'einvoice' && mode !== 'eudr') || !items.length) {
+    return jsonResponse({ error: 'Supply mode ("einvoice"|"eudr") and non-empty items array (max 25).' }, 400);
+  }
+  const t0 = Date.now();
+  if (mode === 'einvoice') {
+    const results = items.map((xml, idx) => ({ index: idx, ...validateEinvoiceXml(xml) }));
+    const headerLines = results[0]?.datev_extf_csv ? results[0].datev_extf_csv.split('\n').slice(0, 2) : [];
+    const dataRows = results.map((r) => (r.datev_extf_csv || '').split('\n')[2]).filter(Boolean);
+    return jsonResponse({
+      provider: 'ultrathink-labs',
+      engine: 'compliance-batch-einvoice',
+      count: results.length,
+      valid_count: results.filter((r) => r.valid).length,
+      latency_ms: Date.now() - t0,
+      combined_datev_extf_csv: [...headerLines, ...dataRows].join('\n'),
+      data: results,
+    });
+  }
+  const results = items.map((g, idx) => ({ index: idx, ...validateAndRepairEudrGeoJson(g) }));
+  const mergedFeatures = results.flatMap((r) => r.repaired_geojson?.features || []);
+  const totalHa = Math.round(results.reduce((s, r) => s + (Number(r.total_area_ha) || 0), 0) * 1000) / 1000;
+  return jsonResponse({
+    provider: 'ultrathink-labs',
+    engine: 'compliance-batch-eudr',
+    count: results.length,
+    total_area_ha: totalHa,
+    latency_ms: Date.now() - t0,
+    merged_geojson: { type: 'FeatureCollection', features: mergedFeatures },
+    data: results,
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -161,14 +237,17 @@ export default {
       const path = url.pathname.replace(/\/+$/, '') || '/';
 
       if (path in STUDIO_ROUTES) {
-        return textResponse(renderStudioHtml(STUDIO_ROUTES[path], url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
+        const cfg = STUDIO_ROUTES[path];
+        return textResponse(renderStudioHtml(cfg.lang, url.origin, cfg.tab, path), 'text/html', 200, { 'cache-control': 'public, max-age=300' });
       }
+      if (path === '/privacy') return textResponse(renderPrivacyHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/terms') return textResponse(renderTermsHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/robots.txt') {
         return textResponse(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, 'text/plain', 200, { 'cache-control': 'public, max-age=3600' });
       }
       if (path === '/sitemap.xml') {
-        const urls = ['/studio', '/en', '/de', '/fr', '/es', '/openapi.json', '/llms.txt']
+        const urls = ['/studio', '/en', '/de', '/fr', '/es', '/xrechnung-viewer', '/eudr-geojson-validator', '/factur-x-validateur', '/bfsg-accessibility-check', '/privacy', '/terms', '/openapi.json', '/llms.txt']
           .map((p) => `<url><loc>${url.origin}${p}</loc></url>`)
           .join('');
         return textResponse(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`, 'application/xml', 200);
@@ -178,11 +257,12 @@ export default {
         return jsonResponse({
           status: 'ok',
           provider: 'ultrathink-labs',
-          version: '2.1.0',
+          version: '2.2.0',
           runtime: 'cloudflare-workers-edge',
           engines: paths.length,
           mcp_tools: Object.keys(MCP_TOOLS).length,
           studio_url: `${url.origin}/studio`,
+          privacy_url: `${url.origin}/privacy`,
           endpoints: paths,
         });
       }
@@ -196,6 +276,10 @@ export default {
       if (path === '/mcp') {
         if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /mcp.' }, 405);
         return handleMcp(request);
+      }
+      if (path === '/v1/compliance-batch') {
+        if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/compliance-batch.' }, 405);
+        return handleComplianceBatch(request, env);
       }
       if (path === '/v1/compliance-validate') {
         if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/compliance-validate.' }, 405);

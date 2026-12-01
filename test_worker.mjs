@@ -11,14 +11,20 @@ async function call(path, init = {}, env = OPEN_ENV) {
   return worker.fetch(req, env, {});
 }
 
-// 1. Health, OpenAPI 3.1 (21 paths), and route parity
+// 1. Health, OpenAPI 3.1 (22 paths), and Legal/pSEO routes
 const health = await (await call('/health')).json();
 assert.equal(health.status, 'ok');
-assert.equal(health.engines, 21);
+assert.equal(health.version, '2.2.0');
+assert.equal(health.engines, 22);
 assert.equal(health.mcp_tools, 22);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 21);
+assert.equal(oaPaths.length, 22);
+assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
+assert((await (await call('/terms')).text()).includes('Terms of Service'));
+for (const pseo of ['/xrechnung-viewer', '/eudr-geojson-validator', '/factur-x-validateur', '/bfsg-accessibility-check']) {
+  assert.equal((await call(pseo)).status, 200, `pSEO route failed: ${pseo}`);
+}
 
 // 2. Multilingual EuroCompliance Studio i18n + inline JS syntax compile check (anti-null-test!)
 const expectedMarkers = {
@@ -150,6 +156,23 @@ assert(r4haPt.diagnostics[0].errors.some((e) => e.includes('TRACES-4HA')));
 const rSpike = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Polygon', coordinates: [[[-75.561001, 6.241001], [-75.552001, 6.241001], [-75.555001, 6.241001], [-75.552001, 6.248001], [-75.561001, 6.241001]]] }) })).json()).data[0];
 assert.equal(rSpike.valid_original, false);
 assert(rSpike.diagnostics[0].errors.some((e) => e.includes('TRACES-SELF-INTERSECT')));
+
+// 6B. Polar.sh Pro Batch Endpoint (402 without key -> 200 with valid Pro key returning 2-row DATEV CSV & 2-plot GeoJSON)
+const batchUnauth = await call('/v1/compliance-batch', { method: 'POST', body: JSON.stringify({ mode: 'einvoice', items: [ublValid, ciiValid] }) });
+assert.equal(batchUnauth.status, 402, 'Pro batch must require Pro key (402)');
+const batchInv = await (await call('/v1/compliance-batch', {
+  method: 'POST',
+  headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+  body: JSON.stringify({ mode: 'einvoice', items: [ublValid, ciiValid] }),
+}, ENFORCED_ENV)).json();
+assert.equal(batchInv.valid_count, 2);
+assert.equal(batchInv.combined_datev_extf_csv.split('\n').length, 4, 'Combined DATEV CSV should have 2 header + 2 invoice rows');
+const batchEudr = await (await call('/v1/compliance-batch', {
+  method: 'POST',
+  headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
+  body: JSON.stringify({ mode: 'eudr', items: [brokenGeo, brokenGeo] }),
+}, ENFORCED_ENV)).json();
+assert.equal(batchEudr.merged_geojson.features.length, 2);
 
 // 7. Live Bounds Clamp (limit=-1 must clamp to 1, NOT dump 1000+ TWSE rows) + Live Cross-Nation Smoke
 const twClamp = await (await call('/v1/taiwan-monthly-revenue?limit=-1')).json();

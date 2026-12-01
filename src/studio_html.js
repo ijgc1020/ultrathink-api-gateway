@@ -61,9 +61,9 @@ const I18N = {
 };
 
 /** Render localized EuroCompliance Studio HTML with inline CSS/JS (zero external CDNs, instant first paint). */
-export function renderStudioHtml(langKey, origin) {
+export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') {
   const c = I18N[langKey] || I18N.en;
-  const canonical = `${origin}/${c.lang}`;
+  const canonical = reqPath && reqPath !== '/studio' ? `${origin}${reqPath}` : `${origin}/${c.lang}`;
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
@@ -151,14 +151,14 @@ export function renderStudioHtml(langKey, origin) {
   </header>
 
   <nav class="tabs" aria-label="Compliance Tools">
-    <button class="tab active" onclick="showTab(1,this)">1. ${c.t1}</button>
-    <button class="tab" onclick="showTab(2,this)">2. ${c.t2}</button>
-    <button class="tab" onclick="showTab(3,this)">3. ${c.t3}</button>
-    <button class="tab" onclick="showTab(4,this)">4. ${c.t4}</button>
+    <button class="tab ${initialTab === 1 ? 'active' : ''}" onclick="showTab(1,this)">1. ${c.t1}</button>
+    <button class="tab ${initialTab === 2 ? 'active' : ''}" onclick="showTab(2,this)">2. ${c.t2}</button>
+    <button class="tab ${initialTab === 3 ? 'active' : ''}" onclick="showTab(3,this)">3. ${c.t3}</button>
+    <button class="tab ${initialTab === 4 ? 'active' : ''}" onclick="showTab(4,this)">4. ${c.t4}</button>
   </nav>
 
   <!-- TAB 1: E-RECHNUNG / FACTUR-X -->
-  <section id="p1" class="panel active">
+  <section id="p1" class="panel ${initialTab === 1 ? 'active' : ''}">
     <div class="grid">
       <div>
         <strong>XRechnung 3.0.2 / ZUGFeRD / Factur-X / Peppol BIS 3.0 XML</strong>
@@ -173,6 +173,10 @@ export function renderStudioHtml(langKey, origin) {
           <button onclick="window.print()">Print / Save Human PDF</button>
           <button class="ok" onclick="genQuickUbl()">Generate Compliant UBL XML</button>
         </div>
+        <div class="box" style="margin-top:10px">
+          <strong style="font-size:12px;color:#38bdf8">Pro Batch Export (Up to 25 XMLs &rarr; 1 Combined DATEV Buchungsstapel CSV)</strong>
+          <div class="row" style="margin:6px 0 0"><input type="file" id="xmlBatch" accept=".xml" multiple style="max-width:240px" /><button class="pri" onclick="runBatch('einvoice')">Run Pro Batch</button></div>
+        </div>
       </div>
       <div>
         <strong>Human Invoice Preview &amp; EN 16931 / BR-DE Audit</strong>
@@ -182,7 +186,7 @@ export function renderStudioHtml(langKey, origin) {
   </section>
 
   <!-- TAB 2: EUDR POLYGON MEDIC -->
-  <section id="p2" class="panel">
+  <section id="p2" class="panel ${initialTab === 2 ? 'active' : ''}">
     <div class="grid">
       <div>
         <strong>EU EUDR TRACES-NT GeoJSON Validator &amp; 1-Click Auto-Repair (Dec 30, 2026)</strong>
@@ -195,6 +199,10 @@ export function renderStudioHtml(langKey, origin) {
         <div class="row">
           <button class="ok" onclick="downloadRepairedGeo()">Download TRACES-Ready .geojson</button>
         </div>
+        <div class="box" style="margin-top:10px">
+          <strong style="font-size:12px;color:#38bdf8">Pro Batch Merge (Up to 25 GeoJSONs &rarr; 1 Repaired TRACES File)</strong>
+          <div class="row" style="margin:6px 0 0"><input type="file" id="geoBatch" accept=".geojson,.json" multiple style="max-width:240px" /><button class="pri" onclick="runBatch('eudr')">Run Pro Batch</button></div>
+        </div>
       </div>
       <div>
         <strong>Plot Geometry Map &amp; TRACES Diagnostics</strong>
@@ -205,7 +213,7 @@ export function renderStudioHtml(langKey, origin) {
   </section>
 
   <!-- TAB 3: EU SITE COMPLIANCE (BFSG + DSGVO + DMARC + GEO) -->
-  <section id="p3" class="panel">
+  <section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}">
     <strong>EU BFSG (EAA) + DSGVO Google Fonts + § 5 DDG Impressum + DNS DMARC/SPF + /llms.txt GEO Scanner</strong>
     <div class="row">
       <input id="siteUrl" type="url" value="https://apify.com" placeholder="https://your-company.de" style="max-width:420px" />
@@ -247,7 +255,7 @@ export function renderStudioHtml(langKey, origin) {
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/llms.txt">/llms.txt</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
+    <div>Ultrathink Labs · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
     <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON tools; not legal advice.</div>
   </footer>
 </div>
@@ -387,6 +395,25 @@ function copyAuditMd(){
   if(!lastAudit)return alert('Run a scan first.');
   navigator.clipboard.writeText('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+(lastAudit.findings||[]).map(f=>'- '+f).join('\\n'));
 }
+async function runBatch(mode){
+  const inp=document.getElementById(mode==='einvoice'?'xmlBatch':'geoBatch');
+  const outEl=document.getElementById(mode==='einvoice'?'einvoiceOut':'eudrOut');
+  const files=[...(inp.files||[])].slice(0,25);
+  if(!files.length){outEl.textContent='Select 1-25 files first.';return;}
+  const key=(document.getElementById('polarKey').value||localStorage.getItem('ut_pro_key')||'').trim();
+  const items=await Promise.all(files.map(f=>f.text()));
+  const r=await fetch('/v1/compliance-batch',{method:'POST',headers:{'content-type':'application/json','x-polar-license-key':key},body:JSON.stringify({mode,items})});
+  const j=await r.json();
+  if(r.status===402){outEl.innerHTML='<p class="warn">'+esc(j.error)+' <a href="'+esc(j.checkout_url)+'" target="_blank" rel="noopener" style="color:#38bdf8">Unlock Pro ($9/mo)</a></p>';return;}
+  if(!r.ok){outEl.textContent=j.error||'Batch failed';return;}
+  if(mode==='einvoice'){
+    lastDatev=j.combined_datev_extf_csv||'';
+    outEl.innerHTML='<p class="good">✓ Pro Batch Complete: '+Number(j.valid_count)+'/'+Number(j.count)+' valid. Combined DATEV CSV ready — click Download DATEV EXTF CSV.</p>';
+  }else{
+    lastGeo=j.merged_geojson;drawPolygon(lastGeo);
+    outEl.innerHTML='<p class="good">✓ Pro Batch Merged: '+Number(j.count)+' files ('+esc(j.total_area_ha)+' ha). Click Download TRACES-Ready .geojson.</p>';
+  }
+}
 async function activatePolar(){
   const key=document.getElementById('polarKey').value.trim();
   if(!key)return;
@@ -394,7 +421,7 @@ async function activatePolar(){
   let valid=false;
   try{const j=await r.json();valid=Boolean(r.ok&&String(j?.status||'').toLowerCase()==='granted');}catch{}
   document.getElementById('proBadge').textContent=valid?' · PRO ACTIVE ✓':' · Invalid key';
-  if(valid)localStorage.setItem('ut_pro','1'); else localStorage.removeItem('ut_pro');
+  if(valid){localStorage.setItem('ut_pro','1');localStorage.setItem('ut_pro_key',key);}else{localStorage.removeItem('ut_pro');localStorage.removeItem('ut_pro_key');}
 }
 if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').textContent=' · PRO ACTIVE ✓';
 </script>
