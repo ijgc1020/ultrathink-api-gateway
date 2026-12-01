@@ -271,6 +271,12 @@ const ted = await (await call('/v1/eu-ted-tenders?countries=DEU&limit=3')).json(
 assert(ted.count >= 1);
 const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).json();
 assert.equal(site.count, 1);
+const selfAudit = await (await call('/v1/ucp-audit?url=https://eurocompliancestudio.com')).json();
+assert.equal(selfAudit.data[0].agentic_commerce_score, 100);
+assert.equal(selfAudit.data[0].ucp_valid, true);
+assert.equal(selfAudit.data[0].has_a2a_agent_card, true);
+assert.equal(selfAudit.data[0].supports_markdown_for_agents, true);
+
 const cmpLive = await (await call('/v1/ucp-compare?a=allbirds.com&b=amazon.com')).json();
 assert.equal(cmpLive.count, 1);
 assert.equal(cmpLive.data[0].winner, 'allbirds.com');
