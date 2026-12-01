@@ -18,14 +18,14 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.6.0');
-assert.equal(health.engines, 27);
-assert.equal(health.mcp_tools, 26);
+assert.equal(health.version, '2.7.0');
+assert.equal(health.engines, 30);
+assert.equal(health.mcp_tools, 29);
 assert.equal(health.pseo_pages, 24);
 assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 27);
+assert.equal(oaPaths.length, 30);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
@@ -82,11 +82,11 @@ const selfUcp = await (await call('/.well-known/ucp')).json();
 assert.equal(validateUcpManifestObject(selfUcp).valid, true);
 assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
 const mcpDisc = await (await call('/.well-known/mcp.json')).json();
-assert.equal(mcpDisc.tool_count, 26);
+assert.equal(mcpDisc.tool_count, 29);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 52, 'Sitemap must include >=52 canonical URLs');
+assert((smXml.match(/<url>/g) || []).length >= 56, 'Sitemap must include >=56 canonical URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
 
@@ -129,7 +129,7 @@ const mcpInit = await (await call('/mcp', {
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
 }, ENFORCED_ENV)).json();
-assert(mcpInit.result.instructions.includes('26 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
+assert(mcpInit.result.instructions.includes('29 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -137,7 +137,7 @@ const mcpListResp = await call('/mcp', {
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
 const mcpListJson = await mcpListResp.json();
-assert.equal(mcpListJson.result.tools.length, 26);
+assert.equal(mcpListJson.result.tools.length, 29);
 assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
@@ -312,6 +312,21 @@ const rDuty = (await (await call('/v1/import-duty-calc?hts=420222150&value_usd=3
 assert(rDuty.hts_validation.warnings.some((w) => w.includes('SHOPIFY-CSV-ZERO-STRIP')), 'Must detect 9-digit Shopify stripped leading zero');
 assert(rDuty.breakdown_usd.us_mpf_fee_usd >= 32.71 && rDuty.breakdown_usd.total_landed_cost_usd > 3750);
 
+// 9. v2.7 Wave-2 Reddit OSINT Gap-Breakers (ZUGFeRD PDF Extractor, WooCommerce UCP Pack, EU GPSR Generator, Shopify Bulk HTS CSV Sanitizer)
+for (const slug of ['/zugferd-pdf-extractor', '/woocommerce-ucp-generator', '/eu-gpsr-safety-generator', '/shopify-hts-csv-sanitizer']) {
+  const html = await (await call(slug)).text();
+  new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+}
+const rWoo = (await (await call('/v1/woo-ucp-pack?url=https://myshop.example&name=MyShop')).json()).data[0];
+assert(rWoo.ucp_manifest.ucp.version === '2026-08-25' && rWoo.wordpress_functions_php.includes('/.well-known/ucp'));
+const rGpsr = (await (await call('/v1/gpsr-generator', { method: 'POST', body: JSON.stringify({ productName: '<script>x</script>Mug', manufacturerName: 'Acme', manufacturerAddress: 'TX', manufacturerEmail: 'a@b.c', euRpName: 'Rep GmbH', euRpAddress: 'Berlin', euRpEmail: 'r@b.c', warnings: 'Hot' }) })).json()).data[0];
+assert(rGpsr.compliant_checklist === true && rGpsr.snippet_shopify_liquid.includes('eu-gpsr-block') && !rGpsr.snippet_html.includes('<script>'));
+const shopCsv = 'Handle,Title,Variant SKU,Variant HS Code\nbag,Leather Bag,SKU1,420222150\ntee,Tee,SKU2,610910\nlaptop,Laptop,SKU3,8471.30.0100';
+const rCsvHts = (await (await call('/v1/hts-csv-audit', { method: 'POST', body: shopCsv })).json()).data[0];
+assert.equal(rCsvHts.auto_fixed_zero_strips, 1);
+assert.equal(rCsvHts.truncated_6_digit_count, 1);
+assert(rCsvHts.sanitized_csv.includes('0420.22.2150'), 'Must restore stripped leading zero in sanitized CSV');
+
 console.log(
-  `PASS Edge Gateway v2.6 Reddit-OSINT Gap-Breaker Suite (27 endpoints, 26 MCP tools, 52+ Sitemap URLs, EUDR CSV/KML+Swap+ISO2, BFSG Statement DE/EN/FR/ES, US/UK 10-Digit HTS Duty Calc): ReDoS=${redosMs}ms, SSRF=BLOCKED, CSV_ISO=${rCsv.repaired_geojson.features[0].properties.ProducerCountry}, Landed=$${rDuty.breakdown_usd.total_landed_cost_usd}`,
+  `PASS Edge Gateway v2.7 Full Reddit-OSINT Suite (30 endpoints, 29 MCP tools, 56+ Sitemap URLs, 7 Reddit Gap-Breakers): ReDoS=${redosMs}ms, SSRF=BLOCKED, HTS_ZeroFix=${rCsvHts.auto_fixed_zero_strips}, GPSR_Safe=TRUE`,
 );

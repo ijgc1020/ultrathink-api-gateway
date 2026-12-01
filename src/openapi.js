@@ -308,6 +308,32 @@ export function buildOpenApi(origin) {
           responses: { 200: { description: 'OK' } },
         },
       },
+      '/v1/woo-ucp-pack': {
+        get: {
+          operationId: 'generateWooCommerceUcpPack',
+          summary: 'Generate Non-Shopify / WooCommerce /.well-known/ucp Manifest, agents.md, WordPress PHP Router & Nginx Config',
+          parameters: [
+            { name: 'url', in: 'query', schema: { type: 'string', default: 'https://your-woo-store.com' } },
+            { name: 'name', in: 'query', schema: { type: 'string', default: 'My Store' } },
+            { name: 'platform', in: 'query', schema: { type: 'string', default: 'woocommerce' } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/gpsr-generator': {
+        post: {
+          operationId: 'generateEuGpsrSafetyBlock',
+          summary: 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/hts-csv-audit': {
+        post: {
+          operationId: 'auditSanitizeShopifyHtsCsv',
+          summary: 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
     },
   };
 }

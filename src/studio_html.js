@@ -296,7 +296,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/eudr-csv-kml-converter">EUDR CSV/KML Converter</a> · <a href="/bfsg-statement-generator">BFSG Statement Generator</a> · <a href="/us-import-duty-calculator">US HTS Duty Calc</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/llms-full.txt">/llms-full.txt</a> · <a href="/.well-known/ucp">/.well-known/ucp</a> · <a href="/.well-known/agent-card.json">A2A Card</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">/openapi.json</a> · <a href="${RAPIDAPI_URL}" target="_blank" rel="noopener">RapidAPI Hub</a> · <a href="${APIFY_URL}" target="_blank" rel="noopener">Apify Store</a></div>
+    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/eudr-csv-kml-converter">EUDR CSV/KML</a> · <a href="/zugferd-pdf-extractor">ZUGFeRD PDF Extractor</a> · <a href="/bfsg-statement-generator">BFSG Statement</a> · <a href="/eu-gpsr-safety-generator">EU GPSR Block</a> · <a href="/woocommerce-ucp-generator">Woo UCP Pack</a> · <a href="/us-import-duty-calculator">US Duty Calc</a> · <a href="/shopify-hts-csv-sanitizer">Shopify HTS CSV</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">OpenAPI</a></div>
     <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON/UCP tools; not legal advice.</div>
   </footer>
 </div>
@@ -517,6 +517,10 @@ export function renderLlmsTxt(origin) {
 - [BFSG & DSGVO Website Scanner (DE)](${origin}/bfsg-accessibility-check)
 - [EU EAA & German BFSG Accessibility Statement Generator (DE/EN/FR/ES)](${origin}/bfsg-statement-generator)
 - [US & UK 10-Digit HTS Validator & Section 301 Import Duty Calculator](${origin}/us-import-duty-calculator)
+- [ZUGFeRD / Factur-X Hybrid PDF Embedded-XML Extractor & Printable Viewer](${origin}/zugferd-pdf-extractor)
+- [WooCommerce & Custom Store Google UCP (/.well-known/ucp) Starter Pack](${origin}/woocommerce-ucp-generator)
+- [EU GPSR Storefront Safety Block & Shopify Liquid Generator](${origin}/eu-gpsr-safety-generator)
+- [Shopify Bulk CSV 10-Digit HTS Sanitizer & Zero-Strip Fixer](${origin}/shopify-hts-csv-sanitizer)
 - [EU GPSR & US CPSC Product Recall GTIN Checker](${origin}/gpsr-recall-checker)
 - [24 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 
