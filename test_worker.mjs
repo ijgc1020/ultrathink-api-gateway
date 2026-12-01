@@ -18,20 +18,20 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '2.7.0');
-assert.equal(health.engines, 30);
-assert.equal(health.mcp_tools, 29);
+assert.equal(health.version, '3.0.0');
+assert.equal(health.engines, 37);
+assert.equal(health.mcp_tools, 36);
 assert.equal(health.pseo_pages, 24);
 assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 30);
+assert.equal(oaPaths.length, 37);
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '2.5.0');
+assert.equal(a2aCard.version, '3.0.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -62,7 +62,7 @@ const lbHtml = await (await call('/ucp-leaderboard')).text();
 assert(lbHtml.includes('"@type":"Dataset"') && lbHtml.includes('Allbirds') && lbHtml.includes('Amazon'));
 new Function(lbHtml.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const lbApi = await (await call('/v1/ucp-leaderboard')).json();
-assert.equal(lbApi.data[0].brands_audited, 30);
+assert.equal(lbApi.data[0].brands_audited, 100);
 assert((await (await call('/feed.xml')).text()).includes('<feed xmlns="http://www.w3.org/2005/Atom">'));
 const ogSvg = await (await call('/og/ucp-leaderboard.svg')).text();
 assert(ogSvg.includes('<svg') && ogSvg.includes('1200') && !ogSvg.includes('<script>'));
@@ -82,11 +82,11 @@ const selfUcp = await (await call('/.well-known/ucp')).json();
 assert.equal(validateUcpManifestObject(selfUcp).valid, true);
 assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
 const mcpDisc = await (await call('/.well-known/mcp.json')).json();
-assert.equal(mcpDisc.tool_count, 29);
+assert.equal(mcpDisc.tool_count, 36);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 56, 'Sitemap must include >=56 canonical URLs');
+assert((smXml.match(/<url>/g) || []).length >= 66, 'Sitemap must include >=66 canonical URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
 
@@ -129,7 +129,7 @@ const mcpInit = await (await call('/mcp', {
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
 }, ENFORCED_ENV)).json();
-assert(mcpInit.result.instructions.includes('29 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
+assert(mcpInit.result.instructions.includes('36 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -137,7 +137,7 @@ const mcpListResp = await call('/mcp', {
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
 const mcpListJson = await mcpListResp.json();
-assert.equal(mcpListJson.result.tools.length, 29);
+assert.equal(mcpListJson.result.tools.length, 36);
 assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
@@ -327,6 +327,48 @@ assert.equal(rCsvHts.auto_fixed_zero_strips, 1);
 assert.equal(rCsvHts.truncated_6_digit_count, 1);
 assert(rCsvHts.sanitized_csv.includes('0420.22.2150'), 'Must restore stripped leading zero in sanitized CSV');
 
+// 10. v3.0 Wave-3 Full Suite (EUDR Sentinel-2, EU CBAM XML, EU DPP GS1 Mod-10, XRechnung/Factur-X Generator, WP Plugin, AI Kit, CPSC CPC, GoBD Hasher, EU EPR)
+for (const slug of [
+  '/eudr-deforestation-check', '/eu-cbam-xml-builder', '/eu-dpp-passport-generator',
+  '/xrechnung-generator', '/factur-x-generateur', '/en16931-invoice-generator',
+  '/ai-crawler-analytics-kit', '/cpsc-cpc-generator', '/gobd-archive-hasher', '/eu-epr-lucid-calculator',
+]) {
+  const html = await (await call(slug)).text();
+  new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+  const mdR = await call(slug, { headers: { accept: 'text/markdown' } });
+  assert((mdR.headers.get('content-type') || '').includes('text/markdown'), `Markdown-for-Agents failed on ${slug}`);
+}
+assert((await (await call('/downloads/ultrathink-google-ucp-geo.php')).text()).includes('Plugin Name: Ultrathink Google UCP'));
+
+const rCbam = (await (await call('/v1/cbam-validate', { method: 'POST', body: JSON.stringify({ cnCode: '72085120', massTonnes: 40, originCountry: 'TR', euEtsPriceEurPerT: 75 }) })).json()).data[0];
+assert.equal(rCbam.in_cbam_annex_i_scope, true);
+assert(rCbam.emissions.total_embedded_emissions_tco2e === 84 && rCbam.cbam_quarterly_xml.includes('<cbam:QReport'));
+
+const rDppOk = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333931', serial: 'SN-1', domain: 'shop.example' }) })).json()).data[0];
+assert.equal(rDppOk.gtin_validation.valid, true);
+assert(rDppOk.gs1_digital_link_uri.includes('/01/04006381333931/21/SN-1'));
+const rDppBad = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333939' }) })).json()).data[0];
+assert.equal(rDppBad.gtin_validation.valid, false);
+assert.equal(rDppBad.gtin_validation.expected_check_digit, 1);
+
+const rGenUbl = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'xrechnung', taxScheme: 'kleinunternehmer_de', invoiceNumber: 'KU-2026-1' }) })).json()).data[0];
+assert.equal(rGenUbl.self_validated_en16931, true, `Generated UBL failed self-validation: ${rGenUbl.validation_errors}`);
+assert(rGenUbl.xml.includes('§ 19 UStG'));
+const rGenFx = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'factur-x', taxScheme: 'franchise_tva_fr', invoiceNumber: 'AE-2026-1' }) })).json()).data[0];
+assert.equal(rGenFx.self_validated_en16931, true, `Generated Factur-X failed self-validation: ${rGenFx.validation_errors}`);
+assert(rGenFx.xml.includes('art. 293 B'));
+
+const rCpc = (await (await call('/v1/cpsc-cpc', { method: 'POST', body: JSON.stringify({ productName: 'Wooden Block Set', importerName: 'ToyCo USA', mfgDateLocation: '2026-10 China', testDateLocation: '2026-10 Lab #1' }) })).json()).data[0];
+assert.equal(rCpc.compliant_7_elements, true);
+const rEpr = (await (await call('/v1/epr-lucid-calc', { method: 'POST', body: JSON.stringify({ annualOrders: 4000, paperCardboardGrams: 200, plasticGrams: 25 }) })).json()).data[0];
+assert.equal(rEpr.annual_packaging_mass_kg.paper_cardboard_kg, 800);
+const rAiKit = (await (await call('/v1/ai-attribution-kit?domain=allbirds.com')).json()).data[0];
+assert(rAiKit.ga4_source_regex.includes('chatgpt') && rAiKit.cloudflare_worker_logger.includes('PerplexityBot'));
+const rForest = (await (await call('/v1/eudr-forest-risk?commodity=coffee', { method: 'POST', body: 'ProducerName,ProducerCountry,Area,lat,lon\nFinca,CO,2.4,6.244203,-75.581212\n' })).json()).data[0];
+assert.equal(rForest.ok, true);
+assert.equal(rForest.sovereign_location.country_code, 'CO');
+assert(rForest.traces_dds_xml_stub.includes('<eudr:DueDiligenceStatement'));
+
 console.log(
-  `PASS Edge Gateway v2.7 Full Reddit-OSINT Suite (30 endpoints, 29 MCP tools, 56+ Sitemap URLs, 7 Reddit Gap-Breakers): ReDoS=${redosMs}ms, SSRF=BLOCKED, HTS_ZeroFix=${rCsvHts.auto_fixed_zero_strips}, GPSR_Safe=TRUE`,
+  `PASS Edge Gateway v3.0 Full Empire Suite (37 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Reddit Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, SSRF=BLOCKED, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

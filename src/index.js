@@ -34,6 +34,8 @@ import { buildOpenApi } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement, renderGapToolHtml } from './reddit_gap_tools.js';
 import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBundle, renderWave2GapToolHtml } from './wave2_gap_tools.js';
+import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, renderWave3ToolHtml, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
+import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderTier2ToolHtml, renderWooCommercePluginPhp } from './wave3_tier2_tools.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { checkAuth, clampInt, jsonResponse, parseCsv, parseOptionalNumber, textResponse, validatePolarKey } from './utils.js';
 import {
@@ -60,7 +62,7 @@ const STUDIO_ROUTES = {
   ...Object.fromEntries(Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }])),
 };
 const MCP_SERVER_INSTRUCTIONS =
-  'Ultrathink Labs Edge MCP provides 29 read-only stateless tools for European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair, BFSG/DSGVO/DMARC site scans & localized Accessibility Statement generation, EU GPSR storefront safety blocks), Google Universal Commerce Protocol (UCP /.well-known/ucp) & WooCommerce UCP packs, Google A2A agent card & AI-Search GEO audits, head-to-head brand comparisons, global product safety recalls (FR RappelConso, US CPSC, EU RASFF), US/UK 10-digit HTS customs tariffs, Shopify CSV HTS sanitization & Section 301 landed duty calculation, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
+  'Ultrathink Labs Edge MCP provides 36 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 e-invoice validation & generation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair & live Copernicus Sentinel-2 deforestation pre-screen, EU CBAM emissions XML, EU ESPR Digital Product Passport GS1 JSON-LD, BFSG/DSGVO/DMARC site scans & Accessibility Statements, EU GPSR storefront safety blocks, US CPSC CPC certificates, EU Packaging EPR LUCID/Triman), Google Universal Commerce Protocol (UCP /.well-known/ucp), WooCommerce UCP packs & AI attribution kits, Google A2A agent card & AI-Search GEO audits, head-to-head brand comparisons, global GTIN safety recalls, US/UK 10-digit HTS tariffs, Shopify CSV HTS sanitization & Section 301 landed duty calculation, and sovereign EU/Asia/US company & market data registries. All tools are non-destructive and store zero user data.';
 const MAX_POST_BODY_BYTES = 1_048_576; // 1 MB hard cap against OOM / CPU DoS
 const MAX_BATCH_ITEMS = 25;
 
@@ -94,6 +96,13 @@ const MCP_TOOLS = {
   generate_woocommerce_ucp_pack: ['Generate a /.well-known/ucp JSON manifest, agents.md, WordPress PHP router & Nginx config for WooCommerce or custom stores.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform })], { url: { type: 'string', description: 'Store HTTPS URL' }, name: { type: 'string' }, platform: { type: 'string' } }],
   generate_eu_gpsr_safety_block: ['Generate EU GPSR (Regulation (EU) 2023/988) Manufacturer & EU Responsible Person storefront safety blocks in HTML, Shopify Liquid & Markdown.', async (a) => [buildEuGpsrBlock(a)], { productName: { type: 'string' }, sku: { type: 'string' }, gtin: { type: 'string' }, manufacturerName: { type: 'string' }, manufacturerAddress: { type: 'string' }, manufacturerEmail: { type: 'string' }, euRpName: { type: 'string' }, euRpAddress: { type: 'string' }, euRpEmail: { type: 'string' }, warnings: { type: 'string' } }],
   sanitize_shopify_hts_csv: ['Audit & sanitize a Shopify products_export.csv for stripped leading zeros (9-digit HTS -> 10-digit) and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string', description: 'Raw Shopify products_export.csv text' } }],
+  check_eudr_forest_risk: ['Pre-screen farm CSV/KML/GeoJSON plots against live Copernicus Sentinel-2 (2020 EUDR cutoff vs 2026) STAC scenes, sovereign country match, EU 2025/1093 tier & TRACES-NT DDS XML stub.', async (a) => [await screenEudrDeforestationRisk(a.input || a.geojson || a, a.commodity || 'coffee', a.operator || 'EU Operator GmbH')], { input: { type: 'string', description: 'CSV, KML, or GeoJSON plot input' }, commodity: { type: 'string' }, operator: { type: 'string' } }],
+  validate_cbam_xml: ['Check EU CBAM Annex I CN-code scope, compute direct & indirect embedded emissions (tCO2e) & certificate exposure, and generate EU CBAM Quarterly XML.', async (a) => [buildEuCbamReport(a)], { cnCode: { type: 'string' }, massTonnes: { type: 'number' }, originCountry: { type: 'string' }, importerEori: { type: 'string' }, euEtsPriceEurPerT: { type: 'number' } }],
+  generate_eu_dpp: ['Validate GS1 GTIN Mod-10 check digit, build GS1 Digital Link URI & generate EU ESPR Digital Product Passport JSON-LD + Shopify Metafield JSON.', async (a) => [buildEuDppPassport(a)], { productName: { type: 'string' }, brand: { type: 'string' }, gtin: { type: 'string' }, serial: { type: 'string' }, domain: { type: 'string' }, carbonFootprintKg: { type: 'number' }, recycledContentPct: { type: 'number' } }],
+  generate_einvoice_xml: ['Generate self-validated UBL 2.1 XRechnung 3.0.2 or CII Factur-X 1.0 XML with § 19 UStG / FR Art. 293 B support + EPC GiroCode + DATEV EXTF CSV.', async (a) => [generateEn16931Invoice(a)], { format: { type: 'string', enum: ['xrechnung', 'factur-x'] }, taxScheme: { type: 'string', enum: ['standard', 'kleinunternehmer_de', 'franchise_tva_fr'] }, invoiceNumber: { type: 'string' }, sellerName: { type: 'string' }, sellerVat: { type: 'string' }, sellerIban: { type: 'string' }, buyerName: { type: 'string' } }],
+  get_ai_attribution_kit: ['Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string' } }],
+  generate_cpsc_cpc: ["Generate a 7-element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 tracking label.", async (a) => [buildCpscCpc(a)], { productName: { type: 'string' }, sku: { type: 'string' }, importerName: { type: 'string' }, mfgDateLocation: { type: 'string' }, testDateLocation: { type: 'string' } }],
+  calculate_eu_epr_lucid: ['Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO Triman.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer' }, paperCardboardGrams: { type: 'number' }, plasticGrams: { type: 'number' }, glassGrams: { type: 'number' } }],
 };
 
 async function readBoundedText(request) {
@@ -160,6 +169,8 @@ async function routeGetApi(pathname, sp) {
       return ['us-uk-hts-import-duty-calculator', [await calculateImportDuty({ hts: sp.get('hts') || '', keyword: sp.get('keyword') || sp.get('q') || '', valueUsd: parseOptionalNumber(sp.get('value_usd')) ?? 1000, freightUsd: parseOptionalNumber(sp.get('freight_usd')) ?? 0, qty: clampInt(sp.get('qty'), 10, 1, 1_000_000), origin: sp.get('origin') || 'CN', dest: sp.get('dest') || 'US' })]];
     case '/v1/woo-ucp-pack':
       return ['woocommerce-google-ucp-pack', [buildWooCommerceUcpBundle({ storeUrl: sp.get('url') || 'https://your-woo-store.com', storeName: sp.get('name') || 'My Store', platform: sp.get('platform') || 'woocommerce' })]];
+    case '/v1/ai-attribution-kit':
+      return ['ai-shopping-crawler-attribution-kit', [buildAiAttributionKit(sp.get('domain') || 'yourstore.com')]];
     default:
       return null;
   }
@@ -181,7 +192,7 @@ async function handleMcp(request) {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '2.7.0' },
+        serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.0.0' },
         instructions: MCP_SERVER_INSTRUCTIONS,
         capabilities: { tools: {} },
       },
@@ -315,26 +326,34 @@ export default {
         if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin, { compare: cmp }), url.origin);
         return textResponse(renderCompareHtml(url.origin, cmp, slug), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
       }
-      if (path === '/eudr-csv-kml-converter') {
-        return textResponse(renderGapToolHtml(url.origin, 'eudr-csv-kml'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      const GAP_TOOL_ROUTES = {
+        '/eudr-csv-kml-converter': () => renderGapToolHtml(url.origin, 'eudr-csv-kml'),
+        '/bfsg-statement-generator': () => renderGapToolHtml(url.origin, 'bfsg-statement'),
+        '/us-import-duty-calculator': () => renderGapToolHtml(url.origin, 'us-import-duty'),
+        '/zugferd-pdf-extractor': () => renderWave2GapToolHtml(url.origin, 'zugferd-pdf'),
+        '/woocommerce-ucp-generator': () => renderWave2GapToolHtml(url.origin, 'woo-ucp'),
+        '/eu-gpsr-safety-generator': () => renderWave2GapToolHtml(url.origin, 'eu-gpsr'),
+        '/shopify-hts-csv-sanitizer': () => renderWave2GapToolHtml(url.origin, 'shopify-hts-csv'),
+        '/eudr-deforestation-check': () => renderWave3ToolHtml(url.origin, 'eudr-forest'),
+        '/eu-cbam-xml-builder': () => renderWave3ToolHtml(url.origin, 'eu-cbam'),
+        '/eu-dpp-passport-generator': () => renderWave3ToolHtml(url.origin, 'eu-dpp'),
+        '/xrechnung-generator': () => renderWave3ToolHtml(url.origin, 'xrechnung-gen'),
+        '/factur-x-generateur': () => renderWave3ToolHtml(url.origin, 'facturx-gen'),
+        '/en16931-invoice-generator': () => renderWave3ToolHtml(url.origin, 'en16931-gen'),
+        '/ai-crawler-analytics-kit': () => renderTier2ToolHtml(url.origin, 'ai-analytics'),
+        '/cpsc-cpc-generator': () => renderTier2ToolHtml(url.origin, 'cpsc-cpc'),
+        '/gobd-archive-hasher': () => renderTier2ToolHtml(url.origin, 'gobd-hasher'),
+        '/eu-epr-lucid-calculator': () => renderTier2ToolHtml(url.origin, 'eu-epr'),
+      };
+      if (path in GAP_TOOL_ROUTES) {
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, url.origin), url.origin);
+        return textResponse(GAP_TOOL_ROUTES[path](), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
       }
-      if (path === '/bfsg-statement-generator') {
-        return textResponse(renderGapToolHtml(url.origin, 'bfsg-statement'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
-      }
-      if (path === '/us-import-duty-calculator') {
-        return textResponse(renderGapToolHtml(url.origin, 'us-import-duty'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
-      }
-      if (path === '/zugferd-pdf-extractor') {
-        return textResponse(renderWave2GapToolHtml(url.origin, 'zugferd-pdf'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
-      }
-      if (path === '/woocommerce-ucp-generator') {
-        return textResponse(renderWave2GapToolHtml(url.origin, 'woo-ucp'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
-      }
-      if (path === '/eu-gpsr-safety-generator') {
-        return textResponse(renderWave2GapToolHtml(url.origin, 'eu-gpsr'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
-      }
-      if (path === '/shopify-hts-csv-sanitizer') {
-        return textResponse(renderWave2GapToolHtml(url.origin, 'shopify-hts-csv'), 'text/html', 200, { 'cache-control': 'public, max-age=600', vary: 'Accept', link: linkHdr });
+      if (path === '/downloads/ultrathink-google-ucp-geo.php') {
+        return textResponse(renderWooCommercePluginPhp(), 'text/plain', 200, {
+          'cache-control': 'public, max-age=3600',
+          'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"',
+        });
       }
       if (path === '/widget.js') {
         return textResponse(renderEmbedWidgetJs(url.origin), 'application/javascript', 200, { 'cache-control': 'public, max-age=3600' });
@@ -427,13 +446,7 @@ export default {
       if (path === '/sitemap.xml') {
         const extraPaths = [
           ['/compare', '0.9', 'daily'],
-          ['/eudr-csv-kml-converter', '0.9', 'weekly'],
-          ['/bfsg-statement-generator', '0.9', 'weekly'],
-          ['/us-import-duty-calculator', '0.9', 'weekly'],
-          ['/zugferd-pdf-extractor', '0.9', 'weekly'],
-          ['/woocommerce-ucp-generator', '0.9', 'weekly'],
-          ['/eu-gpsr-safety-generator', '0.9', 'weekly'],
-          ['/shopify-hts-csv-sanitizer', '0.9', 'weekly'],
+          ...Object.keys(GAP_TOOL_ROUTES).map((p) => [p, '0.9', 'weekly']),
           ...Object.keys(CURATED_COMPARISONS).map((s) => [`/compare/${s}`, '0.85', 'weekly']),
         ];
         return textResponse(buildSitemapXml(url.origin, extraPaths), 'application/xml', 200, { 'cache-control': 'public, max-age=600' });
@@ -444,7 +457,7 @@ export default {
           {
             status: 'ok',
             provider: 'ultrathink-labs',
-            version: '2.7.0',
+            version: '3.0.0',
             runtime: 'cloudflare-workers-edge',
             engines: paths.length,
             mcp_tools: Object.keys(MCP_TOOLS).length,
@@ -507,6 +520,31 @@ export default {
         if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
         const t0 = Date.now();
         return jsonResponse({ provider: 'ultrathink-labs', engine: 'shopify-hts-csv-sanitizer', count: 1, latency_ms: Date.now() - t0, data: [auditAndSanitizeShopifyHtsCsv(raw)] });
+      }
+      if (path === '/v1/eudr-forest-risk') {
+        if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/eudr-forest-risk.' }, 405);
+        const raw = await readBoundedText(request);
+        if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
+        const t0 = Date.now();
+        const out = await screenEudrDeforestationRisk(raw, url.searchParams.get('commodity') || 'coffee', url.searchParams.get('operator') || 'EU Operator GmbH');
+        return jsonResponse({ provider: 'ultrathink-labs', engine: 'eudr-sentinel2-deforestation-risk', count: 1, latency_ms: Date.now() - t0, data: [out] });
+      }
+      if (path === '/v1/cbam-validate' || path === '/v1/dpp-generate' || path === '/v1/einvoice-generate' || path === '/v1/cpsc-cpc' || path === '/v1/epr-lucid-calc') {
+        if (request.method !== 'POST') return jsonResponse({ error: `Method Not Allowed. Use POST ${path}.` }, 405);
+        const raw = await readBoundedText(request);
+        if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
+        let body;
+        try { body = JSON.parse(raw || '{}'); } catch { return jsonResponse({ error: 'Invalid JSON body.' }, 400); }
+        const t0 = Date.now();
+        const handlers = {
+          '/v1/cbam-validate': ['eu-cbam-emissions-xml', buildEuCbamReport],
+          '/v1/dpp-generate': ['eu-dpp-gs1-passport', buildEuDppPassport],
+          '/v1/einvoice-generate': ['en16931-einvoice-generator', generateEn16931Invoice],
+          '/v1/cpsc-cpc': ['us-cpsc-cpc-generator', buildCpscCpc],
+          '/v1/epr-lucid-calc': ['eu-packaging-epr-lucid', calculateEuEprLucid],
+        };
+        const [eng, fn] = handlers[path];
+        return jsonResponse({ provider: 'ultrathink-labs', engine: eng, count: 1, latency_ms: Date.now() - t0, data: [fn(body)] });
       }
 
       if (request.method !== 'GET') {

@@ -315,6 +315,7 @@ function dlDatev(){if(!lastDatev)return;const a=document.createElement('a');a.hr
   <input id="nIn" value="My Independent Store" placeholder="Store Name" style="min-width:180px"/>
   <select id="pIn"><option value="woocommerce">WooCommerce / WordPress</option><option value="nextjs">Next.js / Headless</option><option value="magento">Magento / Adobe Commerce</option><option value="custom">Custom / Nginx</option></select>
   <button class="pri" onclick="genUcp()">Generate Full UCP Pack</button>
+  <a class="btn" href="/downloads/ultrathink-google-ucp-geo.php" download="ultrathink-google-ucp-geo.php">⬇ Download WordPress Plugin (.php)</a>
 </div><pre id="out">Click "Generate Full UCP Pack" to create your /.well-known/ucp manifest + server routing code...</pre></div>
 </div><script>
 async function genUcp(){

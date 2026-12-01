@@ -25,6 +25,8 @@ export const CURATED_COMPARISONS = {
   'allbirds-vs-ebay': ['allbirds.com', 'ebay.com', 'Agentic Checkout DTC vs Legacy Marketplace'],
   'stripe-vs-figma': ['stripe.com', 'figma.com', 'Open AI Discovery vs AI-Bot Blocking SaaS'],
   'github-vs-openai': ['github.com', 'openai.com', 'Developer Platform vs Frontier AI Lab'],
+  'paypal-vs-stripe': ['paypal.com', 'stripe.com', 'Live Google UCP Payments vs No UCP'],
+  'chewy-vs-amazon': ['chewy.com', 'amazon.com', 'Pet Ecommerce UCP Leader vs AI-Blocking Amazon'],
 };
 
 const BENCHMARK_BY_DOMAIN = new Map(UCP_BENCHMARK_ROWS.map((r) => [r.domain.toLowerCase(), r]));
@@ -93,7 +95,7 @@ export function buildA2aAgentCard(origin, mcpToolCount = 24) {
     description:
       'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON repair, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and cross-nation government data agent.',
     url: `${o}/mcp`,
-    version: '2.5.0',
+    version: '3.0.0',
     documentationUrl: `${o}/llms-full.txt`,
     provider: { organization: 'Ultrathink Labs', url: o },
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
@@ -361,6 +363,10 @@ export function renderPageMarkdown(path, origin, extra = {}) {
   if (pCfg) {
     const faqMd = (pCfg.faqs || []).map(([q, a]) => `### ${q}\n${a}`).join('\n\n');
     return `# ${pCfg.h1}\n\n> ${pCfg.capsule}\n\n- **Live Interactive Tool:** ${o}${path}\n- **Language:** ${pCfg.lang.toUpperCase()}\n- **Zero-Storage Guarantee:** Runs 100% statelessly at Cloudflare Edge with zero file retention.\n- **Remote MCP Endpoint:** \`POST ${o}/mcp\`\n- **OpenAPI 3.1 Spec:** ${o}/openapi.json\n\n## Frequently Asked Questions\n\n${faqMd}\n`;
+  }
+  if (path && path !== '/') {
+    const pretty = path.slice(1).replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return `# ${pretty} — EuroCompliance Studio (Ultrathink Labs)\n\n- **Interactive Zero-Storage Web Tool:** ${o}${path}\n- **OpenAPI 3.1 Spec (37 Endpoints):** ${o}/openapi.json\n- **Remote MCP Server (36 Read-Only Tools):** \`POST ${o}/mcp\`\n- **Google A2A Agent Card:** ${o}/.well-known/agent-card.json\n- **Google UCP Manifest:** ${o}/.well-known/ucp\n- **Full Machine Reference:** ${o}/llms-full.txt\n`;
   }
   return `# Ultrathink Labs — EuroCompliance Studio & 2026 Agentic Web Edge MCP\n\n> Zero-storage EU compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON, BFSG/DSGVO), Google UCP (\`/.well-known/ucp\`) & A2A auditor, Top-30 Brand Leaderboard, and 24 read-only Remote MCP tools.\n\n## Discovery & Machine Endpoints\n- Remote MCP (Streamable HTTP JSON-RPC 2.0): \`POST ${o}/mcp\`\n- MCP Discovery Card: ${o}/.well-known/mcp.json\n- Google UCP Manifest: ${o}/.well-known/ucp\n- Google A2A Agent Card: ${o}/.well-known/agent-card.json\n- OpenAPI 3.1 Spec (25 endpoints): ${o}/openapi.json\n- Full Reference Index: ${o}/llms-full.txt\n- Top-30 Google UCP Leaderboard: ${o}/ucp-leaderboard\n- Head-to-Head Brand Battle: ${o}/compare/allbirds-vs-amazon\n- Embeddable Blog Widget: \`<script src="${o}/widget.js" async></script>\`\n`;
 }

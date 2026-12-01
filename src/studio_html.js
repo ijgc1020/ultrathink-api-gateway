@@ -281,6 +281,33 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
     </div>
   </section>
 
+  <section class="box" style="margin-top:16px">
+    <div class="row" style="justify-content:space-between;margin:0 0 10px">
+      <strong style="color:#38bdf8;font-size:13px">🚀 2026 Specialized Statutory &amp; Agentic Commerce Tools (40+ Live Free Edge Utilities)</strong>
+      <input id="hubFilter" placeholder="Filter tools (e.g. CBAM, EUDR, UCP, GPSR, HTS, GoBD)..." oninput="filterHubTools(this.value)" style="max-width:300px;padding:6px 10px;font-size:12px" />
+    </div>
+    <div id="hubGrid" class="row" style="margin:0;gap:6px">
+      <a class="btn pri" href="/ucp-leaderboard" data-k="ucp leaderboard benchmark top brands">🏆 Google UCP Leaderboard</a>
+      <a class="btn pri" href="/compare/allbirds-vs-amazon" data-k="compare battle allbirds amazon ucp">⚔️ Brand vs Brand Battle</a>
+      <a class="btn" href="/eudr-deforestation-check" data-k="eudr sentinel-2 satellite deforestation traces dds">🛰️ EUDR Sentinel-2 Pre-Screen</a>
+      <a class="btn" href="/eudr-csv-kml-converter" data-k="eudr csv kml geojson traces converter">🗺️ EUDR CSV/KML Converter</a>
+      <a class="btn" href="/eu-cbam-xml-builder" data-k="cbam carbon border xml steel aluminum cement">🏭 EU CBAM XML Builder</a>
+      <a class="btn" href="/eu-dpp-passport-generator" data-k="dpp espr digital product passport gs1 gtin qr">🔋 EU DPP Passport &amp; GS1 QR</a>
+      <a class="btn" href="/xrechnung-generator" data-k="xrechnung generator kleinunternehmer ubl xml de">🧾 XRechnung Generator (DE)</a>
+      <a class="btn" href="/factur-x-generateur" data-k="factur-x generateur auto entrepreneur cii xml fr">🇫🇷 Factur-X Générateur (FR)</a>
+      <a class="btn" href="/zugferd-pdf-extractor" data-k="zugferd factur-x pdf extractor xml datev">📄 ZUGFeRD PDF Extractor</a>
+      <a class="btn" href="/gobd-archive-hasher" data-k="gobd sha-256 archiv hasher verfahrensdokumentation">🔐 GoBD SHA-256 Hasher</a>
+      <a class="btn" href="/bfsg-statement-generator" data-k="bfsg eaa accessibility statement barrierefreiheit">♿ BFSG/EAA Statement Gen</a>
+      <a class="btn" href="/eu-gpsr-safety-generator" data-k="gpsr shopify liquid safety responsible person eu">🛡️ EU GPSR Safety Block</a>
+      <a class="btn" href="/eu-epr-lucid-calculator" data-k="epr lucid verpackg triman citeo packaging">📦 EU EPR / LUCID Calc</a>
+      <a class="btn" href="/cpsc-cpc-generator" data-k="cpsc cpc children product certificate tracking label us">🧸 US CPSC CPC Generator</a>
+      <a class="btn" href="/us-import-duty-calculator" data-k="hts usitc hmrc tariff duty section 301 321">🛃 US/UK HTS Duty Calc</a>
+      <a class="btn" href="/shopify-hts-csv-sanitizer" data-k="shopify csv hts zero strip sanitizer bulk">🧹 Shopify HTS CSV Fixer</a>
+      <a class="btn" href="/woocommerce-ucp-generator" data-k="woocommerce wordpress plugin ucp agents.md">🔌 WooCommerce UCP Plugin</a>
+      <a class="btn" href="/ai-crawler-analytics-kit" data-k="ga4 ai crawler analytics chatgpt perplexity claude">📊 AI Crawler GA4 Kit</a>
+    </div>
+  </section>
+
   ${renderPseoFooterContent(pseo, origin, reqPath)}
 
   <section class="probar">
@@ -308,6 +335,13 @@ function dlBlob(content,mime,filename){
   const u=URL.createObjectURL(new Blob([content],{type:mime}));
   const a=document.createElement('a');a.href=u;a.download=filename;a.click();
   setTimeout(()=>URL.revokeObjectURL(u),1000);
+}
+function filterHubTools(q){
+  const term=(q||'').trim().toLowerCase();
+  document.querySelectorAll('#hubGrid a').forEach(a=>{
+    const hay=(a.textContent+' '+(a.dataset.k||'')).toLowerCase();
+    a.style.display=!term||hay.includes(term)?'':'none';
+  });
 }
 function showTab(n,btn){
   document.querySelectorAll('.panel').forEach((p,i)=>p.classList.toggle('active',i===n-1));

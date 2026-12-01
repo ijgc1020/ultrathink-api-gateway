@@ -334,6 +334,60 @@ export function buildOpenApi(origin) {
           responses: { 200: { description: 'OK' } },
         },
       },
+      '/v1/eudr-forest-risk': {
+        post: {
+          operationId: 'screenEudrDeforestationRisk',
+          summary: 'Live Copernicus Sentinel-2 (2020 Cutoff vs 2026) EUDR Deforestation Pre-Screen, Sovereign GPS Check & TRACES-NT DDS XML Stub',
+          parameters: [
+            { name: 'commodity', in: 'query', schema: { type: 'string', default: 'coffee' } },
+            { name: 'operator', in: 'query', schema: { type: 'string', default: 'EU Operator GmbH' } },
+          ],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/cbam-validate': {
+        post: {
+          operationId: 'buildEuCbamReport',
+          summary: 'EU CBAM Annex I CN-Code Eligibility, Embedded Emissions (tCO2e) Calculator & Quarterly XML Builder',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/dpp-generate': {
+        post: {
+          operationId: 'buildEuDppPassport',
+          summary: 'EU Digital Product Passport (DPP/ESPR) GS1 Mod-10 GTIN Validator, Digital Link URI & JSON-LD Generator',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/einvoice-generate': {
+        post: {
+          operationId: 'generateEn16931Invoice',
+          summary: 'Generate Self-Validated UBL 2.1 XRechnung 3.0.2 or CII Factur-X 1.0 XML (Supports § 19 UStG & FR Art. 293 B)',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/ai-attribution-kit': {
+        get: {
+          operationId: 'getAiAttributionKit',
+          summary: 'Generate GA4 AI-Shopping Channel Regex, Cloudflare Worker AI-Crawler Logger & Nginx AI-Bot Log Filter',
+          parameters: [{ name: 'domain', in: 'query', schema: { type: 'string', default: 'yourstore.com' } }],
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/cpsc-cpc': {
+        post: {
+          operationId: 'generateCpscCpc',
+          summary: "Generate 7-Element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 Tracking Label",
+          responses: { 200: { description: 'OK' } },
+        },
+      },
+      '/v1/epr-lucid-calc': {
+        post: {
+          operationId: 'calculateEuEprLucid',
+          summary: 'EU Packaging EPR Calculator (Germany VerpackG LUCID & France AGEC/CITEO Triman Annual kg & Fee Estimate)',
+          responses: { 200: { description: 'OK' } },
+        },
+      },
     },
   };
 }

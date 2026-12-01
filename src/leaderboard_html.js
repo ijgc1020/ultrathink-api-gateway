@@ -1,52 +1,9 @@
-/** 2026 Global Google UCP & /llms.txt Benchmark Leaderboard, Live SSR /audit/<domain> Scorecard, & Atom Feed. */
+/** 2026 Global Google UCP, A2A & /llms.txt Benchmark Leaderboard (Top 100 Brands), Live SSR /audit/<domain> Scorecard, & Atom Feed. */
 
 import { PSEO_PAGES } from './pseo_catalog.js';
+import { UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './ucp_top100_data.js';
 
-export const UCP_BENCHMARK_META = {
-  measured_at_utc: '2026-12-01T20:26:59Z',
-  brands_audited: 30,
-  ucp_adopted_count: 6,
-  ucp_adopted_pct: 20.0,
-  llms_txt_count: 19,
-  llms_txt_pct: 63.3,
-  blocking_ai_bots_count: 3,
-  blocking_ai_bots_pct: 10.0,
-  avg_score: 56.0,
-};
-
-/** 100% live-measured 2026-12-01 dataset across 30 iconic global ecommerce, SaaS, EU retail & AI brands. */
-export const UCP_BENCHMARK_ROWS = [
-  { domain: 'allbirds.com', brand: 'Allbirds', sector: 'DTC Ecommerce (Shopify)', region: 'US', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'brooklinen.com', brand: 'Brooklinen', sector: 'DTC Ecommerce (Shopify)', region: 'US', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'colourpop.com', brand: 'ColourPop', sector: 'DTC Ecommerce (Shopify)', region: 'US', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'eurocompliancestudio.com', brand: 'EuroCompliance Studio', sector: 'Compliance & AI Tools', region: 'EU/Global', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'glossier.com', brand: 'Glossier', sector: 'DTC Ecommerce (Shopify)', region: 'US', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'gymshark.com', brand: 'Gymshark', sector: 'DTC Ecommerce (Shopify)', region: 'UK/Global', score: 100, has_ucp: true, ucp_version: '2026-08-25', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'apify.com', brand: 'Apify', sector: 'AI & Web Data', region: 'EU/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'cloudflare.com', brand: 'Cloudflare', sector: 'Cloud / Edge', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'etsy.com', brand: 'Etsy', sector: 'Marketplace', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'github.com', brand: 'GitHub', sector: 'Developer Platform', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'linear.app', brand: 'Linear', sector: 'B2B SaaS', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'notion.so', brand: 'Notion', sector: 'B2B SaaS', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'otto.de', brand: 'OTTO', sector: 'DE Ecommerce', region: 'DE', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'shopify.com', brand: 'Shopify', sector: 'Ecommerce Platform', region: 'CA/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'stripe.com', brand: 'Stripe', sector: 'Fintech / Commerce', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'supabase.com', brand: 'Supabase', sector: 'Developer Cloud', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'target.com', brand: 'Target', sector: 'US Retail', region: 'US', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'vercel.com', brand: 'Vercel', sector: 'Developer Cloud', region: 'US/Global', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'zalando.de', brand: 'Zalando', sector: 'EU Fashion Retail', region: 'DE/EU', score: 60, has_ucp: false, ucp_version: '', has_llms_txt: true, blocked_ai_bots: [] },
-  { domain: 'anthropic.com', brand: 'Anthropic', sector: 'AI Labs', region: 'US/Global', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'decathlon.fr', brand: 'Decathlon', sector: 'FR/EU Retail', region: 'FR/EU', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'huggingface.co', brand: 'Hugging Face', sector: 'AI Platform', region: 'US/EU', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'ikea.com', brand: 'IKEA', sector: 'EU/Global Retail', region: 'EU/Global', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'nike.com', brand: 'Nike', sector: 'Global Retail', region: 'US/Global', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'openai.com', brand: 'OpenAI', sector: 'AI Labs', region: 'US/Global', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'perplexity.ai', brand: 'Perplexity', sector: 'AI Search', region: 'US/Global', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'walmart.com', brand: 'Walmart', sector: 'US Retail', region: 'US', score: 35, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: [] },
-  { domain: 'figma.com', brand: 'Figma', sector: 'Design SaaS', region: 'US/Global', score: 10, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: ['claudebot', 'google-extended', 'gptbot'] },
-  { domain: 'ebay.com', brand: 'eBay', sector: 'Marketplace', region: 'US/Global', score: 5, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: ['anthropic-ai', 'claudebot', 'gptbot', 'perplexitybot'] },
-  { domain: 'amazon.com', brand: 'Amazon', sector: 'Global Marketplace', region: 'US/Global', score: 5, has_ucp: false, ucp_version: '', has_llms_txt: false, blocked_ai_bots: ['claudebot', 'google-extended', 'gptbot', 'oai-searchbot', 'perplexitybot'] },
-];
+export { UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS };
 
 function escHtml(v) {
   return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -78,13 +35,13 @@ a{color:#7dd3fc} pre{background:#020617;border:1px solid var(--line);border-radi
 
 /** Render the public 2026 Google UCP & /llms.txt Readiness Leaderboard (Digital PR + AI Citation Benchmark). */
 export function renderUcpLeaderboardHtml(origin) {
-  const title = '2026 Google UCP (/.well-known/ucp) & /llms.txt Adoption Leaderboard — Top 30 Global Brands';
-  const desc = 'Live December 2026 benchmark of 30 iconic ecommerce, SaaS & EU retail brands: 100% of top Shopify DTC stores score 100/100 on Google UCP, while Amazon (5/100), eBay (5/100), Walmart (35/100), Nike & IKEA have zero /.well-known/ucp.';
+  const title = '2026 Google UCP (/.well-known/ucp), A2A & /llms.txt Global Leaderboard — Top 100 Iconic Brands';
+  const desc = 'Live December 2026 benchmark of 100 iconic global ecommerce, retail, EU, fintech & AI brands: 18% live on Google UCP (incl. PayPal, Chewy & 15 Shopify Plus DTC leaders), 48% on /llms.txt, only 1% on Google A2A, while Amazon, Walmart, Nike, Apple & Zalando have zero UCP.';
   const canonical = `${origin}/ucp-leaderboard`;
   const datasetLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'Dataset',
-    name: '2026 Global Google UCP (/.well-known/ucp) & /llms.txt Adoption Benchmark (Top 30 Brands)',
+    name: '2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark (Top 100 Brands)',
     description: desc,
     url: canonical,
     datePublished: '2026-12-01',
@@ -145,14 +102,14 @@ export function renderUcpLeaderboardHtml(origin) {
     <div class="brand">ULTRATHINK LABS · 2026 ORIGINAL BENCHMARK DATA</div>
     <div class="row"><a class="btn" href="/">← EuroCompliance Studio</a><a class="btn" href="/compare">⚔️ Brand vs Brand Battle</a><a class="btn pri" href="/ucp-validator">Free UCP Validator</a><a class="btn" href="/v1/ucp-leaderboard" target="_blank">JSON API</a></div>
   </div>
-  <h1>2026 Google UCP (<code>/.well-known/ucp</code>) &amp; <code>/llms.txt</code> Global Leaderboard</h1>
-  <p class="sub">Measured live on <strong>${UCP_BENCHMARK_META.measured_at_utc}</strong> across 30 major ecommerce, SaaS, EU retail, and AI domains. Key finding: <strong>100% of audited Shopify Plus DTC brands already publish live <code>/.well-known/ucp</code> manifests (100/100)</strong>, while Amazon (5/100), eBay (5/100), Walmart (35/100), Nike (35/100), IKEA (35/100), Zalando (60/100), and Decathlon (35/100) have zero UCP support.</p>
+  <h1>2026 Google UCP (<code>/.well-known/ucp</code>), A2A &amp; <code>/llms.txt</code> Top-100 Global Leaderboard</h1>
+  <p class="sub">Measured live on <strong>${UCP_BENCHMARK_META.measured_at_utc}</strong> across <strong>${UCP_BENCHMARK_META.brands_audited} iconic global brands</strong>. Key discovery: <strong>18.0% (18/100)</strong> already serve live <code>/.well-known/ucp</code> — including <strong>PayPal, Chewy &amp; 15 Shopify Plus DTC leaders</strong> — <strong>48.0%</strong> publish <code>/llms.txt</code>, and only <strong>1.0% (1/100)</strong> serves a live Google A2A Agent Card (<code>/.well-known/agent-card.json</code>), while Amazon, Walmart, Nike, Apple, IKEA, Zalando, and Stripe have zero UCP.</p>
 
   <div class="kpis">
-    <div class="k"><b>${UCP_BENCHMARK_META.ucp_adopted_pct}%</b><span>Live /.well-known/ucp (${UCP_BENCHMARK_META.ucp_adopted_count}/30)</span></div>
-    <div class="k"><b>${UCP_BENCHMARK_META.llms_txt_pct}%</b><span>Live /llms.txt (${UCP_BENCHMARK_META.llms_txt_count}/30)</span></div>
-    <div class="k"><b>${UCP_BENCHMARK_META.blocking_ai_bots_pct}%</b><span>Blocking AI Crawlers (${UCP_BENCHMARK_META.blocking_ai_bots_count}/30)</span></div>
-    <div class="k"><b>${UCP_BENCHMARK_META.avg_score}/100</b><span>Global Mean Score</span></div>
+    <div class="k"><b>${UCP_BENCHMARK_META.ucp_adopted_pct}%</b><span>Live /.well-known/ucp (${UCP_BENCHMARK_META.ucp_adopted_count}/${UCP_BENCHMARK_META.brands_audited})</span></div>
+    <div class="k"><b>${UCP_BENCHMARK_META.llms_txt_pct}%</b><span>Live /llms.txt (${UCP_BENCHMARK_META.llms_txt_count}/${UCP_BENCHMARK_META.brands_audited})</span></div>
+    <div class="k"><b>${UCP_BENCHMARK_META.a2a_agent_card_pct ?? 1.0}%</b><span>Live A2A Agent Card (${UCP_BENCHMARK_META.a2a_agent_card_count ?? 1}/${UCP_BENCHMARK_META.brands_audited})</span></div>
+    <div class="k"><b>${UCP_BENCHMARK_META.avg_score}/100</b><span>Global Mean Score (${UCP_BENCHMARK_META.blocking_ai_bots_count} Block Bots)</span></div>
   </div>
 
   <div class="card">
@@ -167,10 +124,10 @@ export function renderUcpLeaderboardHtml(origin) {
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:12px">
       <div class="row">
-        <button class="act" onclick="filt('all',this)">All 30</button>
-        <button onclick="filt('ucp',this)">UCP Live (100/100)</button>
+        <button class="act" onclick="filt('all',this)">All ${UCP_BENCHMARK_META.brands_audited}</button>
+        <button onclick="filt('ucp',this)">UCP Live (${UCP_BENCHMARK_META.ucp_adopted_count})</button>
         <button onclick="filt('noucp',this)">Missing UCP</button>
-        <button onclick="filt('blk',this)">Blocking AI Bots</button>
+        <button onclick="filt('blk',this)">Blocking AI Bots (${UCP_BENCHMARK_META.blocking_ai_bots_count})</button>
         <button onclick="filt('eu',this)">EU Retail &amp; Tech</button>
       </div>
       <input id="qBox" placeholder="Filter brand or sector..." oninput="searchRows()" style="min-width:210px" />
@@ -187,9 +144,10 @@ export function renderUcpLeaderboardHtml(origin) {
     <strong>⚔️ Trending 2026 Head-to-Head Brand Battles &amp; Free Blog Embed Widget</strong>
     <div class="row" style="margin:10px 0 12px">
       <a class="btn" href="/compare/allbirds-vs-amazon">Allbirds (100) vs Amazon (5)</a>
+      <a class="btn" href="/compare/paypal-vs-stripe">PayPal (UCP LIVE) vs Stripe</a>
+      <a class="btn" href="/compare/chewy-vs-amazon">Chewy (UCP LIVE) vs Amazon</a>
       <a class="btn" href="/compare/gymshark-vs-nike">Gymshark (100) vs Nike (35)</a>
-      <a class="btn" href="/compare/brooklinen-vs-ikea">Brooklinen (100) vs IKEA (35)</a>
-      <a class="btn" href="/compare/zalando-vs-decathlon">Zalando (60) vs Decathlon (35)</a>
+      <a class="btn" href="/compare/zalando-vs-decathlon">Zalando vs Decathlon</a>
       <a class="btn pri" href="/compare">Compare Any 2 Brands →</a>
     </div>
     <p style="color:var(--mut);font-size:12.5px;margin:6px 0"><strong>Embed a free live UCP &amp; /llms.txt checker on your blog or agency site (1 line, Shadow DOM, zero cookies):</strong></p>
