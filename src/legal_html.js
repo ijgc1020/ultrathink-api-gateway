@@ -33,8 +33,8 @@ export function renderPrivacyHtml(origin) {
   <ul>
     <li><strong>Local Execution Only:</strong> Page DOM metadata, heading counts, OpenGraph tags, JSON-LD blocks, <code>robots.txt</code>, and <code>/llms.txt</code> are inspected directly inside your browser using <code>activeTab</code> and <code>scripting</code> only when you click the extension icon.</li>
     <li><strong>No Browsing History Collection:</strong> We never track browsing history, inject ads, or transmit visited URLs to third-party analytics servers.</li>
-    <li><strong>Local Storage:</strong> Chrome <code>storage</code> is used solely to remember your optional Polar.sh Pro license status locally.</li>
-    <li><strong>License Validation:</strong> If you enter a Polar.sh Pro License Key, only the license key and our public Organization ID are sent via HTTPS to <code>https://api.polar.sh/v1/customer-portal/license-keys/validate</code>.</li>
+    <li><strong>Local Storage:</strong> Chrome <code>storage</code> is used solely to remember your optional Pro API key activation status locally.</li>
+    <li><strong>API Key Validation:</strong> If you enter an optional Pro API key, only the key header is verified over HTTPS against <code>https://api.eurocompliancestudio.com/v1/auth-check</code>.</li>
   </ul>
 
   <h2>2. EuroCompliance Studio &amp; Edge API Gateway</h2>
@@ -44,11 +44,11 @@ export function renderPrivacyHtml(origin) {
     <li><strong>Public Registry Queries:</strong> Cross-nation registry endpoints query official public government APIs (EU TED, TWSE, USITC, UK HMRC, INSEE/BODACC, BOE, EMA CTIS, CPSC, RappelConso) and exclude personal director PII by default.</li>
   </ul>
 
-  <h2>3. Payments &amp; Merchant of Record</h2>
-  <p>Pro subscriptions and commercial licenses are processed exclusively by <strong>Polar.sh</strong> (Merchant of Record) or <strong>Shopify Billing</strong> / <strong>RapidAPI</strong> / <strong>Apify</strong>. Ultrathink Labs never sees, handles, or stores your payment card details.</p>
+  <h2>3. Payments &amp; Billing Processors</h2>
+  <p>Commercial API subscriptions and app plans are processed exclusively by <strong>RapidAPI</strong>, <strong>Apify</strong>, <strong>Shopify Billing</strong>, or <strong>Stripe</strong>. Ultrathink Labs never sees, handles, or stores your payment card details.</p>
 
   <h2>4. GDPR / DSGVO &amp; Contact</h2>
-  <p>Under EU GDPR / German DSGVO (Art. 15–17), you may request access, correction, or deletion of any billing-related contact data via Polar.sh customer portal or by contacting <a href="mailto:contact@ultrathink-labs.dev">contact@ultrathink-labs.dev</a>.</p>
+  <p>Under EU GDPR / German DSGVO (Art. 15–17), you may request access, correction, or deletion of any billing-related contact data via your subscription billing portal or by contacting <a href="mailto:contact@ultrathink-labs.dev">contact@ultrathink-labs.dev</a>.</p>
 </main>
 </body>
 </html>`;
@@ -77,7 +77,7 @@ export function renderTermsHtml(origin) {
   <p>You agree not to abuse rate limits, attempt SSRF against private networks, bypass access controls, or resell personal data in violation of GDPR/DSGVO or official open-data licenses (such as French <em>Licence Ouverte 2.0</em>).</p>
 
   <h2>3. Pro Subscriptions &amp; Refunds</h2>
-  <p>Pro subscriptions billed via Polar.sh, RapidAPI, Apify, or Shopify may be canceled anytime from the respective billing portal before the next renewal date.</p>
+  <p>Pro subscriptions billed via RapidAPI, Apify, Shopify, or Stripe may be canceled anytime from the respective billing portal before the next renewal date.</p>
 
   <h2>4. Disclaimer &amp; Liability</h2>
   <p>Software and APIs are provided "AS IS" without warranty of uninterrupted upstream government portal availability. Aggregate liability is limited to fees paid in the prior 30 days.</p>

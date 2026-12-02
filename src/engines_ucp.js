@@ -93,7 +93,7 @@ export function buildMcpDiscoveryJson(origin, tools) {
     schema_version: '2026-01',
     name: 'Ultrathink Labs — EuroCompliance & Global Edge MCP',
     description:
-      'Stateless zero-storage EU compliance (XRechnung/Factur-X EN 16931, EUDR GeoJSON, BFSG/DSGVO), Google UCP & GEO auditor, and 20+ pure-HTTP cross-nation government & market data APIs.',
+      'Stateless zero-storage EU compliance (XRechnung/Factur-X EN 16931, EUDR Sentinel-2 & GeoJSON, CBAM, DPP, BFSG/DSGVO), Google UCP & GEO auditor, and 36 pure-HTTP cross-nation government & market data APIs.',
     endpoint: `${cleanOrigin}/mcp`,
     transport: 'streamable-http-jsonrpc',
     openapi_url: `${cleanOrigin}/openapi.json`,
@@ -102,7 +102,7 @@ export function buildMcpDiscoveryJson(origin, tools) {
     a2a_agent_card_url: `${cleanOrigin}/.well-known/agent-card.json`,
     privacy_policy_url: `${cleanOrigin}/privacy`,
     terms_url: `${cleanOrigin}/terms`,
-    authentication: { type: 'none_or_api_key', pro_checkout: 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN' },
+    authentication: { type: 'none_or_api_key', pro_checkout: 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing' },
     tool_count: tools.length,
     tools: tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true })),
   };

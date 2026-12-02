@@ -249,7 +249,7 @@ export function buildOpenApi(origin) {
       '/v1/compliance-batch': {
         post: {
           operationId: 'batchComplianceValidate',
-          summary: 'Pro Batch EN 16931 DATEV Export & EUDR GeoJSON Merger (Up to 25 Files, Polar.sh Pro Key Required)',
+          summary: 'Pro Batch EN 16931 DATEV Export & EUDR GeoJSON Merger (Up to 25 Files, RapidAPI / Pro API Key Required)',
           responses: { 200: { description: 'OK' }, 402: { description: 'Pro License Required' } },
         },
       },

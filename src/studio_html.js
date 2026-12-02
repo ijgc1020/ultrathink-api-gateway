@@ -2,9 +2,8 @@
 
 import { buildFaqJsonLd, PSEO_PAGES, renderPseoFooterContent } from './pseo_catalog.js';
 
-const POLAR_ORG_ID = 'd1311f3b-3542-4483-b818-5d4000b4c06f';
-const POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
 const RAPIDAPI_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api';
+const RAPIDAPI_PRICING_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing';
 const APIFY_URL = 'https://apify.com/ultrathink-labs';
 
 const I18N = {
@@ -20,7 +19,7 @@ const I18N = {
     t4: 'Google UCP & /llms.txt',
     t5: '37 Edge APIs & MCP',
     privacy: 'Zero Server Storage · Stateless Edge Processing · DSGVO & § 203 StGB Safe · Ultrathink Labs',
-    proBtn: 'Unlock Pro Key ($9/mo)',
+    proBtn: 'Get Pro API Key (RapidAPI)',
   },
   de: {
     lang: 'de',
@@ -34,7 +33,7 @@ const I18N = {
     t4: 'Google UCP & /llms.txt',
     t5: '37 Edge-APIs & MCP',
     privacy: 'Keine Datei-Speicherung · Zustandslose Prüfung · DSGVO & § 203 StGB konform',
-    proBtn: 'Pro-Lizenz freischalten ($9/Mt.)',
+    proBtn: 'Pro API-Key holen (RapidAPI)',
   },
   fr: {
     lang: 'fr',
@@ -48,7 +47,7 @@ const I18N = {
     t4: 'Google UCP & /llms.txt',
     t5: '37 APIs Edge & MCP',
     privacy: 'Zéro stockage serveur · Traitement sans état · Conforme RGPD',
-    proBtn: 'Activer la licence Pro ($9/mois)',
+    proBtn: 'Clé API Pro (RapidAPI)',
   },
   es: {
     lang: 'es',
@@ -62,7 +61,7 @@ const I18N = {
     t4: 'Google UCP y /llms.txt',
     t5: '37 APIs Edge y MCP',
     privacy: 'Sin almacenamiento en servidor · Procesamiento sin estado · Privacidad por diseño',
-    proBtn: 'Activar Licencia Pro ($9/mes)',
+    proBtn: 'Clave API Pro (RapidAPI)',
   },
 };
 
@@ -312,18 +311,18 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
 
   <section class="probar">
     <div>
-      <strong>Pro License Key (Polar.sh)</strong> <span id="proBadge" style="color:#34d399;font-weight:800"></span>
-      <div style="font-size:12px;color:var(--mut)">Unlocks Chrome GEO Auditor Pro + multi-file batch DATEV exports &amp; authenticated API key access.</div>
+      <strong>Pro API Key (RapidAPI / Direct)</strong> <span id="proBadge" style="color:#34d399;font-weight:800"></span>
+      <div style="font-size:12px;color:var(--mut)">Unlocks Chrome GEO Auditor Pro, multi-file batch DATEV exports &amp; commercial 29-endpoint RapidAPI Hub access.</div>
     </div>
     <div class="row" style="margin:0">
-      <input id="polarKey" type="text" placeholder="UTGEO-XXXX-XXXX..." />
-      <button onclick="activatePolar()">Verify Key</button>
-      <a class="btn pri" href="${POLAR_CHECKOUT_URL}" target="_blank" rel="noopener">${c.proBtn}</a>
+      <input id="proKeyInput" type="text" placeholder="X-API-Key token..." />
+      <button onclick="activateProKey()">Verify Key</button>
+      <a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${c.proBtn}</a>
     </div>
   </section>
 
   <footer>
-    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 30 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/eudr-csv-kml-converter">EUDR CSV/KML</a> · <a href="/zugferd-pdf-extractor">ZUGFeRD PDF Extractor</a> · <a href="/bfsg-statement-generator">BFSG Statement</a> · <a href="/eu-gpsr-safety-generator">EU GPSR Block</a> · <a href="/woocommerce-ucp-generator">Woo UCP Pack</a> · <a href="/us-import-duty-calculator">US Duty Calc</a> · <a href="/shopify-hts-csv-sanitizer">Shopify HTS CSV</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">OpenAPI</a></div>
+    <div>Ultrathink Labs · <a href="/ucp-leaderboard">Top 100 UCP Leaderboard</a> · <a href="/compare">Brand vs Brand Battle</a> · <a href="/eudr-csv-kml-converter">EUDR CSV/KML</a> · <a href="/zugferd-pdf-extractor">ZUGFeRD PDF Extractor</a> · <a href="/bfsg-statement-generator">BFSG Statement</a> · <a href="/eu-gpsr-safety-generator">EU GPSR Block</a> · <a href="/woocommerce-ucp-generator">Woo UCP Pack</a> · <a href="/us-import-duty-calculator">US Duty Calc</a> · <a href="/shopify-hts-csv-sanitizer">Shopify HTS CSV</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/agents.md">/agents.md</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/.well-known/mcp.json">MCP</a> · <a href="/openapi.json">OpenAPI</a></div>
     <div>Note: Automated pre-flight diagnostics &amp; deterministic XML/GeoJSON/UCP tools; not legal advice.</div>
   </footer>
 </div>
@@ -514,12 +513,12 @@ async function runBatch(mode){
     outEl.innerHTML='<p class="good">✓ Pro Batch Merged: '+Number(j.count)+' files ('+esc(j.total_area_ha)+' ha). Click Download TRACES-Ready .geojson.</p>';
   }
 }
-async function activatePolar(){
-  const key=document.getElementById('polarKey').value.trim();
+async function activateProKey(){
+  const key=document.getElementById('proKeyInput').value.trim();
   if(!key)return;
-  const r=await fetch('https://api.polar.sh/v1/customer-portal/license-keys/validate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key,organization_id:'${POLAR_ORG_ID}'})});
+  const r=await fetch('/v1/auth-check',{method:'GET',headers:{'x-api-key':key}});
   let valid=false;
-  try{const j=await r.json();valid=Boolean(r.ok&&String(j?.status||'').toLowerCase()==='granted');}catch{}
+  try{const j=await r.json();valid=Boolean(r.ok&&j?.valid);}catch{}
   document.getElementById('proBadge').textContent=valid?' · PRO ACTIVE ✓':' · Invalid key';
   if(valid){localStorage.setItem('ut_pro','1');localStorage.setItem('ut_pro_key',key);}else{localStorage.removeItem('ut_pro');localStorage.removeItem('ut_pro_key');}
 }
@@ -533,11 +532,11 @@ if(localStorage.getItem('ut_pro')==='1')document.getElementById('proBadge').text
 export function renderLlmsTxt(origin) {
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON auto-repairer, BFSG/DSGVO/DMARC scanner), Google Universal Commerce Protocol (UCP /.well-known/ucp) & Google A2A validator, and 24 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
+> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator, generator & DATEV EXTF CSV exporter, EUDR TRACES GeoJSON & Copernicus Sentinel-2 pre-screen, EU CBAM XML, EU DPP GS1, BFSG/DSGVO/DMARC scanner), Google Universal Commerce Protocol (UCP /.well-known/ucp) & Google A2A validator, and 36 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
 
 ## Interactive Web Tools (Zero Upload · EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)
-- [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard)
+- [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard)
 - [Head-to-Head Brand vs Brand UCP Battle (Allbirds vs Amazon)](${origin}/compare/allbirds-vs-amazon)
 - [Compare Any Two Domains Live](${origin}/compare)
 - [Live Shareable Domain Audit Scorecard](${origin}/audit/allbirds.com)
@@ -556,10 +555,10 @@ export function renderLlmsTxt(origin) {
 - [EU GPSR Storefront Safety Block & Shopify Liquid Generator](${origin}/eu-gpsr-safety-generator)
 - [Shopify Bulk CSV 10-Digit HTS Sanitizer & Zero-Strip Fixer](${origin}/shopify-hts-csv-sanitizer)
 - [EU GPSR & US CPSC Product Recall GTIN Checker](${origin}/gpsr-recall-checker)
-- [24 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
+- [36 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 
 ## Machine-Readable APIs, UCP, A2A & MCP
-- [Complete AI Reference (/llms-full.txt)](${origin}/llms-full.txt)
+- [Complete AI Reference (/llms-full.txt & /agents.md)](${origin}/llms-full.txt)
 - [Google UCP Business Profile](${origin}/.well-known/ucp)
 - [Google A2A Protocol Agent Card](${origin}/.well-known/agent-card.json)
 - [MCP Discovery Manifest](${origin}/.well-known/mcp.json)
@@ -567,9 +566,9 @@ export function renderLlmsTxt(origin) {
 - [Embeddable Blog/Agency Checker Widget](/widget.js): \`<script src="${origin}/widget.js" async></script>\`
 - Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Streamable JSON-RPC 2.0 Remote MCP: \`POST ${origin}/mcp\`
+- Official MCP Registry: \`io.github.ijgc1020/ultrathink-api-gateway\`
 - Shopify App (GEO & Recall Shield): https://app.eurocompliancestudio.com/app
-- RapidAPI Hub: ${RAPIDAPI_URL}
+- RapidAPI Hub & Pro API Plans: ${RAPIDAPI_PRICING_URL}
 - Apify Store: ${APIFY_URL}
-- Pro License Checkout (Polar.sh): ${POLAR_CHECKOUT_URL}
 `;
 }

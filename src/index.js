@@ -52,7 +52,7 @@ import {
   wantsMarkdownForAgents,
 } from './viral_agentic.js';
 
-const POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
+const DEFAULT_PRO_CHECKOUT_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing';
 const STUDIO_ROUTES = {
   '/studio': { lang: 'en', tab: 1 },
   '/en': { lang: 'en', tab: 1 },
@@ -246,8 +246,8 @@ async function handleComplianceBatch(request, env) {
   if (!(await hasProEntitlement(request, env))) {
     return jsonResponse(
       {
-        error: 'Pro License Key required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).',
-        checkout_url: POLAR_CHECKOUT_URL,
+        error: 'Pro API Key or RapidAPI subscription required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).',
+        checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL,
       },
       402,
     );
@@ -493,6 +493,10 @@ export default {
       if (path === '/v1/compliance-batch') {
         if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/compliance-batch.' }, 405);
         return handleComplianceBatch(request, env);
+      }
+      if (path === '/v1/auth-check') {
+        const valid = await hasProEntitlement(request, env);
+        return jsonResponse({ valid, pricing_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL });
       }
       if (path === '/v1/compliance-validate') {
         if (request.method !== 'POST') return jsonResponse({ error: 'Method Not Allowed. Use POST /v1/compliance-validate.' }, 405);
