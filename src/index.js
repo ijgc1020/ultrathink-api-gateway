@@ -382,7 +382,7 @@ export default {
             ? `${slug.slice(6)} — Live UCP & Compliance Audit`
             : pCfg?.h1 || 'EuroCompliance Studio';
         const cardSub = slug === 'ucp-leaderboard'
-          ? 'Top 30 Global Brands Measured Live: Shopify DTC 100/100 vs Amazon 5/100'
+          ? 'Top 100 Global Brands Measured Live: 18% Google UCP · 48% /llms.txt · 1% A2A'
           : pCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 24 Remote MCP Tools';
         return textResponse(renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', 200, { 'cache-control': 'public, max-age=3600' });
       }
@@ -406,6 +406,7 @@ export default {
       if (path === '/terms') return textResponse(renderTermsHtml(url.origin), 'text/html', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms.txt') return textResponse(renderLlmsTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
       if (path === '/llms-full.txt') return textResponse(buildLlmsFullTxt(url.origin), 'text/plain', 200, { 'cache-control': 'public, max-age=600' });
+      if (path === '/agents.md' || path === '/AGENTS.md') return textResponse(buildLlmsFullTxt(url.origin), 'text/markdown', 200, { 'cache-control': 'public, max-age=600' });
       if (path === `/${INDEXNOW_KEY}.txt`) return textResponse(INDEXNOW_KEY, 'text/plain', 200, { 'cache-control': 'public, max-age=86400' });
       if (path === '/.well-known/ucp') return jsonResponse(buildSelfUcpManifest(url.origin), 200, { 'cache-control': 'public, max-age=600', link: linkHdr });
       if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') {
