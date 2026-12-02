@@ -117,9 +117,23 @@ export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee'
     }),
   ]);
 
-  const resolvedCc = String(geoRes.data?.countryCode || '').toUpperCase();
-  const countryName = geoRes.data?.countryName || 'Unknown / Ocean';
-  const region = geoRes.data?.principalSubdivision || '';
+  let resolvedCc = String(geoRes.data?.countryCode || '').toUpperCase();
+  let countryName = geoRes.data?.countryName || '';
+  let region = geoRes.data?.principalSubdivision || '';
+  if (!resolvedCc) {
+    const nom = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=6`, { timeoutMs: 5500 });
+    resolvedCc = String(nom.data?.address?.country_code || '').toUpperCase();
+    countryName = nom.data?.address?.country || countryName;
+    region = nom.data?.address?.state || nom.data?.address?.region || region;
+  }
+  if (!resolvedCc) {
+    const pho = await fetchJson(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}`, { timeoutMs: 5500 });
+    const prop = pho.data?.features?.[0]?.properties || {};
+    resolvedCc = String(prop.countrycode || '').toUpperCase();
+    countryName = prop.country || countryName;
+    region = prop.state || prop.county || region;
+  }
+  if (!countryName) countryName = 'Unknown / Ocean';
   const elevationM = Array.isArray(elevRes.data?.elevation) ? elevRes.data.elevation[0] : null;
   const scene2020 = s2020Res.data?.features?.[0] || null;
   const scene2026 = s2026Res.data?.features?.[0] || null;
