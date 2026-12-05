@@ -1,10 +1,12 @@
 /** Google UCP (/.well-known/ucp) Validator, Generator, MCP Discovery & SVG Trust/OG Cards (v3.1 — parallel 1-wave). */
 
-import { assertSafePublicHttpUrl, DEFAULT_PRO_CHECKOUT_URL, escHtml, isValidLlmsTxt, parseBlockedAiBots, safeFetchText } from './utils.js';
+import { assertSafePublicHttpUrl, DEFAULT_PRO_CHECKOUT_URL, escHtml, isValidLlmsTxt, memoSet, parseBlockedAiBots, safeFetchText } from './utils.js';
 
 const UCP_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
-const UCP_FETCH_TIMEOUT_MS = 6500;
+const UCP_FETCH_TIMEOUT_MS = 5500;
 const LATEST_UCP_VERSION = '2026-08-25';
+const UCP_AUDIT_MEMO = new Map();
+const UCP_INFLIGHT = new Map();
 
 export function generateUcpManifest(origin) {
   const o = String(origin || 'https://example.com').replace(/\/+$/, '');
@@ -105,44 +107,53 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
     };
   }
 
-  const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
-    safeFetchText(`${origin}/.well-known/ucp`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 131_072, headers: { accept: 'application/json' } }),
-    safeFetchText(`${origin}/llms.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536 }),
-    safeFetchText(`${origin}/robots.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536 }),
-    safeFetchText(`${origin}/.well-known/agent-card.json`, { timeoutMs: 4500, maxBytes: 65_536, headers: { accept: 'application/json' } }),
-    safeFetchText(`${origin}/.well-known/agent.json`, { timeoutMs: 4500, maxBytes: 65_536, headers: { accept: 'application/json' } }),
-    safeFetchText(origin, { timeoutMs: 4500, maxBytes: 16_384, headers: { accept: 'text/markdown' } }),
-  ]);
-  const ssrfHit = [ucpResp, llmsResp, robResp, mdResp].find((r) => r.blocked_ssrf);
-  if (ssrfHit) {
-    return { url: origin, domain, blocked_ssrf: true, http_status: 400, error: ssrfHit.error, agentic_commerce_score: 0, has_ucp_manifest: false, ucp_valid: false, has_llms_txt: false, blocked_ai_bots: [], issues: [ssrfHit.error] };
-  }
+  const mem = UCP_AUDIT_MEMO.get(origin);
+  if (mem && mem.exp > Date.now()) return mem.data;
+  if (UCP_INFLIGHT.has(origin)) return UCP_INFLIGHT.get(origin);
 
-  const hasA2a = isA2aJson(a2aResp) || isA2aJson(legacyA2a);
-  const supportsMarkdownForAgents = Boolean(mdResp.ok && String(mdResp.headers?.get?.('content-type') || '').toLowerCase().includes('text/markdown'));
-  let hasUcp = false;
-  let ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: [`No /.well-known/ucp manifest found (HTTP ${ucpResp.status || 0}).`], warnings: [] };
-  if (ucpResp.ok && ucpResp.text.trim().startsWith('{')) {
-    try { hasUcp = true; ucpVal = validateUcpManifestObject(JSON.parse(ucpResp.text)); }
-    catch { ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['/.well-known/ucp returned invalid JSON.'], warnings: [] }; }
-  }
-  const hasLlmsTxt = isValidLlmsTxt(llmsResp);
-  const blockedAiBots = robResp.ok ? parseBlockedAiBots(robResp.text) : [];
-  let score = 15 + (parsed.protocol === 'https:' ? 10 : 0) + (hasUcp ? 25 : 0) + (ucpVal.valid ? 15 : 0) + (ucpVal.key_count > 0 ? 5 : 0) + (hasLlmsTxt ? 20 : 0);
-  score += blockedAiBots.length === 0 ? 10 : -Math.min(20, blockedAiBots.length * 7);
-  score = Math.max(0, Math.min(100, score));
-  const issues = [...ucpVal.errors, ...ucpVal.warnings];
-  if (!hasLlmsTxt) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
-  if (blockedAiBots.length) issues.push(`robots.txt blocks AI shopping crawlers: ${blockedAiBots.join(', ')}.`);
+  const run = (async () => {
+    const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
+      safeFetchText(`${origin}/.well-known/ucp`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 131_072, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
+      safeFetchText(`${origin}/llms.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536, cfCacheTtl: 300 }),
+      safeFetchText(`${origin}/robots.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536, cfCacheTtl: 300 }),
+      safeFetchText(`${origin}/.well-known/agent-card.json`, { timeoutMs: 3800, maxBytes: 65_536, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
+      safeFetchText(`${origin}/.well-known/agent.json`, { timeoutMs: 3800, maxBytes: 65_536, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
+      safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, cfCacheTtl: 300, headers: { accept: 'text/markdown' } }),
+    ]);
+    const ssrfHit = [ucpResp, llmsResp, robResp, mdResp].find((r) => r.blocked_ssrf);
+    if (ssrfHit) {
+      return { url: origin, domain, blocked_ssrf: true, http_status: 400, error: ssrfHit.error, agentic_commerce_score: 0, has_ucp_manifest: false, ucp_valid: false, has_llms_txt: false, blocked_ai_bots: [], issues: [ssrfHit.error] };
+    }
+    const hasA2a = isA2aJson(a2aResp) || isA2aJson(legacyA2a);
+    const supportsMarkdownForAgents = Boolean(mdResp.ok && String(mdResp.headers?.get?.('content-type') || '').toLowerCase().includes('text/markdown'));
+    let hasUcp = false;
+    let ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: [`No /.well-known/ucp manifest found (HTTP ${ucpResp.status || 0}).`], warnings: [] };
+    if (ucpResp.ok && ucpResp.text.trim().startsWith('{')) {
+      try { hasUcp = true; ucpVal = validateUcpManifestObject(JSON.parse(ucpResp.text)); }
+      catch { ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['/.well-known/ucp returned invalid JSON.'], warnings: [] }; }
+    }
+    const hasLlmsTxt = isValidLlmsTxt(llmsResp);
+    const blockedAiBots = robResp.ok ? parseBlockedAiBots(robResp.text) : [];
+    let score = 15 + (parsed.protocol === 'https:' ? 10 : 0) + (hasUcp ? 25 : 0) + (ucpVal.valid ? 15 : 0) + (ucpVal.key_count > 0 ? 5 : 0) + (hasLlmsTxt ? 20 : 0);
+    score += blockedAiBots.length === 0 ? 10 : -Math.min(20, blockedAiBots.length * 7);
+    score = Math.max(0, Math.min(100, score));
+    const issues = [...ucpVal.errors, ...ucpVal.warnings];
+    if (!hasLlmsTxt) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
+    if (blockedAiBots.length) issues.push(`robots.txt blocks AI shopping crawlers: ${blockedAiBots.join(', ')}.`);
 
-  return {
-    url: origin, domain, http_status: ucpResp.status || 0, agentic_commerce_score: score,
-    has_ucp_manifest: hasUcp, ucp_valid: ucpVal.valid, ucp_version: ucpVal.version,
-    ucp_transports: ucpVal.transports, ucp_capabilities: ucpVal.capabilities, ucp_signing_keys_count: ucpVal.key_count,
-    has_llms_txt: hasLlmsTxt, has_a2a_agent_card: hasA2a, supports_markdown_for_agents: supportsMarkdownForAgents,
-    blocked_ai_bots: blockedAiBots, issues, generated_ucp_manifest: generateUcpManifest(origin),
-    embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${score})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
-  };
+    const out = {
+      url: origin, domain, http_status: ucpResp.status || 0, agentic_commerce_score: score,
+      has_ucp_manifest: hasUcp, ucp_valid: ucpVal.valid, ucp_version: ucpVal.version,
+      ucp_transports: ucpVal.transports, ucp_capabilities: ucpVal.capabilities, ucp_signing_keys_count: ucpVal.key_count,
+      has_llms_txt: hasLlmsTxt, has_a2a_agent_card: hasA2a, supports_markdown_for_agents: supportsMarkdownForAgents,
+      blocked_ai_bots: blockedAiBots, issues, generated_ucp_manifest: generateUcpManifest(origin),
+      embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${score})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
+    };
+    memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
+    return out;
+  })();
+  UCP_INFLIGHT.set(origin, run);
+  try { return await run; } finally { UCP_INFLIGHT.delete(origin); }
 }
 
 export function renderTrustBadgeSvg(label, value, colorHex = '#06b6d4') {

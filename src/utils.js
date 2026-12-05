@@ -12,18 +12,19 @@ const MAX_SAFE_REDIRECTS = 4;
 const ENC = new TextEncoder();
 const DEC = new TextDecoder('utf-8', { fatal: false });
 
-const SEC_HEADERS = {
+export const SEC_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'strict-transport-security': 'max-age=31536000; includeSubDomains',
 };
-
-const CORS_HEADERS = {
+export const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers': 'Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version',
   'access-control-expose-headers': 'Mcp-Session-Id, Link, X-Markdown-Tokens, ETag',
 };
+export const BASE_HEADERS = { ...SEC_HEADERS, ...CORS_HEADERS };
+export const encodeUtf8 = (s) => ENC.encode(s);
 
 let cachedKeySrc = null;
 let cachedKeySet = new Set();
@@ -37,46 +38,17 @@ export const escXml = (v) =>
 export const safeJsonLd = (obj) =>
   JSON.stringify(obj).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
-export const round = (n, dec = 2) => {
-  const f = 10 ** dec;
-  return Math.round((Number(n) || 0) * f) / f;
-};
-
-export function clampInt(value, fallback, min = 1, max = 100) {
-  if (value === null || value === undefined || value === '') return fallback;
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
-}
-
-export function parseOptionalNumber(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-export function parseCsv(value, fallback = '') {
-  return String(value || fallback).split(',').map((s) => s.trim()).filter(Boolean);
-}
-
-export function toStringArray(value, fallback = []) {
-  if (Array.isArray(value)) return value.map((v) => String(v ?? '').trim()).filter(Boolean);
-  if (typeof value === 'string' && value.trim()) return parseCsv(value, '');
-  return fallback;
-}
-
-export function sanitizeOdsql(value) {
-  return String(value ?? '').replace(/["\\\r\n\t;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-}
-
-export function sanitizeToken(value, fallback = '', maxLen = 16) {
-  return String(value ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, maxLen) || fallback;
-}
-
-export function csvSafeCell(value, maxLen = 64) {
-  let clean = String(value ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, maxLen);
-  if (/^[=+\-@\t]/.test(clean)) clean = `'${clean}`;
-  return `"${clean.replace(/"/g, '""')}"`;
-}
+export const round = (n, dec = 2) => { const f = 10 ** dec; return Math.round((Number(n) || 0) * f) / f; };
+export const clampInt = (v, fb, min = 1, max = 100) => { if (v === null || v === undefined || v === '') return fb; const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fb; };
+export const parseOptionalNumber = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+export const parseCsv = (v, fb = '') => String(v || fb).split(',').map((s) => s.trim()).filter(Boolean);
+export const toStringArray = (v, fb = []) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : typeof v === 'string' && v.trim() ? parseCsv(v, '') : fb);
+export const sanitizeOdsql = (v) => String(v ?? '').replace(/["\\\r\n\t;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+export const sanitizeToken = (v, fb = '', maxLen = 16) => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, maxLen) || fb;
+export const csvSafeCell = (v, maxLen = 64) => { let c = String(v ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, maxLen); if (/^[=+\-@\t]/.test(c)) c = `'${c}`; return `"${c.replace(/"/g, '""')}"`; };
+export const isValidLlmsTxt = (r) => Boolean(r?.ok && r.text.trim().length > 20 && !/<html/i.test(r.text.slice(0, 200)));
+export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
+export const memoSet = (map, k, v, max = 256) => { if (map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
 
 export function parseCsvLine(line, sep = ',') {
   const out = [];
@@ -93,10 +65,6 @@ export function parseCsvLine(line, sep = ',') {
   }
   out.push(cur);
   return out;
-}
-
-export function isValidLlmsTxt(resp) {
-  return Boolean(resp?.ok && resp.text.trim().length > 20 && !/<html/i.test(resp.text.slice(0, 200)));
 }
 
 export function parseRssItems(xml, max = 50) {
@@ -131,15 +99,9 @@ export async function mapConcurrent(items, concurrency, fn) {
   return out;
 }
 
-export function safeDecodeUri(str) {
-  try { return decodeURIComponent(str); }
-  catch { return null; }
-}
-
 /** Fast deterministic FNV-1a 64-bit-ish weak ETag (sub-5us). */
 export function fnv1aEtag(str) {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
   const s = String(str || '');
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
@@ -153,16 +115,9 @@ export function checkNotModified(request, etag, extraHeaders = {}) {
   const inm = request?.headers?.get?.('if-none-match');
   if (!inm || !etag) return null;
   const clean = (s) => s.trim().replace(/^W\//, '');
-  if (inm === '*' || inm.split(',').some((t) => clean(t) === clean(etag))) {
-    return new Response(null, { status: 304, headers: { ...SEC_HEADERS, ...CORS_HEADERS, etag, ...extraHeaders } });
-  }
-  return null;
-}
-
-export function memoSet(map, key, value, maxEntries = 256) {
-  if (map.size >= maxEntries) map.delete(map.keys().next().value);
-  map.set(key, value);
-  return value;
+  return (inm === '*' || inm.split(',').some((t) => clean(t) === clean(etag)))
+    ? new Response(null, { status: 304, headers: { ...BASE_HEADERS, etag, ...extraHeaders } })
+    : null;
 }
 
 function timingSafeEqualStr(a, b) {
@@ -216,48 +171,31 @@ export function assertSafePublicHttpUrl(rawUrl) {
   return parsed;
 }
 
-export function corsPreflightResponse() {
-  return new Response(null, { status: 204, headers: { ...SEC_HEADERS, ...CORS_HEADERS, 'access-control-max-age': '86400' } });
-}
+export const corsPreflightResponse = () => new Response(null, { status: 204, headers: { ...BASE_HEADERS, 'access-control-max-age': '86400' } });
+export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
+  new Response(typeof data === 'string' ? data : JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...BASE_HEADERS, ...extraHeaders } });
+export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
+  new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...extraHeaders } });
 
-export function jsonResponse(data, status = 200, extraHeaders = {}) {
-  const body = typeof data === 'string' ? data : JSON.stringify(data);
-  return new Response(body, {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...SEC_HEADERS, ...CORS_HEADERS, ...extraHeaders },
-  });
-}
-
-export function textResponse(body, contentType, status = 200, extraHeaders = {}) {
-  const svgCsp = contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {};
-  return new Response(body, {
-    status,
-    headers: { 'content-type': `${contentType}; charset=utf-8`, ...SEC_HEADERS, ...CORS_HEADERS, ...svgCsp, ...extraHeaders },
-  });
-}
-
-async function readStreamBounded(body, maxBytes) {
+async function readStream(body, maxBytes, rejectOnOverflow) {
   if (!body || typeof body.getReader !== 'function') return '';
-  const reader = body.getReader();
-  const chunks = [];
+  const reader = body.getReader(), chunks = [];
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      const rem = maxBytes - total;
-      if (value.byteLength >= rem) {
-        chunks.push(value.subarray(0, rem));
-        total += rem;
-        await reader.cancel().catch(() => {});
-        break;
+      if (rejectOnOverflow) {
+        total += value.byteLength;
+        if (total > maxBytes) { await reader.cancel().catch(() => {}); return null; }
+        chunks.push(value);
+      } else {
+        const rem = maxBytes - total;
+        if (value.byteLength >= rem) { chunks.push(value.subarray(0, rem)); total += rem; await reader.cancel().catch(() => {}); break; }
+        chunks.push(value); total += value.byteLength;
       }
-      chunks.push(value);
-      total += value.byteLength;
     }
-  } finally {
-    reader.releaseLock?.();
-  }
+  } finally { reader.releaseLock?.(); }
   const merged = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
@@ -272,24 +210,7 @@ export async function readBoundedText(request, maxBytes = 1_048_576) {
     const txt = await request.text();
     return ENC.encode(txt).byteLength > maxBytes ? null : txt;
   }
-  const reader = request.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) { await reader.cancel().catch(() => {}); return null; }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock?.();
-  }
-  const merged = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
-  return DEC.decode(merged);
+  return readStream(request.body, maxBytes, true);
 }
 
 async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0 } = {}) {
@@ -299,7 +220,11 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
     const init = { method, headers: { 'user-agent': USER_AGENT, ...headers }, body, signal: ctrl.signal, redirect };
     if (cfCacheTtl > 0 && method === 'GET') init.cf = { cacheEverything: true, cacheTtl: cfCacheTtl };
     const resp = await fetch(url, init);
-    const text = resp.body ? await readStreamBounded(resp.body, maxBytes) : await resp.text();
+    if (redirect === 'manual' && resp.status >= 300 && resp.status < 400) {
+      resp.body?.cancel?.().catch(() => {});
+      return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
+    }
+    const text = resp.body ? await readStream(resp.body, maxBytes, false) : await resp.text();
     return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers };
   } catch (err) {
     return { ok: false, status: 0, url, text: '', headers: null, error: String(err) };

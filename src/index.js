@@ -261,7 +261,7 @@ export default {
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
           const body = JSON.stringify({ provider: 'ultrathink-labs', engine, count: rows.length, latency_ms: Date.now() - t0, data: rows });
           if (hasSsrf || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
-          return { status: 200, body, headers: { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=31536000; includeSubDomains' } };
+          return { status: 200, body, headers: { 'content-type': 'application/json; charset=utf-8' } };
         }, ctx, isPrivate);
       }
 
@@ -271,22 +271,22 @@ export default {
       const isWebRoot = path === '/' && ((!url.hostname.startsWith('api.') && (wantMd || (request.headers.get('accept') || '').includes('text/html'))) || ((url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')));
 
       if (isWebRoot) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/', origin), origin);
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/', origin), origin, request);
         return cachedStatic(request, `home:${origin}`, () => renderStudioHtml('en', origin, 1, '/'), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (path === '/' || path === '/health') return cachedStatic(request, `health:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { link: linkHdr });
       if (path === '/openapi.json') return cachedStatic(request, `oa:${origin}`, () => JSON.stringify(buildOpenApi(origin)), 'application/json', CC_HTML);
       if (path === '/ucp-leaderboard') {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/ucp-leaderboard', origin), origin);
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/ucp-leaderboard', origin), origin, request);
         return cachedStatic(request, `lb:${origin}`, () => renderUcpLeaderboardHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (GAP_TOOLS.has(path)) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin);
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin, request);
         return cachedStatic(request, `gap:${origin}:${path}`, () => renderGapToolPage(origin, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       const studioCfg = STUDIO_MAP.get(path);
       if (studioCfg) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin);
+        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin, request);
         return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (path === '/privacy') return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
@@ -323,8 +323,8 @@ export default {
         return cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
-          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { compare: cmp }), origin) };
-          return { status: 200, body: renderCompareHtml(origin, cmp, slug), headers: { 'content-type': 'text/html; charset=utf-8', 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=31536000; includeSubDomains', vary: 'Accept', link: linkHdr } };
+          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { compare: cmp }), origin, request) };
+          return { status: 200, body: renderCompareHtml(origin, cmp, slug), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, false);
       }
       if (path === '/og/vs.svg') {
@@ -363,8 +363,8 @@ export default {
           const targetUrl = `https://${rawDomain}`;
           const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl)]);
           if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return { noCache: true, response: jsonResponse({ error: 'Private or forbidden target domain' }, 400) };
-          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } }), origin) };
-          return { status: 200, body: renderPublicAuditReportHtml(origin, rawDomain, ucpRes, euRes), headers: { 'content-type': 'text/html; charset=utf-8', 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'strict-transport-security': 'max-age=31536000; includeSubDomains', vary: 'Accept', link: linkHdr } };
+          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } }), origin, request) };
+          return { status: 200, body: renderPublicAuditReportHtml(origin, rawDomain, ucpRes, euRes), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, false);
       }
       return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404);

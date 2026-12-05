@@ -5,7 +5,7 @@ import { PSEO_PAGES } from './pseo_catalog.js';
 import { renderPage } from './ssr_kit.js';
 import { GAP_TOOLS } from './tool_catalog.js';
 import { BENCHMARK_BY_DOMAIN, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './ucp_top100_data.js';
-import { escHtml, fnv1aEtag, memoSet } from './utils.js';
+import { BASE_HEADERS, checkNotModified, escHtml, fnv1aEtag, memoSet } from './utils.js';
 
 const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -54,24 +54,20 @@ export function wantsMarkdownForAgents(request, url) {
   return htmlIdx === -1 || mdIdx < htmlIdx;
 }
 
-export function markdownAgentResponse(markdown, origin, status = 200) {
+export function markdownAgentResponse(markdown, origin, request = null, status = 200) {
   const body = String(markdown || '');
-  return new Response(body, {
-    status,
-    headers: {
-      'content-type': 'text/markdown; charset=utf-8',
-      'access-control-allow-origin': '*',
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'strict-origin-when-cross-origin',
-      'strict-transport-security': 'max-age=31536000; includeSubDomains',
-      'cache-control': 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400',
-      etag: fnv1aEtag(body),
-      vary: 'Accept',
-      'x-markdown-tokens': String(Math.max(1, Math.ceil(body.length / 4))),
-      'content-signal': 'ai-train=yes, search=yes, ai-input=yes',
-      link: buildAgenticLinkHeader(origin),
-    },
-  });
+  const etag = fnv1aEtag(body);
+  const headers = {
+    'content-type': 'text/markdown; charset=utf-8', ...BASE_HEADERS,
+    'cache-control': 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400',
+    etag, vary: 'Accept', 'x-markdown-tokens': String(Math.max(1, Math.ceil(body.length / 4))),
+    'content-signal': 'ai-train=yes, search=yes, ai-input=yes', link: buildAgenticLinkHeader(origin),
+  };
+  if (request?.headers?.get?.('if-none-match')) {
+    const nm = checkNotModified(request, etag, headers);
+    if (nm) return nm;
+  }
+  return new Response(body, { status, headers });
 }
 
 export function buildA2aAgentCard(origin, mcpToolCount = 36) {

@@ -515,10 +515,16 @@ for (const staticPath of ['/en', '/ucp-leaderboard', '/openapi.json', '/sitemap.
   const r1 = await call(staticPath);
   const etag = r1.headers.get('etag');
   assert(etag && etag.startsWith('W/"'), `Missing weak ETag on ${staticPath}`);
+  assert.equal(r1.headers.get('x-edge-cache'), 'STATIC-MEM', `Expected STATIC-MEM on ${staticPath}`);
   const r304 = await call(staticPath, { headers: { 'If-None-Match': etag } });
   assert.equal(r304.status, 304, `If-None-Match failed 304 on ${staticPath}`);
   assert.equal((await r304.text()).length, 0);
 }
+// Markdown-for-Agents conditional 304 check
+const mdEtag = mdLbResp.headers.get('etag');
+assert(mdEtag && mdEtag.startsWith('W/"'), 'Markdown-for-Agents must emit weak ETag');
+const md304 = await call('/ucp-leaderboard', { headers: { accept: 'text/markdown', 'If-None-Match': mdEtag } });
+assert.equal(md304.status, 304, 'Markdown-for-Agents If-None-Match must return 304');
 // Verify caches.default HIT/MISS + private no-store under ENFORCED_ENV + never caching blocked_ssrf
 const mockStore = new Map();
 const origCaches = globalThis.caches;

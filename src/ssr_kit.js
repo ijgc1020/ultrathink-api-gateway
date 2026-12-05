@@ -1,6 +1,6 @@
 /** Shared Ultra-Lean SSR Layout, Minified CSS, Safe JSON-LD, Isolate Memo + ETag/304 & Edge Cache Kit (v3.1). */
 
-import { checkNotModified, DEFAULT_PRO_CHECKOUT_URL, escHtml, fnv1aEtag, memoSet, safeJsonLd, textResponse } from './utils.js';
+import { BASE_HEADERS, checkNotModified, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, memoSet, safeJsonLd } from './utils.js';
 
 export const RAPIDAPI_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api';
 export const RAPIDAPI_PRICING_URL = DEFAULT_PRO_CHECKOUT_URL;
@@ -88,28 +88,35 @@ export function renderPage({
   return `<!doctype html><html lang="${escHtml(lang)}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${safeTitle}</title><meta name="description" content="${safeDesc}"/>${robots ? `<meta name="robots" content="${escHtml(robots)}"/>` : ''}<link rel="canonical" href="${safeCan}"/>${hl}<link rel="alternate" type="application/atom+xml" title="EuroCompliance Studio Feed" href="${safeOrigin}/feed.xml"/><meta property="og:type" content="website"/><meta property="og:title" content="${safeTitle}"/><meta property="og:description" content="${safeDesc}"/><meta property="og:url" content="${safeCan}"/><meta property="og:image" content="${safeOg}"/><meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="${safeTitle}"/><meta name="twitter:description" content="${safeDesc}"/><meta name="twitter:image" content="${safeOg}"/>${ldTags}<style>${SHARED_CSS}</style></head><body><a class="skip" href="#main">Skip to main content</a><div class="wrap">${topBarHtml}<main id="main">${bodyHtml}</main>${proBar}${showFooter ? renderFooterHtml() : ''}</div>${script ? `<script>\n${script}\n</script>` : ''}</body></html>`;
 }
 
-/** Isolate-memoized response with precomputed weak ETag + instant 304 Not Modified. */
+/** Zero-copy isolate-memoized response (pre-encoded Uint8Array + pre-built headers + ETag/304). */
 export function cachedStatic(request, key, builder, contentType, cacheControl, extraHeaders = {}) {
   let entry = STATIC_MEMO.get(key);
   if (!entry) {
-    const body = builder();
-    entry = memoSet(STATIC_MEMO, key, { body, etag: fnv1aEtag(body) }, 320);
+    const body = String(builder() ?? '');
+    const bytes = encodeUtf8(body);
+    const etag = fnv1aEtag(body);
+    const svgCsp = contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {};
+    const headers = { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...svgCsp, 'cache-control': cacheControl, etag, 'x-edge-cache': 'STATIC-MEM', ...extraHeaders };
+    entry = memoSet(STATIC_MEMO, key, { bytes, etag, headers }, 360);
   }
-  const hdrs = { 'cache-control': cacheControl, etag: entry.etag, ...extraHeaders };
-  const notMod = checkNotModified(request, entry.etag, hdrs);
-  if (notMod) return notMod;
-  return textResponse(entry.body, contentType, 200, hdrs);
+  if (request?.headers?.get?.('if-none-match')) {
+    const notMod = checkNotModified(request, entry.etag, entry.headers);
+    if (notMod) return notMod;
+  }
+  return new Response(entry.bytes, { status: 200, headers: entry.headers });
 }
 
-/** 2-layer isolate + Cloudflare Edge Cache wrapper for dynamic SSR/API/MCP responses. */
+/** 2-layer zero-copy isolate + Cloudflare Edge Cache wrapper for dynamic SSR/API responses. */
 export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, ctx, isPrivate = false) {
   const now = Date.now();
   if (!isPrivate && ttlSec > 0) {
     const m = EDGE_MEMO.get(cacheKey);
     if (m && m.exp > now) {
-      const notMod = checkNotModified(request, m.etag, m.headers);
-      if (notMod) return notMod;
-      return new Response(m.body, { status: m.status, headers: { ...m.headers, 'x-edge-cache': 'MEM-HIT' } });
+      if (request?.headers?.get?.('if-none-match')) {
+        const notMod = checkNotModified(request, m.etag, m.hitHeaders);
+        if (notMod) return notMod;
+      }
+      return new Response(m.bytes, { status: m.status, headers: m.hitHeaders });
     }
     const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
     if (cache) {
@@ -118,7 +125,7 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
         const hitEtag = hit.headers.get('etag');
         const hdrs = new Headers(hit.headers);
         hdrs.set('x-edge-cache', 'EDGE-HIT');
-        if (hitEtag) {
+        if (hitEtag && request?.headers?.get?.('if-none-match')) {
           const notMod = checkNotModified(request, hitEtag, Object.fromEntries(hdrs.entries()));
           if (notMod) return notMod;
         }
@@ -128,14 +135,17 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
   }
   const result = await builder();
   if (!result || result.noCache) return result.response;
-  const etag = fnv1aEtag(result.body);
+  const bodyStr = String(result.body ?? '');
+  const bytes = encodeUtf8(bodyStr);
+  const etag = fnv1aEtag(bodyStr);
   const cc = isPrivate ? 'private, no-store' : `public, max-age=${ttlSec}, s-maxage=${ttlSec}, stale-while-revalidate=${swrSec}`;
-  const headers = { ...result.headers, 'cache-control': cc, etag };
-  const resp = new Response(result.body, { status: result.status || 200, headers: { ...headers, 'x-edge-cache': isPrivate ? 'BYPASS' : 'MISS' } });
+  const baseHeaders = { ...BASE_HEADERS, ...result.headers, 'cache-control': cc, etag };
+  const status = result.status || 200;
   if (!isPrivate && ttlSec > 0) {
-    memoSet(EDGE_MEMO, cacheKey, { body: result.body, status: result.status || 200, headers, etag, exp: now + ttlSec * 1000 }, 256);
+    const hitHeaders = { ...baseHeaders, 'x-edge-cache': 'MEM-HIT' };
+    memoSet(EDGE_MEMO, cacheKey, { bytes, status, hitHeaders, etag, exp: now + ttlSec * 1000 }, 256);
     const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(new Request(cacheKey), new Response(result.body, { status: result.status || 200, headers })));
+    if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(new Request(cacheKey), new Response(bytes, { status, headers: baseHeaders })));
   }
-  return resp;
+  return new Response(bytes, { status, headers: { ...baseHeaders, 'x-edge-cache': isPrivate ? 'BYPASS' : 'MISS' } });
 }
