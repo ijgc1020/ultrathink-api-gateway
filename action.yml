@@ -44,9 +44,9 @@ runs:
       run: |
         set -euo pipefail
         ENCODED_URL=$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["TARGET_URL"], safe=""))')
-        RESP=$(curl -fsSL "https://api.eurocompliancestudio.com/v1/ucp-audit?url=${ENCODED_URL}")
-        SCORE=$(echo "$RESP" | jq -r '.data[0].agentic_commerce_score // 0')
-        DOMAIN=$(echo "$RESP" | jq -r '.data[0].domain // ""')
+        RESP=$(curl -fsSL --max-time 25 "https://api.eurocompliancestudio.com/v1/ucp-audit?url=${ENCODED_URL}")
+        SCORE=$(echo "$RESP" | jq -r '(.data[0].agentic_commerce_score // 0) | floor')
+        DOMAIN=$(echo "$RESP" | jq -r '.data[0].domain // ""' | tr -cd 'A-Za-z0-9.-')
         UCP_VALID=$(echo "$RESP" | jq -r '.data[0].ucp_valid // false')
         UCP_VER=$(echo "$RESP" | jq -r '.data[0].ucp_version // "missing"')
         HAS_LLMS=$(echo "$RESP" | jq -r '.data[0].has_llms_txt // false')
@@ -54,11 +54,13 @@ runs:
         BLOCKED=$(echo "$RESP" | jq -r '(.data[0].blocked_ai_bots // []) | join(", ")')
         REPORT_URL="https://eurocompliancestudio.com/audit/${DOMAIN}"
         BADGE_URL="https://eurocompliancestudio.com/badge/ucp?domain=${DOMAIN}&score=${SCORE}"
-        echo "score=${SCORE}" >> "$GITHUB_OUTPUT"
-        echo "has_ucp=${UCP_VALID}" >> "$GITHUB_OUTPUT"
-        echo "has_llms_txt=${HAS_LLMS}" >> "$GITHUB_OUTPUT"
-        echo "has_a2a=${HAS_A2A}" >> "$GITHUB_OUTPUT"
-        echo "report_url=${REPORT_URL}" >> "$GITHUB_OUTPUT"
+        {
+          echo "score=${SCORE}"
+          echo "has_ucp=${UCP_VALID}"
+          echo "has_llms_txt=${HAS_LLMS}"
+          echo "has_a2a=${HAS_A2A}"
+          echo "report_url=${REPORT_URL}"
+        } >> "$GITHUB_OUTPUT"
         {
           echo "## Google UCP, A2A & /llms.txt Audit — \`${DOMAIN}\`"
           echo ""
@@ -73,10 +75,13 @@ runs:
           echo "| **Blocked AI Bots** | ${BLOCKED:-None} |"
           echo "| **Full Live Scorecard** | ${REPORT_URL} |"
           if [ -n "$COMPARE_WITH" ]; then
-            echo "| **Competitor Battle Card** | https://eurocompliancestudio.com/compare?a=${DOMAIN}&b=${COMPARE_WITH} |"
+            ENC_CMP=$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["COMPARE_WITH"], safe=""))')
+            echo "| **Competitor Battle Card** | https://eurocompliancestudio.com/compare?a=${DOMAIN}&b=${ENC_CMP} |"
           fi
         } >> "$GITHUB_STEP_SUMMARY"
-        if [ "${SCORE}" -lt "${MIN_SCORE}" ]; then
-          echo "::error::Agentic Commerce score ${SCORE}/100 is below min_score ${MIN_SCORE}. Fix guide: ${REPORT_URL}"
+        MIN_INT=$(printf '%s' "$MIN_SCORE" | tr -cd '0-9')
+        MIN_INT=${MIN_INT:-0}
+        if [ "${SCORE}" -lt "${MIN_INT}" ]; then
+          echo "::error::Agentic Commerce score ${SCORE}/100 is below min_score ${MIN_INT}. Fix guide: ${REPORT_URL}"
           exit 1
         fi

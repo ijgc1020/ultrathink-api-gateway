@@ -1,13 +1,11 @@
-/** High-intent 24-page Multilingual Capsule-Content pSEO Catalog, Sitemap XML & /llms-full.txt Builder. */
+/** 24-page Multilingual Capsule-Content pSEO Catalog, Sitemap XML & /llms-full.txt Builder (v3.1 — zero count drift). */
+
+import { GAP_TOOLS } from './tool_catalog.js';
+import { escHtml, escXml, safeJsonLd } from './utils.js';
 
 export const INDEXNOW_KEY = 'ut2026indexnow8f4c9a1e7b3d5a2c';
-const LASTMOD_DATE = '2026-12-01';
+const LASTMOD_DATE = '2026-12-04';
 
-/**
- * Each entry generates a dedicated indexable landing page with unique <title>, meta description,
- * canonical URL, Capsule-Content summary (40-60w direct AI-citation answer), FAQPage JSON-LD,
- * internal link mesh, and pre-selected interactive compliance/UCP/GEO tool tab.
- */
 export const PSEO_PAGES = {
   '/ucp-validator': {
     lang: 'en', tab: 4, badge: 'ucp',
@@ -82,9 +80,7 @@ export const PSEO_PAGES = {
     desc: 'Wandeln Sie XRechnung 3.0.2 und Factur-X/ZUGFeRD XML kostenlos in sichere DATEV EXTF Buchungsstapel CSV-Dateien um — inklusive CSV-Formula-Injection-Schutz.',
     h1: 'XRechnung / ZUGFeRD zu DATEV EXTF CSV Konverter',
     capsule: 'Importieren Sie elektronische Eingangsrechnungen direkt in DATEV Unternehmen online oder Kanzlei-Rechnungswesen: Unser Konverter extrahiert Bruttobetrag, Währung, Belegdatum (DDMM), Rechnungsnummer und Lieferantenname aus EN 16931 XML in normgerechtes DATEV EXTF CSV.',
-    faqs: [
-      ['Welches Format hat der erzeugte DATEV Export?', 'Erzeugt wird eine UTF-8 Semikolon-separierte EXTF Buchungsstapel-CSV mit standardisierter Kopfzeile und geschützten Textfeldern gegen Excel-Formel-Injection.'],
-    ],
+    faqs: [['Welches Format hat der erzeugte DATEV Export?', 'Erzeugt wird eine UTF-8 Semikolon-separierte EXTF Buchungsstapel-CSV mit standardisierter Kopfzeile und geschützten Textfeldern gegen Excel-Formel-Injection.']],
   },
   '/epc-girocode-generator': {
     lang: 'de', tab: 1, badge: 'compliance',
@@ -92,9 +88,7 @@ export const PSEO_PAGES = {
     desc: 'Extrahieren Sie automatisch einen normgerechten 11-zeiligen EPC069-12 SEPA GiroCode (BCD) aus jeder XRechnung oder Factur-X XML-Rechnung.',
     h1: 'EPC069-12 SEPA GiroCode Generator aus E-Rechnung XML',
     capsule: 'Der EPC069-12 GiroCode (BCD) ermöglicht fehlerfreie SEPA-Überweisungen per Banking-App ohne Abtippen von IBAN und Verwendungszweck. Laden Sie eine XRechnung oder ZUGFeRD XML hoch, um sofort den fertigen 11-zeiligen EPC-Payload zu erhalten.',
-    faqs: [
-      ['Welche Währung unterstützt der EPC SEPA GiroCode?', 'Gemäß EPC069-12 Spezifikation wird der GiroCode ausschließlich für EUR-Rechnungen mit gültiger IBAN erzeugt.'],
-    ],
+    faqs: [['Welche Währung unterstützt der EPC SEPA GiroCode?', 'Gemäß EPC069-12 Spezifikation wird der GiroCode ausschließlich für EUR-Rechnungen mit gültiger IBAN erzeugt.']],
   },
   '/bfsg-accessibility-check': {
     lang: 'de', tab: 3, badge: 'compliance',
@@ -103,7 +97,7 @@ export const PSEO_PAGES = {
     h1: 'BFSG Barrierefreiheits- & DSGVO Website-Check',
     capsule: 'Seit dem 28. Juni 2025 verpflichtet das Barrierefreiheitsstärkungsgesetz (BFSG / EU Accessibility Act) Online-Shops und B2C-Dienstleister zu WCAG 2.1 AA Barrierefreiheit und einer Barrierefreiheitserklärung. Scannen Sie Ihre Domain kostenlos in unter 350ms.',
     faqs: [
-      ['Welche BFSG-Kriterien prüft der Live-Scanner?', 'Geprüft werden html-lang-Attribut (WCAG 3.1.1), fehlende Bild-Alt-Texte (WCAG 1.1.1), Skip-to-Content-Links sowie das Vorhandensein einer /barrierefreiheit-Erklärung.'],
+      ['Welche BFSG-Kriterien prüft der Live-Scanner?', 'Geprüft werden html-lang-Attribut (WCAG 3.1.1), fehlende Bild-Alt-Texte (WCAG 1.1.1), Landmarks, H1, Skip-to-Content-Links sowie das Vorhandensein einer /barrierefreiheit-Erklärung.'],
       ['Prüft das Tool gleichzeitig Google Fonts & § 5 DDG Impressum?', 'Ja — in einem Durchlauf werden zusätzlich DSGVO Google Fonts, Pre-Consent-Tracker (§ 25 TDDDG), /impressum, DMARC/SPF und /llms.txt geprüft.'],
     ],
   },
@@ -113,9 +107,7 @@ export const PSEO_PAGES = {
     desc: 'Erkennen Sie sofort abmahngefährdete Remote Google Fonts (fonts.googleapis.com), Pre-Consent-Tracker (§ 25 TDDDG), fehlendes Impressum und Datenschutzerklärung.',
     h1: 'DSGVO Google Fonts & Tracker-Check (LG München konform)',
     capsule: 'Das dynamische Nachladen von Google Fonts (fonts.googleapis.com) überträgt Besucher-IP-Adressen ohne Einwilligung in die USA (LG München Az. 3 O 17493/20). Unser kostenloser Scanner erkennt Remote-Fonts, GTM/Meta/TikTok-Tracker, Impressum und Datenschutz sofort.',
-    faqs: [
-      ['Wie behebe ich einen Google Fonts DSGVO-Fund?', 'Laden Sie die Schriftarten lokal als WOFF2 auf Ihren eigenen Webserver oder nutzen Sie System-UI-Font-Stacks ohne externe CDN-Anfragen.'],
-    ],
+    faqs: [['Wie behebe ich einen Google Fonts DSGVO-Fund?', 'Laden Sie die Schriftarten lokal als WOFF2 auf Ihren eigenen Webserver oder nutzen Sie System-UI-Font-Stacks ohne externe CDN-Anfragen.']],
   },
   '/dmarc-spf-check': {
     lang: 'de', tab: 3, badge: 'compliance',
@@ -123,9 +115,7 @@ export const PSEO_PAGES = {
     desc: 'Prüfen Sie live per DNS-over-HTTPS, ob Ihre Domain gültige _dmarc und SPF TXT-Einträge für sichere E-Mail-Zustellbarkeit veröffentlicht.',
     h1: 'DMARC & SPF DNS Checker für E-Mail-Zustellbarkeit',
     capsule: 'Ohne gültige SPF- und DMARC-DNS-Einträge blockieren Gmail, Yahoo und Microsoft geschäftliche E-Mails oder stufen Rechnungen als Spam ein. Unser Live-DNS-Scanner prüft Ihren _dmarc- und SPF-Record sekundenschnell.',
-    faqs: [
-      ['Wie funktioniert die Live-DNS-Prüfung?', 'Unser Cloudflare Edge Worker fragt live Cloudflare DNS-over-HTTPS (TXT-Records für _dmarc.domain und domain) ohne Zwischenspeicherung ab.'],
-    ],
+    faqs: [['Wie funktioniert die Live-DNS-Prüfung?', 'Unser Cloudflare Edge Worker fragt live Cloudflare DNS-over-HTTPS (TXT-Records für _dmarc.domain und domain) ohne Zwischenspeicherung ab.']],
   },
   '/factur-x-validateur': {
     lang: 'fr', tab: 1, badge: 'compliance',
@@ -144,9 +134,7 @@ export const PSEO_PAGES = {
     desc: 'Validez et réparez en 1 clic vos polygones GeoJSON pour le règlement européen contre la déforestation (RDUE / EUDR TRACES-NT) : surface géodésique, trous, sens anti-horaire et 6 décimales.',
     h1: 'Validateur & Réparateur GeoJSON RDUE (EUDR TRACES-NT)',
     capsule: 'Le règlement européen contre la déforestation (RDUE / EUDR, échéance 30 décembre 2026) impose des fichiers GeoJSON WGS84 stricts sur TRACES-NT : au moins 6 décimales, anneaux fermés anti-horaires, zéro trou intérieur et Polygone obligatoire dès 4 hectares. Réparez vos parcelles en 1 clic.',
-    faqs: [
-      ['Pourquoi TRACES-NT rejette-t-il mes fichiers GeoJSON ?', 'Les erreurs les plus fréquentes sont des polygones non fermés, un sens horaire (CW au lieu de CCW), moins de 6 décimales WGS84, des trous intérieurs ou un Point utilisé pour une parcelle >= 4 ha.'],
-    ],
+    faqs: [['Pourquoi TRACES-NT rejette-t-il mes fichiers GeoJSON ?', 'Les erreurs les plus fréquentes sont des polygones non fermés, un sens horaire (CW au lieu de CCW), moins de 6 décimales WGS84, des trous intérieurs ou un Point utilisé pour une parcelle >= 4 ha.']],
   },
   '/rappelconso-gtin-check': {
     lang: 'fr', tab: 5, badge: 'compliance',
@@ -154,9 +142,7 @@ export const PSEO_PAGES = {
     desc: 'Recherchez en temps réel les rappels produits officiels RappelConso (code-barres GTIN/EAN), US CPSC et EU RASFF via notre API Edge sans inscription.',
     h1: 'Vérificateur Rappels Produits RappelConso (GTIN/EAN) & EU GPSR',
     capsule: 'Le Règlement Général sur la Sécurité des Produits (GPSR) impose aux vendeurs e-commerce de retirer immédiatement tout produit rappelé. Interrogez en direct les flux officiels RappelConso v2 GTIN (data.economie.gouv.fr) et US CPSC en un clic.',
-    faqs: [
-      ['D’où proviennent les données de rappels ?', 'Directement des API publiques officielles françaises RappelConso v2 GTIN (Ministère de l’Économie) et américaines US CPSC SaferProducts.'],
-    ],
+    faqs: [['D’où proviennent les données de rappels ?', 'Directement des API publiques officielles françaises RappelConso v2 GTIN (Ministère de l’Économie) et américaines US CPSC SaferProducts.']],
   },
   '/audit-rgpd-eaa': {
     lang: 'fr', tab: 3, badge: 'compliance',
@@ -164,14 +150,12 @@ export const PSEO_PAGES = {
     desc: 'Analysez gratuitement votre site web sur 4 piliers : accessibilité européenne EAA, fuites RGPD Google Fonts & trackers, authentification DMARC/SPF et visibilité IA /llms.txt.',
     h1: 'Audit Site Web RGPD, Accessibilité EAA & Visibilité IA (GEO)',
     capsule: 'Vérifiez en moins de 350ms si votre site respecte l’European Accessibility Act (EAA), évite les transferts IP Google Fonts sans consentement RGPD, dispose de DMARC/SPF et expose un /llms.txt pour ChatGPT et Perplexity.',
-    faqs: [
-      ['Cet audit nécessite-t-il un compte ou un script à installer ?', 'Non — entrez simplement votre URL publique et obtenez un score sur 100 avec rapport Markdown exportable.'],
-    ],
+    faqs: [['Cet audit nécessite-t-il un compte ou un script à installer ?', 'Non — entrez simplement votre URL publique et obtenez un score sur 100 avec rapport Markdown exportable.']],
   },
   '/eudr-geojson-validator': {
     lang: 'en', tab: 2, badge: 'compliance',
     title: 'Free EUDR TRACES-NT GeoJSON Validator & 1-Click Auto-Repairer (Dec 2026)',
-    desc: 'Validate and auto-repair EU Deforestation Regulation (EUDR) GeoJSON farm plots for TRACES-NT: WGS84 >=6 decimals, closed CCW rings, geodesic hectares (<4ha Point vs >=4ha Polygon), hole removal & self-intersection check.',
+    desc: 'Validate and auto-repair EU Deforestation Regulation (EUDR) GeoJSON farm plots for TRACES-NT: WGS84 >=6 decimals, closed CCW rings, geodesic hectares, hole removal & self-intersection check.',
     h1: 'EU EUDR TRACES-NT GeoJSON Validator & Auto-Repairer',
     capsule: 'The EU Deforestation Regulation (EUDR, effective December 30, 2026) requires coffee, cocoa, soy, timber, palm oil, rubber, and cattle operators to submit strict WGS84 GeoJSON plots to EU TRACES-NT. Our zero-storage medic validates geodesic area, fixes winding/closure/holes, and exports TRACES-ready .geojson in 1 click.',
     faqs: [
@@ -185,9 +169,7 @@ export const PSEO_PAGES = {
     desc: 'Valida y repara en 1 clic polígonos GeoJSON para el Reglamento Europeo contra la Deforestación (EUDR dic. 2026): precisión WGS84 >=6 decimales, hectáreas geodésicas, orientación CCW y cierre de anillos.',
     h1: 'Validador y Reparador GeoJSON EUDR TRACES-NT (Gratis)',
     capsule: 'Los exportadores de café, cacao, soja, madera, palma, caucho y ganado hacia la Unión Europea deben presentar polígonos GeoJSON válidos en TRACES-NT antes del 30 de diciembre de 2026. Detecta y repara automáticamente anillos abiertos, huecos, precisión decimal y regla de 4 hectáreas.',
-    faqs: [
-      ['¿Cuándo debo usar Punto y cuándo Polígono en EUDR?', 'Para parcelas menores de 4 hectáreas basta un Punto WGS84 de 6 decimales; para parcelas de 4 hectáreas o más es obligatorio un Polígono cerrado sin auto-intersecciones.'],
-    ],
+    faqs: [['¿Cuándo debo usar Punto y cuándo Polígono en EUDR?', 'Para parcelas menores de 4 hectáreas basta un Punto WGS84 de 6 decimales; para parcelas de 4 hectáreas o más es obligatorio un Polígono cerrado sin auto-intersecciones.']],
   },
   '/peppol-bis-validator': {
     lang: 'en', tab: 1, badge: 'compliance',
@@ -195,9 +177,7 @@ export const PSEO_PAGES = {
     desc: 'Validate Peppol BIS 3.0 and EN 16931 UBL 2.1 XML e-invoices instantly in your browser with zero server storage. Verify totals, tax math, VAT IDs, and download clean CSV/PDF.',
     h1: 'Peppol BIS Billing 3.0 & EN 16931 UBL Validator',
     capsule: 'Peppol BIS Billing 3.0 is the pan-European UBL 2.1 e-invoicing profile mandated across Belgium, Germany, the Nordics, and EU public procurement. Validate your Peppol UBL XML math, currency, VAT IDs, and IBAN instantly with zero document retention.',
-    faqs: [
-      ['Does this validator support both UBL 2.1 and CII XML?', 'Yes — it validates OASIS UBL 2.1 (Peppol BIS 3.0 / XRechnung) and UN/CEFACT CII (Factur-X / ZUGFeRD) against core EN 16931 business rules.'],
-    ],
+    faqs: [['Does this validator support both UBL 2.1 and CII XML?', 'Yes — it validates OASIS UBL 2.1 (Peppol BIS 3.0 / XRechnung) and UN/CEFACT CII (Factur-X / ZUGFeRD) against core EN 16931 business rules.']],
   },
   '/en16931-xml-validator': {
     lang: 'en', tab: 1, badge: 'compliance',
@@ -205,9 +185,7 @@ export const PSEO_PAGES = {
     desc: 'Validate European EN 16931 XML invoices across UBL and CII formats, inspect line totals and VAT, generate EPC SEPA GiroCode, and export DATEV EXTF CSV.',
     h1: 'EN 16931 European E-Invoice XML Validator & Viewer',
     capsule: 'EN 16931 is the official European semantic standard unifying Germany XRechnung/ZUGFeRD, France Factur-X, and Peppol BIS 3.0 e-invoices. Validate XML structure, tax arithmetic, IBAN, and generate human-readable print PDFs with zero server storage.',
-    faqs: [
-      ['Is EN 16931 mandatory across Europe?', 'Yes — B2G e-invoicing is already mandatory EU-wide, with B2B mandates phasing in across Germany (2025–2027), France (2026–2027), Belgium (2026), and Poland.'],
-    ],
+    faqs: [['Is EN 16931 mandatory across Europe?', 'Yes — B2G e-invoicing is already mandatory EU-wide, with B2B mandates phasing in across Germany (2025–2027), France (2026–2027), Belgium (2026), and Poland.']],
   },
   '/gpsr-recall-checker': {
     lang: 'en', tab: 5, badge: 'compliance',
@@ -215,9 +193,7 @@ export const PSEO_PAGES = {
     desc: 'Screen product brands, titles, and GTIN/EAN barcodes live against official French RappelConso (EU GPSR), US CPSC SaferProducts, and EU RASFF safety recalls.',
     h1: 'EU GPSR & US CPSC Product Recall GTIN Checker',
     capsule: 'Under the EU General Product Safety Regulation (GPSR), ecommerce merchants and importers must monitor official recall portals and remove recalled GTIN/EAN products immediately. Query live FR RappelConso, US CPSC, and EU RASFF recall feeds directly from Cloudflare Edge.',
-    faqs: [
-      ['Can Shopify merchants automate GTIN recall checks across their catalog?', 'Yes — install Ultrathink GEO & Recall Shield for Shopify to scan Admin GraphQL product barcodes automatically against live FR RappelConso and US CPSC feeds.'],
-    ],
+    faqs: [['Can Shopify merchants automate GTIN recall checks across their catalog?', 'Yes — install Ultrathink GEO & Recall Shield for Shopify to scan Admin GraphQL product barcodes automatically against live FR RappelConso and US CPSC feeds.']],
   },
   '/factura-electronica-en16931': {
     lang: 'es', tab: 1, badge: 'compliance',
@@ -225,9 +201,7 @@ export const PSEO_PAGES = {
     desc: 'Valida y visualiza facturas electrónicas XML europeas EN 16931, comprueba IVA, totales, IBAN y exporta a PDF humano o CSV sin guardar archivos en el servidor.',
     h1: 'Validador de Factura Electrónica Europea EN 16931 XML',
     capsule: 'Comprueba tus facturas electrónicas europeas EN 16931 (UBL 2.1, Peppol BIS 3.0, XRechnung y Factur-X CII) al instante y sin almacenamiento en servidor. Verifica cálculos de impuestos, divisas, identificadores fiscales y genera vista previa imprimible en PDF.',
-    faqs: [
-      ['¿Se guardan mis facturas XML?', 'No. Todo el procesamiento es sin estado (zero-storage) para proteger los datos fiscales y cumplir con el RGPD.'],
-    ],
+    faqs: [['¿Se guardan mis facturas XML?', 'No. Todo el procesamiento es sin estado (zero-storage) para proteger los datos fiscales y cumplir con el RGPD.']],
   },
   '/eu-vat-vies-checker': {
     lang: 'en', tab: 5, badge: 'compliance',
@@ -235,9 +209,7 @@ export const PSEO_PAGES = {
     desc: 'Verify European VAT numbers live via EU VIES and look up corporate registry entities across France INSEE, Poland Biala Lista, Czech ARES, Norway Brreg, Brazil CNPJ & GLEIF LEI.',
     h1: 'Live EU VIES VAT & Pan-European KYB Registry Checker',
     capsule: 'Verify counterparty VAT numbers and legal entity status before issuing B2B reverse-charge invoices. Query live EU VIES VAT validation alongside official national registries in France, Poland, Czechia, Norway, Brazil, and global GLEIF LEI via a single edge API.',
-    faqs: [
-      ['Does this query live government registries?', 'Yes — every lookup hits official government APIs in real time with sub-second Cloudflare Edge routing.'],
-    ],
+    faqs: [['Does this query live government registries?', 'Yes — every lookup hits official government APIs in real time with sub-second Cloudflare Edge routing.']],
   },
   '/us-hts-tariff-checker': {
     lang: 'en', tab: 5, badge: 'compliance',
@@ -245,16 +217,14 @@ export const PSEO_PAGES = {
     desc: 'Look up 10-digit USITC Harmonized Tariff Schedule (HTS) and UK HMRC customs duty codes with Section 301 flags for post-de-minimis cross-border ecommerce.',
     h1: '10-Digit USITC HTS & UK HMRC Customs Tariff Checker',
     capsule: 'With de-minimis customs exemptions tightening across the US and UK, ecommerce sellers need exact 10-digit HTS classifications and Section 301 tariff flags. Search official USITC HTS and UK HMRC tariff schedules live.',
-    faqs: [
-      ['Is there a programmatic API and MCP tool for tariff lookups?', 'Yes — call GET /v1/tariff-hts-lookup or invoke tariff_hts_lookup via POST /mcp.'],
-    ],
+    faqs: [['Is there a programmatic API and MCP tool for tariff lookups?', 'Yes — call GET /v1/tariff-hts-lookup or invoke tariff_hts_lookup via POST /mcp.']],
   },
   '/mcp-tools-directory': {
     lang: 'en', tab: 5, badge: 'geo',
-    title: '23 Free Live Remote MCP Tools (POST /mcp) — EU Compliance, UCP, GEO & Global Data',
-    desc: 'Connect Claude, Gemini Connected Apps, Cursor, or any MCP client to 23 live remote MCP tools at https://api.eurocompliancestudio.com/mcp with typed JSON schemas and read-only annotations.',
-    h1: 'Ultrathink Labs Remote MCP Server (23 Live Tools)',
-    capsule: 'Connect any Model Context Protocol (MCP) client—including Claude, Cursor, Antigravity, and Google Connected Apps Platform—directly to POST https://api.eurocompliancestudio.com/mcp for 23 read-only, strongly typed tools spanning EU compliance, Google UCP audits, global recalls, HTS tariffs, and sovereign registries.',
+    title: '36 Free Live Remote MCP Tools (POST /mcp) — EU Compliance, UCP, GEO & Global Data',
+    desc: 'Connect Claude, Gemini Connected Apps, Cursor, or any MCP client to 36 live remote MCP tools at https://api.eurocompliancestudio.com/mcp with typed JSON schemas and read-only annotations.',
+    h1: 'Ultrathink Labs Remote MCP Server (36 Live Tools)',
+    capsule: 'Connect any Model Context Protocol (MCP) client—including Claude, Cursor, Antigravity, and Google Connected Apps Platform—directly to POST https://api.eurocompliancestudio.com/mcp for 36 read-only, strongly typed tools spanning EU compliance, Google UCP audits, global recalls, HTS tariffs, and sovereign registries.',
     faqs: [
       ['Does this MCP server implement Google Connected Apps annotations?', 'Yes — initialize returns explicit server instructions and every tool in tools/list declares strongly typed inputSchema properties plus readOnlyHint/destructiveHint annotations.'],
       ['Where is the machine-readable discovery manifest?', 'Inspect /.well-known/mcp.json, /.well-known/ucp, /openapi.json, /llms.txt, and /llms-full.txt.'],
@@ -262,105 +232,72 @@ export const PSEO_PAGES = {
   },
 };
 
-/** Render Capsule Content block, embeddable trust badge snippet, structured FAQ, and cross-link mesh. */
+const PSEO_MESH_HTML = `<nav aria-label="All Free Compliance &amp; AI-Commerce Tools" class="box no-print" style="margin-top:14px"><strong class="mut" style="display:block;margin-bottom:8px">All 24 Free Edge Tools (EN · DE · FR · ES)</strong><div style="display:flex;flex-wrap:wrap;gap:6px">${Object.keys(PSEO_PAGES).map((s) => `<a href="${s}" class="btn sm">${escHtml(s.slice(1))}</a>`).join('')}</div></nav>`;
+
 export function renderPseoFooterContent(pageCfg, origin, reqPath) {
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const capsuleHtml = pageCfg?.capsule
-    ? `<section class="box" style="margin-top:20px;border-color:#0e7490;background:#081629"><strong style="color:#38bdf8;font-size:13px">Direct Answer &amp; Statutory Overview</strong><p style="margin:6px 0 0;color:#cbd5e1;font-size:13px;line-height:1.6">${esc(pageCfg.capsule)}</p></section>`
-    : '';
+  const capsuleHtml = pageCfg?.capsule ? `<section class="box no-print" style="margin-top:18px;border-color:#0e7490;background:#081629"><strong style="color:#38bdf8;font-size:13px">Direct Answer &amp; Statutory Overview</strong><p style="margin:6px 0 0;color:#cbd5e1;font-size:13px;line-height:1.6">${escHtml(pageCfg.capsule)}</p></section>` : '';
   const faqs = pageCfg?.faqs || [];
-  const faqHtml = faqs.length
-    ? `<section class="box" style="margin-top:14px"><strong style="color:#f8fafc;font-size:13px">Frequently Asked Questions</strong>${faqs
-        .map(([q, a]) => `<details style="margin-top:8px;border-top:1px solid #1e293b;padding-top:8px"><summary style="cursor:pointer;font-weight:700;color:#e2e8f0;font-size:13px">${esc(q)}</summary><p style="margin:6px 0 0;color:#94a3b8;font-size:12.5px">${esc(a)}</p></details>`)
-        .join('')}</section>`
-    : '';
-
+  const faqHtml = faqs.length ? `<section class="box no-print" style="margin-top:14px"><strong style="font-size:13px">Frequently Asked Questions</strong>${faqs.map(([q, a]) => `<details style="margin-top:8px;border-top:1px solid #1e293b;padding-top:8px"><summary style="cursor:pointer;font-weight:700;color:#e2e8f0;font-size:13px">${escHtml(q)}</summary><p style="margin:6px 0 0;color:#94a3b8;font-size:12.5px">${escHtml(a)}</p></details>`).join('')}</section>` : '';
   const badgeType = pageCfg?.badge || 'ucp';
-  const badgeUrl = `${origin}/badge/${badgeType}?domain=yourdomain.com&amp;score=95`;
+  const badgeUrl = `${escHtml(origin)}/badge/${badgeType}?domain=yourdomain.com&amp;score=95`;
   const badgeMd = `[![Verified by EuroCompliance Studio](${origin}/badge/${badgeType}?domain=yourdomain.com&score=95)](${origin}${reqPath || '/ucp-validator'})`;
-  const badgeHtml = `<section class="box" style="margin-top:14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
-    <div><strong style="font-size:12px;color:#34d399">Free Embeddable Trust Badge (GitHub README &amp; Footer)</strong><div style="margin-top:6px"><img src="${badgeUrl}" alt="EuroCompliance Studio Verified Badge" height="22" /></div></div>
-    <div style="flex:1;min-width:260px"><input type="text" readonly value="${esc(badgeMd)}" onclick="this.select()" style="font-size:11px" aria-label="Embeddable badge Markdown" /></div>
-  </section>`;
-
-  const linkMesh = Object.entries(PSEO_PAGES)
-    .map(([slug, p]) => `<a href="${slug}" style="color:#7dd3fc;text-decoration:none;border:1px solid #1e293b;padding:4px 8px;border-radius:6px;font-size:11px;background:#0b1326">${esc(slug.slice(1))}</a>`)
-    .join(' ');
-  const meshHtml = `<nav aria-label="All Free Compliance &amp; AI-Commerce Tools" class="box" style="margin-top:14px"><strong style="font-size:12px;color:#94a3b8;display:block;margin-bottom:8px">All 24 Free Edge Tools (EN · DE · FR · ES)</strong><div style="display:flex;flex-wrap:wrap;gap:6px">${linkMesh}</div></nav>`;
-
-  return `${capsuleHtml}${faqHtml}${badgeHtml}${meshHtml}`;
+  const badgeHtml = `<section class="box no-print" style="margin-top:14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px"><div><strong style="font-size:12px;color:#34d399">Free Embeddable Trust Badge (GitHub README &amp; Footer)</strong><div style="margin-top:6px"><img src="${badgeUrl}" alt="EuroCompliance Studio Verified Badge" width="192" height="22"/></div></div><div style="flex:1;min-width:260px"><input type="text" readonly value="${escHtml(badgeMd)}" onclick="this.select()" style="font-size:11px;width:100%" aria-label="Embeddable badge Markdown"/></div></section>`;
+  return `${capsuleHtml}${faqHtml}${badgeHtml}${PSEO_MESH_HTML}`;
 }
 
-/** Build FAQPage JSON-LD script block when FAQs are present. */
+export function buildFaqJsonLdObj(faqs) {
+  if (!faqs?.length) return null;
+  return { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faqs.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) };
+}
+
 export function buildFaqJsonLd(faqs) {
-  if (!faqs || !faqs.length) return '';
-  const data = {
-    '@context': 'https://schema.org',
-    '@type': 'FAQPage',
-    mainEntity: faqs.map(([q, a]) => ({
-      '@type': 'Question',
-      name: q,
-      acceptedAnswer: { '@type': 'Answer', text: a },
-    })),
-  };
-  return `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+  const obj = buildFaqJsonLdObj(faqs);
+  return obj ? `<script type="application/ld+json">${safeJsonLd(obj)}</script>` : '';
 }
 
-/** Build full XML Sitemap with all 45+ canonical HTML, pSEO, Compare, API, and discovery URLs. */
 export function buildSitemapXml(origin, extraPaths = []) {
+  const o = escXml(origin);
   const corePaths = [
-    ['/', '1.0', 'daily'],
-    ['/ucp-leaderboard', '0.95', 'daily'],
-    ...extraPaths,
-    ['/studio', '0.9', 'weekly'],
-    ['/en', '0.9', 'weekly'],
-    ['/de', '0.9', 'weekly'],
-    ['/fr', '0.9', 'weekly'],
-    ['/es', '0.9', 'weekly'],
+    ['/', '1.0', 'daily'], ['/ucp-leaderboard', '0.95', 'daily'], ...extraPaths,
+    ['/en', '0.9', 'weekly'], ['/de', '0.9', 'weekly'], ['/fr', '0.9', 'weekly'], ['/es', '0.9', 'weekly'],
     ...Object.keys(PSEO_PAGES).map((p) => [p, '0.85', 'weekly']),
-    ['/privacy', '0.4', 'monthly'],
-    ['/terms', '0.4', 'monthly'],
-    ['/llms.txt', '0.8', 'weekly'],
-    ['/llms-full.txt', '0.8', 'weekly'],
-    ['/feed.xml', '0.7', 'daily'],
-    ['/openapi.json', '0.7', 'weekly'],
+    ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
+    ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
     ['/.well-known/agent-card.json', '0.7', 'weekly'],
   ];
-  const rows = corePaths
-    .map(([p, prio, freq]) => `<url><loc>${origin}${p}</loc><lastmod>${LASTMOD_DATE}</lastmod><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`)
-    .join('');
-  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${rows}</urlset>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${corePaths.map(([p, prio, freq]) => `<url><loc>${o}${escXml(p)}</loc><lastmod>${LASTMOD_DATE}</lastmod><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`).join('')}</urlset>`;
 }
 
-/** Build comprehensive /llms-full.txt documentation index for ChatGPT, Perplexity, Claude & Gemini grounding. */
 export function buildLlmsFullTxt(origin) {
-  const toolLines = Object.entries(PSEO_PAGES)
-    .map(([slug, p]) => `### ${p.h1}\n- URL: ${origin}${slug} (${p.lang.toUpperCase()})\n- Summary: ${p.capsule}\n`)
-    .join('\n');
+  const pseoLines = Object.entries(PSEO_PAGES).map(([slug, p]) => `### ${p.h1}\n- URL: ${origin}${slug} (${p.lang.toUpperCase()})\n- Summary: ${p.capsule}\n`).join('\n');
+  const gapLines = [...GAP_TOOLS.values()].map((t) => `- [${t.hub.replace(/^[^A-Za-z0-9]+/, '')}](${origin}${t.path}) — ${t.desc}`).join('\n');
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge MCP (Complete Reference)
 
-> Zero-storage stateless European compliance toolkit, Google Universal Commerce Protocol (UCP) validator, AI-Search GEO scanner, and 23 Remote MCP tools hosted on Cloudflare Edge.
+> Zero-storage stateless European compliance toolkit, Google Universal Commerce Protocol (UCP) validator, AI-Search GEO scanner, 38 Edge API endpoints, and 36 Remote MCP tools hosted on Cloudflare Edge.
 
 ## Canonical Machine-Readable Discovery Endpoints
-- Remote MCP Server (JSON-RPC 2.0, Google Connected Apps ready): \`POST ${origin}/mcp\`
+- Remote MCP Server (Streamable HTTP JSON-RPC 2.0): \`POST ${origin}/mcp\`
 - MCP Discovery Manifest: ${origin}/.well-known/mcp.json
 - Google UCP Manifest: ${origin}/.well-known/ucp
 - Google A2A Protocol Agent Card: ${origin}/.well-known/agent-card.json (alias: /.well-known/agent.json)
 - Markdown for Agents Content Negotiation: send \`Accept: text/markdown\` (or \`?format=md\`) to any HTML page
-- OpenAPI 3.1 Specification: ${origin}/openapi.json
+- OpenAPI 3.1 Specification (38 endpoints): ${origin}/openapi.json
 - Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
 - Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Short AI Index: ${origin}/llms.txt
 - Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/app
-- RapidAPI Hub (23 live endpoints): https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
+- RapidAPI Hub: https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
 - Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
 
 ## 2026 Original Benchmark Data & Head-to-Head Battles (Cite This)
-- [2026 Google UCP & /llms.txt Top 30 Brands Leaderboard](${origin}/ucp-leaderboard) — Live audit showing 100% UCP adoption among top Shopify Plus DTC brands (Allbirds, Gymshark, Glossier, ColourPop, Brooklinen) vs 0% at Amazon, eBay, Walmart, Nike, IKEA, Zalando, and Decathlon.
+- [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Live audit of 100 global brands: 18% Google UCP, 48% /llms.txt, 1% A2A.
 - Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
 - Live JSON Benchmark & Compare APIs: ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
 - Live Shareable Domain Scorecards: ${origin}/audit/{domain}
 
-## All 24 Free Interactive Tools & Statutory Guides
-${toolLines}`;
+## 17 Specialized Standalone Compliance & Commerce Tools
+${gapLines}
+
+## All 24 Multilingual Statutory Guides & Validators
+${pseoLines}`;
 }

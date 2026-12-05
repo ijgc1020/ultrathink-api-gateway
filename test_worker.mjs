@@ -19,13 +19,15 @@ assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
 assert.equal(health.version, '3.0.0');
-assert.equal(health.engines, 37);
+assert.equal(health.engines, 38);
 assert.equal(health.mcp_tools, 36);
 assert.equal(health.pseo_pages, 24);
 assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 37);
+assert.equal(oaPaths.length, 38);
+assert(oa.components?.securitySchemes?.ApiKeyAuth, 'OpenAPI must declare securitySchemes');
+assert(oa.paths['/v1/cbam-validate']?.post?.requestBody, 'OpenAPI POST paths must include requestBody');
 assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
@@ -369,6 +371,197 @@ assert.equal(rForest.ok, true);
 assert.equal(rForest.sovereign_location.country_code, 'CO');
 assert(rForest.traces_dds_xml_stub.includes('<eudr:DueDiligenceStatement'));
 
+// 11. v3.1 Adversarial Hardening, MCP 2.0, CORS/Security, ETag/304, Edge Cache, DOM-ID Integrity, & Performance Teeth
+// 11A. CORS OPTIONS 204 null-body + Security Headers (HTML/JSON/SVG)
+const optResp = await call('/v1/ucp-audit', { method: 'OPTIONS' });
+assert.equal(optResp.status, 204, 'OPTIONS preflight must return 204');
+assert.equal((await optResp.text()).length, 0, 'OPTIONS 204 must have empty body');
+assert((optResp.headers.get('access-control-allow-headers') || '').includes('Authorization'), 'CORS must allow Authorization');
+assert.equal(healthResp.headers.get('x-content-type-options'), 'nosniff');
+assert((healthResp.headers.get('strict-transport-security') || '').includes('max-age='));
+assert.equal(healthResp.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+const ogCbamResp = await call('/og/eu-cbam-xml-builder.svg');
+assert((ogCbamResp.headers.get('content-security-policy') || '').includes("default-src 'none'"), 'SVG must set restrictive CSP');
+const ogCbamSvg = await ogCbamResp.text();
+assert(ogCbamSvg.includes('CBAM') && !ogCbamSvg.includes('Global Top-100'), 'Wave-3 OG SVG must render tool-specific title, not leaderboard fallback');
+
+// 11B. Streamable HTTP / JSON-RPC 2.0 MCP Compliance + Prototype Pollution Guard + 405 Allow
+const mcpNotif = await call('/mcp', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+});
+assert.equal(mcpNotif.status, 202, 'MCP notifications/* must return 202');
+const mcpPing = await (await call('/mcp', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' }),
+})).json();
+assert.deepEqual(mcpPing.result, {}, 'MCP ping must return {}');
+const mcpInitNeg = await (await call('/mcp', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
+})).json();
+assert.equal(mcpInitNeg.result.protocolVersion, '2025-03-26');
+for (const badRpc of ['null', '[]', '{"foo":1}']) {
+  const r = await call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: badRpc });
+  assert.equal(r.status, 400, `Invalid JSON-RPC ${badRpc} must return 400`);
+  assert.equal((await r.json()).error.code, -32600);
+}
+for (const protoName of ['toString', 'constructor', '__proto__']) {
+  const r = await call('/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: protoName, arguments: {} } }),
+  });
+  assert.equal(r.status, 200, `Prototype tool name ${protoName} must return JSON-RPC error`);
+  const rpcErr = await r.json();
+  assert.equal(rpcErr.error?.code, -32602, `Prototype tool name ${protoName} must return -32602`);
+}
+const mcpGet405 = await call('/mcp', { method: 'GET' });
+assert.equal(mcpGet405.status, 405);
+assert((mcpGet405.headers.get('allow') || '').includes('POST'), '405 must include Allow header');
+const post405 = await call('/v1/ats-jobs', { method: 'POST' });
+assert((post405.headers.get('allow') || '').includes('GET'), 'GET-only 405 must include Allow header');
+
+// 11C. Input Validation, Malformed Percent-Encoding, Prototype Key, UTF-8 Byte Cap & AABB Sweep Perf
+for (const badPath of ['/compare/%E0%A4%A', '/og/%E0%A4%A.svg', '/audit/%E0%A4%A']) {
+  assert.equal((await call(badPath)).status, 400, `Malformed percent-encoding on ${badPath} must return 400`);
+}
+assert.equal((await call('/compare/constructor')).status, 404, 'Prototype key on /compare must return 404');
+for (const postEp of ['/v1/cbam-validate', '/v1/gpsr-generator', '/v1/dpp-generate', '/v1/cpsc-cpc']) {
+  assert.equal((await call(postEp, { method: 'POST', body: 'null' })).status, 400, `${postEp} must reject JSON null`);
+}
+const bigUtf8 = '€'.repeat(400000); // 1.2MB UTF-8 bytes despite 400k chars
+assert.equal((await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: bigUtf8 })).status, 413, 'Multi-byte >1MB body must return 413');
+// 2,000-vertex EUDR polygon AABB sweep perf (must stay well under 50ms)
+const ring2k = [];
+for (let i = 0; i < 2000; i++) {
+  const a = (i / 2000) * Math.PI * 2;
+  ring2k.push([+((-75.56) + 0.01 * Math.cos(a)).toFixed(6), +(6.24 + 0.01 * Math.sin(a)).toFixed(6)]);
+}
+ring2k.push(ring2k[0]);
+const tPoly = Date.now();
+const rPoly2k = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify({ type: 'Polygon', coordinates: [ring2k] }) })).json()).data[0];
+const polyMs = Date.now() - tPoly;
+assert.equal(rPoly2k.valid_original, true);
+assert(polyMs < 100, `2000-vertex EUDR polygon took ${polyMs}ms (AABB sweep regression)`);
+// Explicit RFC 7946 winding check: SW->SE->NE->NW->SW is CCW (valid), SW->NW->NE->SE->SW is CW (flagged & reversed)
+const ccwSq = { type: 'Polygon', coordinates: [[[-75.561001, 6.241001], [-75.552001, 6.241001], [-75.552001, 6.248001], [-75.561001, 6.248001], [-75.561001, 6.241001]]] };
+const cwSq = { type: 'Polygon', coordinates: [[[-75.561001, 6.241001], [-75.561001, 6.248001], [-75.552001, 6.248001], [-75.552001, 6.241001], [-75.561001, 6.241001]]] };
+assert.equal((await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(ccwSq) })).json()).data[0].valid_original, true, 'Valid CCW polygon must pass RFC 7946');
+const cwRes = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(cwSq) })).json()).data[0];
+assert.equal(cwRes.valid_original, false, 'CW polygon must fail RFC 7946');
+assert(cwRes.diagnostics[0].errors.some((e) => e.includes('RFC7946-WINDING')), 'CW polygon must report RFC7946-WINDING');
+
+// 11D. Extended SSRF (IANA CIDRs, metadata.goog, nip.io) + Sanitization (DPP XSS, GPSR Liquid, AI Kit Injection, BFSG HTML, IBAN Mod-97)
+for (const extBad of ['http://198.18.0.1/', 'http://192.0.2.1/', 'http://metadata.goog/', 'http://127.0.0.1.nip.io/']) {
+  const r = await (await call(`/v1/ucp-audit?url=${encodeURIComponent(extBad)}`)).json();
+  assert.equal(r.data[0].blocked_ssrf, true, `Extended SSRF not blocked: ${extBad}`);
+}
+const rDppXss = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333931', productName: '</script><img src=x onerror=alert(1)>', domain: 'shop.example' }) })).json()).data[0];
+assert(!rDppXss.embed_script_tag.includes('</script><img'), 'DPP HTML snippet must escape </script> inside JSON-LD');
+assert(rDppXss.embed_script_tag.includes('\\u003c'), 'DPP JSON-LD must use \\u003c unicode escaping');
+const rGpsrLiq = (await (await call('/v1/gpsr-generator', { method: 'POST', body: JSON.stringify({ productName: '{{ shop.name }}{% assign x=1 %}', manufacturerName: 'Acme', manufacturerAddress: 'TX', manufacturerEmail: 'a@b.c', euRpName: 'Rep', euRpAddress: 'DE', euRpEmail: 'r@b.c', warnings: 'None' }) })).json()).data[0];
+assert(!rGpsrLiq.snippet_shopify_liquid.includes('{{ shop.name }}') && !rGpsrLiq.snippet_shopify_liquid.includes('{% assign'), 'GPSR Liquid must neutralize {{ and {%');
+const rAiSafe = (await (await call(`/v1/ai-attribution-kit?domain=${encodeURIComponent("evil.com';alert(1)//\nset $x 1;")}`)).json()).data[0];
+assert(!rAiSafe.cloudflare_worker_logger.includes("alert(1)") && !rAiSafe.nginx_ai_log_filter.includes('\nset $x'), 'AI Attribution Kit must sanitize domain');
+const rBfsgSelf = (await (await call('/v1/bfsg-statement?url=https://eurocompliancestudio.com&company=Ultrathink&lang=en')).json()).data[0];
+assert(!rBfsgSelf.statement_html.includes('<h2><p>') && rBfsgSelf.statement_html.includes('<h2>'), 'BFSG HTML must render clean <h2> without wrapping paragraphs');
+const rSiteSelf = (await (await call('/v1/eu-site-compliance?url=https://eurocompliancestudio.com')).json()).data[0];
+assert.equal(rSiteSelf.bfsg_accessibility.has_main_landmark, true, 'Self-audit must detect <main> landmark');
+assert.equal(rSiteSelf.bfsg_accessibility.has_h1, true, 'Self-audit must detect <h1> heading');
+assert.equal(rBfsgSelf.detected_gaps.length, 0, `Self BFSG audit should have 0 gaps, got: ${rBfsgSelf.detected_gaps}`);
+const badIbanXml = ublValid.replace('DE89370400440532013000', 'DE00370400440532013000');
+const rBadIban = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: badIbanXml })).json()).data[0];
+assert(rBadIban.warnings.some((w) => /IBAN|Mod-97/i.test(w)), 'Invalid IBAN check digits must emit warning');
+const invMultiPoly = { type: 'MultiPolygon', coordinates: [[[[6.241, -95.561], [6.248, -95.561], [6.248, -95.552], [6.241, -95.552], [6.241, -95.561]]]] };
+const rSwapMp = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(invMultiPoly) })).json()).data[0];
+assert(rSwapMp.pre_fixes_applied.some((f) => f.includes('TRACES-SWAP-LATLON')), 'MultiPolygon inverted [lat,lon] must auto-swap');
+
+// 11E. DOM-ID Integrity + A11y Landmarks + Zero Polar Checkout Leftovers across Studio & all 17 Gap Tools
+const allHtmlPages = [
+  '/en', '/de', '/fr', '/es', '/ucp-leaderboard', '/privacy', '/terms',
+  '/eudr-csv-kml-converter', '/bfsg-statement-generator', '/us-import-duty-calculator',
+  '/zugferd-pdf-extractor', '/woocommerce-ucp-generator', '/eu-gpsr-safety-generator', '/shopify-hts-csv-sanitizer',
+  '/eudr-deforestation-check', '/eu-cbam-xml-builder', '/eu-dpp-passport-generator',
+  '/xrechnung-generator', '/factur-x-generateur', '/en16931-invoice-generator',
+  '/ai-crawler-analytics-kit', '/cpsc-cpc-generator', '/gobd-archive-hasher', '/eu-epr-lucid-calculator',
+];
+for (const slug of allHtmlPages) {
+  const html = await (await call(slug)).text();
+  assert(html.includes('<main id="main"'), `Missing <main id="main"> on ${slug}`);
+  assert(html.includes('class="skip"'), `Missing skip-link on ${slug}`);
+  if (slug !== '/ucp-leaderboard') {
+    assert(!/polar\.sh/i.test(html), `Legacy Polar.sh reference leaked on ${slug}`);
+  }
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+  if (scripts.trim()) {
+    new Function(scripts);
+    const idRefs = new Set([
+      ...[...scripts.matchAll(/(?:getElementById|\$)\(\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)/g)].map((m) => m[1]),
+    ]);
+    for (const id of idRefs) {
+      assert(html.includes(`id="${id}"`) || html.includes(`id='${id}'`), `Broken DOM-ID ref #${id} on ${slug}`);
+    }
+  }
+}
+const zugHtml = await (await call('/zugferd-pdf-extractor')).text();
+assert(zugHtml.includes('net_total') && !zugHtml.includes('net_amount'), 'ZUGFeRD UI must use net_total, not broken net_amount');
+
+// 11F. ETag + 304 Conditional Requests + Mock caches.default Edge Caching & Auth Safety
+for (const staticPath of ['/en', '/ucp-leaderboard', '/openapi.json', '/sitemap.xml', '/widget.js', '/eu-cbam-xml-builder', '/og/eu-cbam-xml-builder.svg']) {
+  const r1 = await call(staticPath);
+  const etag = r1.headers.get('etag');
+  assert(etag && etag.startsWith('W/"'), `Missing weak ETag on ${staticPath}`);
+  const r304 = await call(staticPath, { headers: { 'If-None-Match': etag } });
+  assert.equal(r304.status, 304, `If-None-Match failed 304 on ${staticPath}`);
+  assert.equal((await r304.text()).length, 0);
+}
+// Verify caches.default HIT/MISS + private no-store under ENFORCED_ENV + never caching blocked_ssrf
+const mockStore = new Map();
+const origCaches = globalThis.caches;
+globalThis.caches = {
+  default: {
+    async match(req) {
+      const hit = mockStore.get(typeof req === 'string' ? req : req.url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      mockStore.set(typeof req === 'string' ? req : req.url, res.clone());
+    },
+  },
+};
+try {
+  const waitPromises = [];
+  const ctx = { waitUntil: (p) => waitPromises.push(p) };
+  const cEnv = { GATEWAY_AUTH_MODE: 'open', CACHE_TTL_SEC: '120' };
+  const c1 = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`), cEnv, ctx);
+  await Promise.all(waitPromises.splice(0));
+  assert.equal(c1.status, 200);
+  assert.equal(c1.headers.get('x-edge-cache'), 'MISS');
+  assert.equal(mockStore.size, 1, 'Cacheable /v1 GET must populate caches.default');
+  const c2 = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`), cEnv, ctx);
+  assert.equal(c2.headers.get('x-edge-cache'), 'MEM-HIT', 'Warm isolate must HIT L1 memory cache');
+  const c304 = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`, { headers: { 'If-None-Match': c2.headers.get('etag') } }), cEnv, ctx);
+  assert.equal(c304.status, 304, 'Warm cachedDynamic must return 304 on matching ETag');
+  // Under ENFORCED auth, never cache publicly
+  const eEnv = { GATEWAY_AUTH_MODE: 'enforced', GATEWAY_API_KEYS: 'valid-secret-key', CACHE_TTL_SEC: '120' };
+  mockStore.clear();
+  const cAuth = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`, { headers: { 'x-api-key': 'valid-secret-key' } }), eEnv, ctx);
+  await Promise.all(waitPromises.splice(0));
+  assert((cAuth.headers.get('cache-control') || '').includes('private') && (cAuth.headers.get('cache-control') || '').includes('no-store'), 'Enforced auth must return private, no-store');
+  assert.equal(mockStore.size, 0, 'Enforced auth responses must NEVER be stored in shared caches.default');
+  // Blocked SSRF must never be cached
+  const cSsrf = await worker.fetch(new Request(`${BASE}/v1/ucp-audit?url=http://127.0.0.1`), cEnv, ctx);
+  await Promise.all(waitPromises.splice(0));
+  assert.equal((await cSsrf.json()).data[0].blocked_ssrf, true);
+  assert.equal(mockStore.size, 0, 'blocked_ssrf responses must NEVER be cached');
+} finally {
+  globalThis.caches = origCaches;
+}
+
 console.log(
-  `PASS Edge Gateway v3.0 Full Empire Suite (37 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Reddit Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, SSRF=BLOCKED, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS Edge Gateway v3.1 Full Adversarial Empire Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

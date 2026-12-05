@@ -2,5 +2,5 @@
 runtime: "remote"
 remoteUrl: "https://api.eurocompliancestudio.com/mcp"
 name: "Ultrathink Labs — EuroCompliance, Google UCP & Global Edge MCP"
-description: "23 read-only stateless Cloudflare Edge MCP tools: XRechnung/Factur-X EN 16931 validator, EUDR GeoJSON auto-repair, Google UCP (/.well-known/ucp) & GEO auditor, FR RappelConso/US CPSC GTIN recalls, US/UK HTS tariffs, and Pan-EU KYB registries."
+description: "36 read-only stateless Cloudflare Edge MCP tools: XRechnung/Factur-X EN 16931 validator & generator, EUDR Sentinel-2 & GeoJSON auto-repair, EU CBAM/DPP/GPSR/EPR, Google UCP (/.well-known/ucp) & GEO auditor, FR RappelConso/US CPSC GTIN recalls, US/UK HTS tariffs, and Pan-EU KYB registries."
 homepage: "https://eurocompliancestudio.com"

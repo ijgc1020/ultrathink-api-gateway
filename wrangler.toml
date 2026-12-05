@@ -1,8 +1,8 @@
 name = "ultrathink-api-gateway"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
+keep_vars = true
 
 [vars]
 GATEWAY_AUTH_MODE = "open"
 CACHE_TTL_SEC = "180"
-POLAR_ORG_ID = "d1311f3b-3542-4483-b818-5d4000b4c06f"

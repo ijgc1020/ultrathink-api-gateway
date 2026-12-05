@@ -1,393 +1,89 @@
-/** OpenAPI 3.1 specification builder for Ultrathink Edge Gateway v2.4 (24 live endpoints). */
+/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v3.1 (38 live endpoints, memoized). */
+
+import { memoSet } from './utils.js';
+
+const p = (name, type = 'string', def, en) => {
+  const schema = { type };
+  if (def !== undefined) schema.default = def;
+  if (en) schema.enum = en;
+  return { name, in: 'query', schema };
+};
+
+const JSON_BODY = { required: true, content: { 'application/json': { schema: { type: 'object' } } } };
+const TEXT_BODY = { required: true, content: { 'text/plain': { schema: { type: 'string' } }, 'application/json': { schema: { type: 'object' } } } };
+const STD_RES = { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Unauthorized' } };
+
+/** [path, method, operationId, summary, params?, reqBody?, extraRes?] */
+const ENDPOINTS = [
+  ['/v1/auth-check', 'get', 'checkProAuth', 'Check whether supplied X-API-Key or RapidAPI proxy secret has Pro entitlement'],
+  ['/v1/ats-jobs', 'get', 'getAtsJobs', 'Direct ATS Jobs (Greenhouse, Lever & Ashby)', [p('companies', 'string', 'greenhouse:stripe,ashby:linear'), p('keywords'), p('remote_only', 'boolean'), p('limit', 'integer', 20)]],
+  ['/v1/seo-geo-audit', 'get', 'auditSeoGeo', 'Technical SEO & llms.txt AI-Search (GEO) Auditor', [p('urls', 'string', 'https://apify.com'), p('check_aux', 'boolean', true)]],
+  ['/v1/google-news', 'get', 'getGoogleNews', 'Google News Articles & Publishers', [p('q', 'string', 'NVIDIA'), p('when', 'string', '7d'), p('country', 'string', 'US'), p('lang', 'string', 'en'), p('limit', 'integer', 15)]],
+  ['/v1/enrich-domain', 'get', 'enrichDomain', 'B2B Domain Emails, Socials & Tech Stack', [p('domains', 'string', 'apify.com')]],
+  ['/v1/appstore-reviews', 'get', 'getAppStoreReviews', 'Live 2026 Apple App Store Reviews', [p('app_ids', 'string', '1232780281'), p('countries', 'string', 'us')]],
+  ['/v1/podcast-leads', 'get', 'getPodcastLeads', 'Podcast Host Booking Emails & RSS Feeds', [p('keywords', 'string', 'SaaS founders'), p('limit', 'integer', 6)]],
+  ['/v1/shopify-catalog', 'get', 'getShopifyCatalog', 'Shopify Store Products & Installed App Stack', [p('stores', 'string', 'colourpop.com'), p('limit', 'integer', 20)]],
+  ['/v1/substack-posts', 'get', 'getSubstackPosts', 'Substack Newsletter Archives', [p('publications', 'string', 'https://www.lennysnewsletter.com'), p('limit', 'integer', 10)]],
+  ['/v1/sec-form4-buys', 'get', 'getSecForm4Buys', 'SEC EDGAR Form 4 Code-P Executive Cash Buys', [p('min_usd', 'number', 10000), p('filings', 'integer', 20)]],
+  ['/v1/biotech-catalysts', 'get', 'getBiotechCatalysts', 'US ClinicalTrials.gov Phase-3 Biotech Catalysts', [p('condition'), p('limit', 'integer', 15)]],
+  ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [p('symbols', 'string', '2330,2317,2454,2382,6669'), p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
+  ['/v1/tariff-hts-lookup', 'get', 'lookupTariffHts', 'Post-De-Minimis 10-Digit USITC HTS & UK HMRC Tariff + Section 301 Lookup', [p('keyword', 'string', 'laptop'), p('country', 'string', 'US', ['US', 'UK']), p('limit', 'integer', 15)]],
+  ['/v1/eu-ted-tenders', 'get', 'getEuTedTenders', 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)', [p('countries'), p('keyword'), p('days', 'integer', 14), p('limit', 'integer', 15)]],
+  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Pan-EU & LATAM KYB Registry (FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI, EU VIES VAT)', [p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q', 'string', 'mistral'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
+  ['/v1/france-bodacc-events', 'get', 'getFranceBodaccEvents', 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events', [p('q'), p('family'), p('department'), p('limit', 'integer', 15)]],
+  ['/v1/spain-boe-gazette', 'get', 'getSpainBoeGazette', 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders', [p('date'), p('keyword'), p('limit', 'integer', 25)]],
+  ['/v1/china-modelscope-radar', 'get', 'getChinaModelScopeRadar', 'China Alibaba ModelScope Open-Weights AI Model Releases', [p('q'), p('sort', 'string', 'GmtModified'), p('limit', 'integer', 15)]],
+  ['/v1/eu-ctis-trials', 'get', 'getEuCtisTrials', 'EU Clinical Trials Information System (CTIS) Public Trial Search', [p('keyword', 'string', 'oncology'), p('limit', 'integer', 15)]],
+  ['/v1/global-recalls', 'get', 'getGlobalProductRecalls', 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)', [p('q'), p('gtin'), p('source', 'string', 'ALL', ['ALL', 'FR', 'US', 'EU']), p('limit', 'integer', 15)]],
+  ['/v1/eu-site-compliance', 'get', 'auditEuSiteCompliance', 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)', [p('url', 'string', 'https://apify.com')]],
+  ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Deterministic EN 16931 XRechnung/Factur-X XML Validator & EU EUDR TRACES CSV/KML/GeoJSON Auto-Repairer', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
+  ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch EN 16931 DATEV Export & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], JSON_BODY, { 402: { description: 'Pro API Key Required' } }],
+  ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [p('url', 'string', 'https://eurocompliancestudio.com')]],
+  ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', '2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark Dataset (Top 100 Brands)'],
+  ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [p('a', 'string', 'allbirds.com'), p('b', 'string', 'amazon.com')]],
+  ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
+  ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Validate 10-Digit HTS (catch Shopify CSV truncation), query live USITC/HMRC rates & calculate landed duty + Section 301 + MPF', [p('hts'), p('keyword'), p('value_usd', 'number', 1000), p('freight_usd', 'number', 0), p('qty', 'integer', 10), p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
+  ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate WooCommerce / Custom Store /.well-known/ucp Manifest, agents.md, WordPress PHP Router & Nginx Config', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
+  ['/v1/gpsr-generator', 'post', 'generateEuGpsrSafetyBlock', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown', [], JSON_BODY],
+  ['/v1/hts-csv-audit', 'post', 'auditSanitizeShopifyHtsCsv', 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations', [], TEXT_BODY],
+  ['/v1/eudr-forest-risk', 'post', 'screenEudrDeforestationRisk', 'Live Copernicus Sentinel-2 (2020 Cutoff vs 2026) EUDR Deforestation Pre-Screen, Sovereign GPS Check & TRACES-NT DDS XML Stub', [p('commodity', 'string', 'coffee'), p('operator', 'string', 'EU Operator GmbH')], TEXT_BODY],
+  ['/v1/cbam-validate', 'post', 'buildEuCbamReport', 'EU CBAM Annex I CN-Code Eligibility, Embedded Emissions (tCO2e) Calculator & Quarterly XML Builder', [], JSON_BODY],
+  ['/v1/dpp-generate', 'post', 'buildEuDppPassport', 'EU Digital Product Passport (DPP/ESPR) GS1 Mod-10 GTIN Validator, Digital Link URI & JSON-LD Generator', [], JSON_BODY],
+  ['/v1/einvoice-generate', 'post', 'generateEn16931Invoice', 'Generate Self-Validated UBL 2.1 XRechnung 3.0.2 or CII Factur-X 1.0 XML (Supports § 19 UStG & FR Art. 293 B)', [], JSON_BODY],
+  ['/v1/ai-attribution-kit', 'get', 'getAiAttributionKit', 'Generate GA4 AI-Shopping Channel Regex, Cloudflare Worker AI-Crawler Logger & Nginx AI-Bot Log Filter', [p('domain', 'string', 'yourstore.com')]],
+  ['/v1/cpsc-cpc', 'post', 'generateCpscCpc', "Generate 7-Element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 Tracking Label", [], JSON_BODY],
+  ['/v1/epr-lucid-calc', 'post', 'calculateEuEprLucid', 'EU Packaging EPR Calculator (Germany VerpackG LUCID & France AGEC/CITEO Triman Annual kg & Fee Estimate)', [], JSON_BODY],
+];
+
+export const OPENAPI_PATHS = ENDPOINTS.map(([path]) => path);
+const SPEC_MEMO = new Map();
 
 export function buildOpenApi(origin) {
-  return {
+  const o = String(origin || 'https://api.eurocompliancestudio.com').replace(/\/+$/, '');
+  const hit = SPEC_MEMO.get(o);
+  if (hit) return hit;
+  const paths = {};
+  for (const [path, method, operationId, summary, parameters, requestBody, extraRes] of ENDPOINTS) {
+    const op = { operationId, summary, responses: { ...STD_RES, ...(extraRes || {}) } };
+    if (parameters?.length) op.parameters = parameters;
+    if (requestBody) op.requestBody = requestBody;
+    paths[path] = { [method]: op };
+  }
+  const spec = {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP & EU Compliance API',
-      version: '2.4.0',
-      description:
-        '21 sub-second pure-HTTP global edge APIs & 22 Remote MCP tools covering Direct ATS Jobs, SEO/GEO llms.txt Audits, Taiwan Semiconductor Monthly Revenue (TWSE), Post-De-Minimis US/UK HTS Tariffs, EU TED Tenders, Pan-EU/LATAM KYB + VIES VAT (FR/PL/CZ/NO/BR/GLEIF), France BODACC Insolvencies, Spain BOE Gazette, China ModelScope AI Radar, EU CTIS Clinical Trials, Global GTIN Product Recalls, XRechnung/Factur-X EN 16931 Validation, EUDR TRACES GeoJSON Auto-Repair, and EU BFSG/DSGVO/DMARC Compliance.',
+      version: '3.1.0',
+      description: '38 sub-second Cloudflare Edge API endpoints & 36 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt Top-100 benchmarks, US/UK HTS tariffs, global GTIN recalls, and sovereign EU/Asia/US registries.',
     },
-    servers: [{ url: origin }],
-    paths: {
-      '/v1/ats-jobs': {
-        get: {
-          operationId: 'getAtsJobs',
-          summary: 'Direct ATS Jobs (Greenhouse, Lever & Ashby)',
-          parameters: [
-            { name: 'companies', in: 'query', schema: { type: 'string', default: 'greenhouse:stripe,ashby:linear' } },
-            { name: 'keywords', in: 'query', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/seo-geo-audit': {
-        get: {
-          operationId: 'auditSeoGeo',
-          summary: 'Technical SEO & llms.txt AI-Search (GEO) Auditor',
-          parameters: [{ name: 'urls', in: 'query', schema: { type: 'string', default: 'https://apify.com' } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/google-news': {
-        get: {
-          operationId: 'getGoogleNews',
-          summary: 'Google News Articles & Publishers',
-          parameters: [
-            { name: 'q', in: 'query', schema: { type: 'string', default: 'NVIDIA' } },
-            { name: 'when', in: 'query', schema: { type: 'string', default: '7d' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/enrich-domain': {
-        get: {
-          operationId: 'enrichDomain',
-          summary: 'B2B Domain Emails, Socials & Tech Stack',
-          parameters: [{ name: 'domains', in: 'query', schema: { type: 'string', default: 'apify.com' } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/appstore-reviews': {
-        get: {
-          operationId: 'getAppStoreReviews',
-          summary: 'Live 2026 Apple App Store Reviews',
-          parameters: [
-            { name: 'app_ids', in: 'query', schema: { type: 'string', default: '1232780281' } },
-            { name: 'countries', in: 'query', schema: { type: 'string', default: 'us' } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/podcast-leads': {
-        get: {
-          operationId: 'getPodcastLeads',
-          summary: 'Podcast Host Booking Emails & RSS Feeds',
-          parameters: [
-            { name: 'keywords', in: 'query', schema: { type: 'string', default: 'SaaS founders' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 6 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/shopify-catalog': {
-        get: {
-          operationId: 'getShopifyCatalog',
-          summary: 'Shopify Store Products & Installed App Stack',
-          parameters: [
-            { name: 'stores', in: 'query', schema: { type: 'string', default: 'colourpop.com' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/substack-posts': {
-        get: {
-          operationId: 'getSubstackPosts',
-          summary: 'Substack Newsletter Archives',
-          parameters: [
-            { name: 'publications', in: 'query', schema: { type: 'string', default: 'https://www.lennysnewsletter.com' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/sec-form4-buys': {
-        get: {
-          operationId: 'getSecForm4Buys',
-          summary: 'SEC EDGAR Form 4 Code-P Executive Cash Buys',
-          parameters: [
-            { name: 'min_usd', in: 'query', schema: { type: 'number', default: 10000 } },
-            { name: 'filings', in: 'query', schema: { type: 'integer', default: 20 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/biotech-catalysts': {
-        get: {
-          operationId: 'getBiotechCatalysts',
-          summary: 'US ClinicalTrials.gov Phase-3 Biotech Catalysts',
-          parameters: [
-            { name: 'condition', in: 'query', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/taiwan-monthly-revenue': {
-        get: {
-          operationId: 'getTaiwanMonthlyRevenue',
-          summary: 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)',
-          parameters: [
-            { name: 'symbols', in: 'query', schema: { type: 'string', default: '2330,2317,2454,2382,6669' } },
-            { name: 'industry', in: 'query', schema: { type: 'string' } },
-            { name: 'min_yoy_pct', in: 'query', schema: { type: 'number' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/tariff-hts-lookup': {
-        get: {
-          operationId: 'lookupTariffHts',
-          summary: 'Post-De-Minimis 10-Digit USITC HTS & UK HMRC Tariff + Section 301 Lookup',
-          parameters: [
-            { name: 'keyword', in: 'query', schema: { type: 'string', default: 'laptop' } },
-            { name: 'country', in: 'query', schema: { type: 'string', default: 'US', enum: ['US', 'UK'] } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/eu-ted-tenders': {
-        get: {
-          operationId: 'getEuTedTenders',
-          summary: 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)',
-          parameters: [
-            { name: 'countries', in: 'query', schema: { type: 'string', default: 'DEU,FRA' } },
-            { name: 'keyword', in: 'query', schema: { type: 'string' } },
-            { name: 'days', in: 'query', schema: { type: 'integer', default: 14 } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/eu-kyb-registry': {
-        get: {
-          operationId: 'queryEuLatamKyb',
-          summary: 'Pan-EU & LATAM KYB Registry (FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI, EU VIES VAT)',
-          parameters: [
-            { name: 'country', in: 'query', schema: { type: 'string', default: 'FR', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'] } },
-            { name: 'q', in: 'query', schema: { type: 'string', default: 'mistral' } },
-            { name: 'vat_country', in: 'query', schema: { type: 'string' } },
-            { name: 'vat_number', in: 'query', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/france-bodacc-events': {
-        get: {
-          operationId: 'getFranceBodaccEvents',
-          summary: 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events',
-          parameters: [
-            { name: 'q', in: 'query', schema: { type: 'string' } },
-            { name: 'family', in: 'query', schema: { type: 'string' } },
-            { name: 'department', in: 'query', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/spain-boe-gazette': {
-        get: {
-          operationId: 'getSpainBoeGazette',
-          summary: 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders',
-          parameters: [
-            { name: 'date', in: 'query', schema: { type: 'string' } },
-            { name: 'keyword', in: 'query', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/china-modelscope-radar': {
-        get: {
-          operationId: 'getChinaModelScopeRadar',
-          summary: 'China Alibaba ModelScope Open-Weights AI Model Releases (CN -> EN Arbitrage)',
-          parameters: [
-            { name: 'q', in: 'query', schema: { type: 'string' } },
-            { name: 'sort', in: 'query', schema: { type: 'string', default: 'GmtModified' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/eu-ctis-trials': {
-        get: {
-          operationId: 'getEuCtisTrials',
-          summary: 'EU Clinical Trials Information System (CTIS) Public Trial Search',
-          parameters: [
-            { name: 'keyword', in: 'query', schema: { type: 'string', default: 'oncology' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/global-recalls': {
-        get: {
-          operationId: 'getGlobalProductRecalls',
-          summary: 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)',
-          parameters: [
-            { name: 'q', in: 'query', schema: { type: 'string' } },
-            { name: 'gtin', in: 'query', schema: { type: 'string' } },
-            { name: 'source', in: 'query', schema: { type: 'string', default: 'ALL', enum: ['ALL', 'FR', 'US', 'EU'] } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/eu-site-compliance': {
-        get: {
-          operationId: 'auditEuSiteCompliance',
-          summary: 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)',
-          parameters: [{ name: 'url', in: 'query', schema: { type: 'string', default: 'https://apify.com' } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/compliance-validate': {
-        post: {
-          operationId: 'validateCompliancePayload',
-          summary: 'Deterministic EN 16931 XRechnung/Factur-X XML Validator & EU EUDR TRACES GeoJSON Auto-Repairer',
-          parameters: [{ name: 'mode', in: 'query', schema: { type: 'string', default: 'einvoice', enum: ['einvoice', 'eudr'] } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/compliance-batch': {
-        post: {
-          operationId: 'batchComplianceValidate',
-          summary: 'Pro Batch EN 16931 DATEV Export & EUDR GeoJSON Merger (Up to 25 Files, RapidAPI / Pro API Key Required)',
-          responses: { 200: { description: 'OK' }, 402: { description: 'Pro License Required' } },
-        },
-      },
-      '/v1/ucp-audit': {
-        get: {
-          operationId: 'auditUcpCommerce',
-          summary: 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator',
-          parameters: [{ name: 'url', in: 'query', schema: { type: 'string', default: 'https://eurocompliancestudio.com' } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/ucp-leaderboard': {
-        get: {
-          operationId: 'getUcpBenchmarkLeaderboard',
-          summary: '2026 Global Google UCP (/.well-known/ucp) & /llms.txt Adoption Benchmark Dataset (Top 30 Brands)',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/ucp-compare': {
-        get: {
-          operationId: 'compareDomainsUcp',
-          summary: 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains',
-          parameters: [
-            { name: 'a', in: 'query', schema: { type: 'string', default: 'allbirds.com' } },
-            { name: 'b', in: 'query', schema: { type: 'string', default: 'amazon.com' } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/bfsg-statement': {
-        get: {
-          operationId: 'generateBfsgAccessibilityStatement',
-          summary: 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES HTML + Markdown)',
-          parameters: [
-            { name: 'url', in: 'query', schema: { type: 'string', default: 'https://eurocompliancestudio.com' } },
-            { name: 'company', in: 'query', schema: { type: 'string', default: 'MusterShop GmbH' } },
-            { name: 'email', in: 'query', schema: { type: 'string', default: 'accessibility@example.com' } },
-            { name: 'lang', in: 'query', schema: { type: 'string', default: 'de', enum: ['en', 'de', 'fr', 'es'] } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/import-duty-calc': {
-        get: {
-          operationId: 'calculateImportDutyLandedCost',
-          summary: 'Validate 10-Digit HTS (catch Shopify CSV truncation), query live USITC/HMRC rates & calculate US/UK landed duty + Section 301 + MPF',
-          parameters: [
-            { name: 'hts', in: 'query', schema: { type: 'string', default: '8471.30.0100' } },
-            { name: 'keyword', in: 'query', schema: { type: 'string' } },
-            { name: 'value_usd', in: 'query', schema: { type: 'number', default: 3500 } },
-            { name: 'freight_usd', in: 'query', schema: { type: 'number', default: 250 } },
-            { name: 'qty', in: 'query', schema: { type: 'integer', default: 50 } },
-            { name: 'origin', in: 'query', schema: { type: 'string', default: 'CN' } },
-            { name: 'dest', in: 'query', schema: { type: 'string', default: 'US', enum: ['US', 'UK'] } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/woo-ucp-pack': {
-        get: {
-          operationId: 'generateWooCommerceUcpPack',
-          summary: 'Generate Non-Shopify / WooCommerce /.well-known/ucp Manifest, agents.md, WordPress PHP Router & Nginx Config',
-          parameters: [
-            { name: 'url', in: 'query', schema: { type: 'string', default: 'https://your-woo-store.com' } },
-            { name: 'name', in: 'query', schema: { type: 'string', default: 'My Store' } },
-            { name: 'platform', in: 'query', schema: { type: 'string', default: 'woocommerce' } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/gpsr-generator': {
-        post: {
-          operationId: 'generateEuGpsrSafetyBlock',
-          summary: 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/hts-csv-audit': {
-        post: {
-          operationId: 'auditSanitizeShopifyHtsCsv',
-          summary: 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/eudr-forest-risk': {
-        post: {
-          operationId: 'screenEudrDeforestationRisk',
-          summary: 'Live Copernicus Sentinel-2 (2020 Cutoff vs 2026) EUDR Deforestation Pre-Screen, Sovereign GPS Check & TRACES-NT DDS XML Stub',
-          parameters: [
-            { name: 'commodity', in: 'query', schema: { type: 'string', default: 'coffee' } },
-            { name: 'operator', in: 'query', schema: { type: 'string', default: 'EU Operator GmbH' } },
-          ],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/cbam-validate': {
-        post: {
-          operationId: 'buildEuCbamReport',
-          summary: 'EU CBAM Annex I CN-Code Eligibility, Embedded Emissions (tCO2e) Calculator & Quarterly XML Builder',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/dpp-generate': {
-        post: {
-          operationId: 'buildEuDppPassport',
-          summary: 'EU Digital Product Passport (DPP/ESPR) GS1 Mod-10 GTIN Validator, Digital Link URI & JSON-LD Generator',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/einvoice-generate': {
-        post: {
-          operationId: 'generateEn16931Invoice',
-          summary: 'Generate Self-Validated UBL 2.1 XRechnung 3.0.2 or CII Factur-X 1.0 XML (Supports § 19 UStG & FR Art. 293 B)',
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/ai-attribution-kit': {
-        get: {
-          operationId: 'getAiAttributionKit',
-          summary: 'Generate GA4 AI-Shopping Channel Regex, Cloudflare Worker AI-Crawler Logger & Nginx AI-Bot Log Filter',
-          parameters: [{ name: 'domain', in: 'query', schema: { type: 'string', default: 'yourstore.com' } }],
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/cpsc-cpc': {
-        post: {
-          operationId: 'generateCpscCpc',
-          summary: "Generate 7-Element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 Tracking Label",
-          responses: { 200: { description: 'OK' } },
-        },
-      },
-      '/v1/epr-lucid-calc': {
-        post: {
-          operationId: 'calculateEuEprLucid',
-          summary: 'EU Packaging EPR Calculator (Germany VerpackG LUCID & France AGEC/CITEO Triman Annual kg & Fee Estimate)',
-          responses: { 200: { description: 'OK' } },
-        },
+    servers: [{ url: o }],
+    components: {
+      securitySchemes: {
+        ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
+        BearerAuth: { type: 'http', scheme: 'bearer' },
       },
     },
+    paths,
   };
+  return memoSet(SPEC_MEMO, o, spec, 16);
 }

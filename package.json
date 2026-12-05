@@ -1,0 +1,9 @@
+{
+  "name": "ultrathink-api-gateway",
+  "version": "3.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node test_worker.mjs"
+  }
+}
