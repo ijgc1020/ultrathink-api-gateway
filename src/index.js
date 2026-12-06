@@ -12,7 +12,7 @@ import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi, OPENAPI_PATHS } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement } from './reddit_gap_tools.js';
-import { cachedDynamic, cachedStatic } from './ssr_kit.js';
+import { cachedDynamic, cachedStatic, FAVICON_SVG } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
 import { checkAuth, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, hasProEntitlement, jsonResponse, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
@@ -301,6 +301,7 @@ export default {
       if (path === '/robots.txt') return cachedStatic(request, `rob:${origin}`, () => ROBOTS_TXT(origin), 'text/plain', CC_ASSET);
       if (path === '/sitemap.xml') return cachedStatic(request, `sm:${origin}`, () => buildSitemapXml(origin, SITEMAP_EXTRA), 'application/xml', CC_HTML);
       if (path === '/feed.xml') return cachedStatic(request, `feed:${origin}`, () => renderAtomFeedXml(origin), 'application/atom+xml', CC_HTML);
+      if (path === '/favicon.svg') return cachedStatic(request, 'fav', () => FAVICON_SVG, 'image/svg+xml', CC_ASSET);
       if (path === '/widget.js') return cachedStatic(request, `wjs:${origin}`, () => renderEmbedWidgetJs(origin), 'application/javascript', CC_ASSET);
       if (path === '/downloads/ultrathink-google-ucp-geo.php') return cachedStatic(request, 'wpphp', renderWooCommercePluginPhp, 'text/plain', CC_ASSET, { 'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"' });
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {

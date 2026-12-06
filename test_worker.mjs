@@ -568,6 +568,23 @@ try {
   globalThis.caches = origCaches;
 }
 
+// 11G. v4.0 Design Craft, GSC Dataset License, Favicon, Command Palette, Theme Parity & A11y Teeth
+assert(lbHtml.includes('"license":"https://creativecommons.org/licenses/by/4.0/"') && lbHtml.includes('"isAccessibleForFree":true'), 'GSC WNC-10030322: Dataset JSON-LD must declare license & isAccessibleForFree');
+const favResp = await call('/favicon.svg');
+assert.equal(favResp.status, 200);
+assert((favResp.headers.get('content-type') || '').includes('image/svg+xml'));
+assert((await favResp.text()).includes('<svg'));
+const fav304 = await call('/favicon.svg', { headers: { 'If-None-Match': favResp.headers.get('etag') } });
+assert.equal(fav304.status, 304);
+const enHtml = await (await call('/en')).text();
+for (const tok of ['oklch(', 'tabular-nums', 'prefers-reduced-motion', 'id="cmdModal"', 'id="utToasts"', 'aria-live="polite"', 'id="themeBtn"', 'role="tablist"', 'role="tabpanel"', 'class="dropzone"', 'for="xmlIn"', 'for="siteUrl"', 'rel="icon"']) {
+  assert(enHtml.includes(tok), `Missing v4.0 design/a11y token on /en: ${tok}`);
+}
+for (const slug of allHtmlPages) {
+  const h = await (await call(slug)).text();
+  assert(h.includes('id="cmdModal"') && h.includes('id="utToasts"') && h.includes('id="themeBtn"'), `Missing global shell controls on ${slug}`);
+}
+
 console.log(
-  `PASS Edge Gateway v3.1 Full Adversarial Empire Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS Edge Gateway v4.0 Full Adversarial & Design Craft Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );
