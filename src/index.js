@@ -307,7 +307,7 @@ export default {
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {
         const sc = clampInt(url.searchParams.get('score'), 95, 0, 100);
         const label = path === '/badge/ucp' ? 'Google UCP Ready' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU Compliance';
-        const color = sc >= 85 ? '#10b981' : sc >= 60 ? '#06b6d4' : '#f59e0b';
+        const color = sc >= 85 ? '#047857' : sc >= 60 ? '#1d4ed8' : '#b45309';
         return cachedStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Audited`, color), 'image/svg+xml', CC_ASSET);
       }
 

@@ -568,7 +568,7 @@ try {
   globalThis.caches = origCaches;
 }
 
-// 11G. v4.0 Design Craft, GSC Dataset License, Favicon, Command Palette, Theme Parity & A11y Teeth
+// 11G. v5.0 Anti-Slop Swiss-Instrument Craft, Structural Variety, GSC Dataset License, Favicon, Cmd+K, Theme Parity & A11y Teeth
 assert(lbHtml.includes('"license":"https://creativecommons.org/licenses/by/4.0/"') && lbHtml.includes('"isAccessibleForFree":true'), 'GSC WNC-10030322: Dataset JSON-LD must declare license & isAccessibleForFree');
 const favResp = await call('/favicon.svg');
 assert.equal(favResp.status, 200);
@@ -577,8 +577,15 @@ assert((await favResp.text()).includes('<svg'));
 const fav304 = await call('/favicon.svg', { headers: { 'If-None-Match': favResp.headers.get('etag') } });
 assert.equal(fav304.status, 304);
 const enHtml = await (await call('/en')).text();
-for (const tok of ['oklch(', 'tabular-nums', 'prefers-reduced-motion', 'id="cmdModal"', 'id="utToasts"', 'aria-live="polite"', 'id="themeBtn"', 'role="tablist"', 'role="tabpanel"', 'class="dropzone"', 'for="xmlIn"', 'for="siteUrl"', 'rel="icon"']) {
-  assert(enHtml.includes(tok), `Missing v4.0 design/a11y token on /en: ${tok}`);
+for (const tok of ['oklch(', 'tabular-nums', 'prefers-reduced-motion', 'id="cmdModal"', 'id="utToasts"', 'aria-live="polite"', 'id="themeBtn"', 'role="tablist"', 'role="tabpanel"', 'class="dropzone"', 'for="xmlIn"', 'for="siteUrl"', 'rel="icon"', 'class="hero-split"', 'class="ledger', 'class="workbench"']) {
+  assert(enHtml.includes(tok), `Missing v5.0 design/a11y token on /en: ${tok}`);
+}
+assert(lbHtml.includes('class="masthead"') && lbHtml.includes('class="metric-strip"') && lbHtml.includes('class="bar-wrap"'), 'Leaderboard must use v5.0 broadsheet masthead, metric-strip, and score bars');
+const cbamHtml = await (await call('/eu-cbam-xml-builder')).text();
+assert(cbamHtml.includes('class="spec-hd') && cbamHtml.includes('class="spec-split"'), 'Gap tools must use v5.0 spec-sheet master-detail layout');
+assert(cmpHtml.includes('class="vs-sep"') && cmpHtml.includes('class="st '), 'Compare page must use v5.0 editorial faceoff separator & status dots');
+for (const [lbl, body] of [['/en', enHtml], ['/ucp-leaderboard', lbHtml], ['/eu-cbam-xml-builder', cbamHtml], ['/compare', cmpHtml], ['/og/ucp-leaderboard.svg', ogSvg], ['/og/vs.svg', vsSvg]]) {
+  assert(!/#060b14|#22d3ee|#081629/i.test(body), `Legacy AI dark-navy/neon-cyan hex leaked on ${lbl}`);
 }
 for (const slug of allHtmlPages) {
   const h = await (await call(slug)).text();
@@ -586,5 +593,5 @@ for (const slug of allHtmlPages) {
 }
 
 console.log(
-  `PASS Edge Gateway v4.0 Full Adversarial & Design Craft Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS Edge Gateway v5.0 Anti-Slop Full Adversarial & Craft Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, AntiSlop-v5=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

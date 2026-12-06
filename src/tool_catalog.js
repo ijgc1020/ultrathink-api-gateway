@@ -1,4 +1,4 @@
-/** Single Source of Truth for ALL 17 Specialized Standalone Gap-Breaker Tool Pages, OG Cards & Hub Grid (v4.0 — explicit labels, breadcrumbs, zero emoji). */
+/** Single Source of Truth for ALL 17 Specialized Standalone Gap-Breaker Tool Pages, OG Cards & Hub Grid (v5.0 — Spec-Sheet Master-Detail). */
 
 import { CLIENT_UTIL_JS, IC, renderPage } from './ssr_kit.js';
 import { escHtml } from './utils.js';
@@ -203,6 +203,10 @@ export function renderGapToolPage(origin, path) {
   if (!t) return null;
   const slug = path.slice(1);
   const canonical = `${origin}${path}`;
+  const splitMatch = t.body.match(/^<div class="card">([\s\S]*?)(<div id="cpcView"><\/div>)?<pre id="out">([\s\S]*?)<\/pre><\/div>$/);
+  const toolBodyHtml = splitMatch
+    ? `<div class="spec-split"><div class="card" style="margin-bottom:0">${splitMatch[1]}</div><div class="card" style="margin-bottom:0"><div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="brand">Live Deterministic Output</span><button type="button" class="sm" onclick="copyTxt(document.getElementById('out').textContent,'Copied output')">${IC.copy}Copy</button></div>${splitMatch[2] || ''}<pre id="out" style="margin-top:0;min-height:260px;max-height:540px">${splitMatch[3]}</pre></div></div>`
+    : t.body;
   return renderPage({
     lang: t.lang, origin, canonical, title: t.title, desc: t.desc,
     ogImg: `${origin}/og/${slug}.svg`, activeNav: 'studio',
@@ -211,14 +215,14 @@ export function renderGapToolPage(origin, path) {
       name: t.h1.replace(/<[^>]+>/g, ''), applicationCategory: 'BusinessApplication', operatingSystem: 'Web',
       url: canonical, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, description: t.desc,
     },
-    bodyHtml: `${crumb(t.hub, t.nav)}<section class="hero no-print"><div class="overline">${IC.shield}<span>${escHtml(t.cat || 'Compliance')} · Zero Server Storage</span></div><h1>${t.h1}</h1><p class="sub">${t.sub}</p></section>${t.body}`,
+    bodyHtml: `${crumb(t.hub, t.nav)}<section class="spec-hd no-print"><div class="kicker"><span class="dot"></span><span>${escHtml(t.cat || 'Compliance')} · Stateless Edge Spec</span></div><h1>${t.h1}</h1><p class="sub">${t.sub}</p><div class="spec-meta"><span>Storage: 0 B</span><span>Execution: Cloudflare Edge</span><span>Export: Deterministic XML / JSON / CSV</span></div></section>${toolBodyHtml}`,
     showProCta: true,
     script: `${CLIENT_UTIL_JS}\n${t.script}`,
   });
 }
 
 export const HUB_GRID_HTML = [
-  `<a class="btn pri" href="/ucp-leaderboard" data-k="ucp leaderboard benchmark top 100 brands">${IC.trophy}Top-100 UCP Leaderboard</a>`,
-  `<a class="btn pri" href="/compare/allbirds-vs-amazon" data-k="compare battle allbirds amazon ucp">${IC.vs}Brand vs Brand Battle</a>`,
-  ...[...GAP_TOOLS.values()].map((t) => `<a class="btn" href="${t.path}" data-k="${escHtml(t.kw)}"><span class="cmd-tag" style="font-size:10px;padding:1px 6px">${escHtml(t.cat)}</span><span>${escHtml(t.hub)}</span></a>`),
+  `<a class="feat" href="/ucp-leaderboard" data-k="ucp leaderboard benchmark top 100 brands"><span>Top-100 UCP Leaderboard</span><span class="cmd-tag">DATA</span></a>`,
+  `<a class="feat" href="/compare/allbirds-vs-amazon" data-k="compare battle allbirds amazon ucp"><span>Brand vs Brand Battle</span><span class="cmd-tag">VS</span></a>`,
+  ...[...GAP_TOOLS.values()].map((t) => `<a href="${t.path}" data-k="${escHtml(t.kw)}"><span>${escHtml(t.hub)}</span><span class="cmd-tag">${escHtml(t.cat)}</span></a>`),
 ].join('');
