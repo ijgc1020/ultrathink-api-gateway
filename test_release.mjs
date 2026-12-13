@@ -7,6 +7,49 @@ import { renderStudioHtml } from './src/studio_html.js';
 
 const sample = renderStudioHtml('en','https://eurocompliancestudio.com').match(/<\?xml[^]*?<\/ubl:Invoice>/)[0];
 const check = (path, init, env={}) => worker.fetch(new Request('https://api.eurocompliancestudio.com'+path, init),env,{});
+const storefront = 'https://eurocompliancestudio.com';
+test('canonical redirects preserve write methods and never publicly cache API requests', async () => {
+  for (const path of ['/mcp', '/v1/compliance-validate?mode=einvoice', '/v1/hts-csv-audit']) {
+    const req = new Request('https://www.eurocompliancestudio.com'+path, { method: 'POST', body: 'sample' });
+    const response = await worker.fetch(req, {}, {});
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('location'), storefront+path);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.equal(req.bodyUsed, false);
+  }
+  const read = await worker.fetch(new Request('https://www.eurocompliancestudio.com/v1/auth-check'), {}, {});
+  assert.equal(read.status, 301);
+  assert.match(read.headers.get('cache-control'), /no-store/);
+  const head = await worker.fetch(new Request('http://eurocompliancestudio.com/de?a=1&a=2', {method:'HEAD'}), {}, {});
+  assert.equal(head.status, 301);
+  assert.equal(head.headers.get('location'), storefront+'/de?a=1&a=2');
+  assert.match(head.headers.get('cache-control'), /no-store/);
+  const home = await worker.fetch(new Request('http://eurocompliancestudio.com/de'), {}, {});
+  assert.match(home.headers.get('cache-control'), /public/);
+});
+test('public Shopify referrals use the standalone landing page', async () => {
+  for (const path of ['/en', '/llms.txt', '/llms-full.txt']) {
+    const text = await (await check(path)).text();
+    assert.ok(text.includes('https://app.eurocompliancestudio.com/'), path);
+    assert.ok(!text.includes('https://app.eurocompliancestudio.com/app'), path);
+  }
+});
+test('API-hosted pages identify the public website, leaving service discovery on the API host', async () => {
+  for (const path of ['/de', '/integrations', '/privacy', '/ucp-validator', '/ucp-leaderboard']) {
+    const page = await check(path);
+    assert.equal(page.status, 200);
+    assert.ok((await page.text()).includes('rel="canonical" href="'+storefront+path+'"'), path);
+  }
+  const service = await check('/');
+  assert.equal((await service.json()).status, 'ok');
+  const spec = await (await check('/openapi.json')).json();
+  assert.equal(spec.servers[0].url, 'https://api.eurocompliancestudio.com');
+});
+test('sitemap advertises the installation guide without an invented global last-modified date', async () => {
+  const xml = await (await check('/sitemap.xml')).text();
+  assert.ok(xml.includes('<loc>'+storefront+'/integrations</loc>'));
+  assert.doesNotMatch(xml, /<lastmod>2026-12-04<\/lastmod>/);
+});
 const due = '<cbc:PayableAmount currencyID="EUR">2380.00</cbc:PayableAmount>';
 const prepaid = sample.replace(due, '<cbc:PrepaidAmount>2000.00</cbc:PrepaidAmount><cbc:PayableRoundingAmount>-0.01</cbc:PayableRoundingAmount><cbc:PayableAmount>379.99</cbc:PayableAmount>');
 test('sample, prepayment and signed rounding separate gross and amount due', () => {

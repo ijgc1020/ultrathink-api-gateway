@@ -35,6 +35,8 @@ const STUDIO_MAP = new Map([
   ['/fr', { lang: 'fr', tab: 1 }], ['/es', { lang: 'es', tab: 1 }],
   ...Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }]),
 ]);
+const SITE_PAGES = new Set(['/integrations', '/privacy', '/terms', '/ucp-leaderboard', '/sitemap.xml']);
+const SITE_ORIGIN = 'https://eurocompliancestudio.com';
 const MAX_BATCH_ITEMS = 25;
 const SUPPORTED_MCP_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
 const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP provides 36 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 validation & generation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair & live Copernicus Sentinel-2 deforestation pre-screen, EU CBAM XML, EU ESPR Digital Product Passport GS1 JSON-LD, BFSG/DSGVO/DMARC scans & Accessibility Statements, EU GPSR storefront safety blocks, US CPSC CPC certificates, EU Packaging EPR LUCID/Triman), Google Universal Commerce Protocol (UCP /.well-known/ucp), WooCommerce UCP packs & AI attribution kits, Google A2A agent card & GEO audits, brand comparisons, global GTIN recalls, US/UK HTS tariffs, and sovereign EU/Asia/US registries. All tools are non-destructive and store zero user data.';
@@ -231,14 +233,22 @@ export default {
     try {
       if (request.method === 'OPTIONS') return corsPreflightResponse();
       const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, '') || '/';
       if (url.hostname === 'www.eurocompliancestudio.com' || (url.protocol === 'http:' && url.hostname === 'eurocompliancestudio.com')) {
+        const read = request.method === 'GET' || request.method === 'HEAD';
+        const cacheable = read && path !== '/mcp' && !path.startsWith('/v1/') && !url.search;
         return new Response(null, {
-          status: 301,
-          headers: { location: `https://eurocompliancestudio.com${url.pathname}${url.search}`, 'cache-control': 'public, max-age=86400' },
+          status: read ? 301 : 308,
+          headers: {
+            location: SITE_ORIGIN + url.pathname + url.search,
+            'cache-control': cacheable ? 'public, max-age=86400' : 'no-store',
+          },
         });
       }
-      const path = url.pathname.replace(/\/+$/, '') || '/';
-      const origin = url.origin;
+      // Keep service URLs on the API host. Public HTML and the sitemap share a canonical host.
+      const sitePage = url.hostname === 'api.eurocompliancestudio.com' &&
+        (STUDIO_MAP.has(path) || GAP_TOOLS.has(path) || SITE_PAGES.has(path));
+      const origin = sitePage ? SITE_ORIGIN : url.origin;
 
       // FAST-PATH 1: API & MCP routes (O(1) Map dispatch — skips all HTML/SEO/static checks!)
       if (path === '/mcp' || path.startsWith('/v1/')) {

@@ -4,7 +4,6 @@ import { GAP_TOOLS } from './tool_catalog.js';
 import { escHtml, escXml } from './utils.js';
 
 export const INDEXNOW_KEY = 'ut2026indexnow8f4c9a1e7b3d5a2c';
-const LASTMOD_DATE = '2026-12-04';
 
 /** [slug, lang, tab, badge, title, desc, h1, capsule, faqs] */
 const PSEO_RAW = [
@@ -22,7 +21,7 @@ const PSEO_RAW = [
     'Verify if your domain has a valid /llms.txt file (not an HTML 404), inspect blocked AI crawlers, and generate clean AI-search readiness reports and trust badges.',
     'Free /llms.txt Validator & AI-Search (GEO) Readiness Scanner',
     'An /llms.txt file is a root-level Markdown index that tells ChatGPT, Perplexity, Claude, and Gemini which authoritative documentation, pricing, and product URLs to cite. Validate your existing /llms.txt and detect accidental HTML soft-404 redirects instantly.',
-    [['Does /llms.txt improve ChatGPT and Perplexity citations?', 'Yes. Pairing a clean root /llms.txt with open robots.txt rules for GPTBot, OAI-SearchBot, PerplexityBot, and ClaudeBot removes crawl friction for AI answer engines.'], ['Is there a Chrome extension for 1-click /llms.txt audits?', 'Yes — install GEO & llms.txt SEO Auditor by Ultrathink Labs for instant 1-click audits on any active browser tab.']]],
+    [['Does /llms.txt improve ChatGPT and Perplexity citations?', 'An llms.txt file can point readers and compatible tools to useful pages. Each service decides which pages to crawl and cite. Check crawler permissions separately in robots.txt.'], ['Can I check llms.txt from Chrome?', 'Yes. Open a public webpage and click GEO & llms.txt SEO Auditor to inspect discovery files and generate a draft. Chrome restricts access to internal pages and the Web Store.']]],
   ['/ai-bot-robots-checker', 'en', 4, 'geo', 'Free AI Bot robots.txt Checker — GPTBot, ClaudeBot, PerplexityBot & Google-Extended',
     'Check if your robots.txt accidentally blocks GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, or Google-Extended from citing your website in AI search answers.',
     'AI Bot robots.txt Crawler Access Checker',
@@ -159,7 +158,7 @@ export function buildSitemapXml(origin, extraPaths = []) {
     ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
     ['/.well-known/agent-card.json', '0.7', 'weekly'],
   ];
-  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${corePaths.map(([p, prio, freq]) => `<url><loc>${o}${escXml(p)}</loc><lastmod>${LASTMOD_DATE}</lastmod><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`).join('')}</urlset>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${corePaths.map(([p, prio, freq]) => `<url><loc>${o}${escXml(p)}</loc><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`).join('')}</urlset>`;
 }
 
 export function buildLlmsFullTxt(origin) {
@@ -179,7 +178,7 @@ export function buildLlmsFullTxt(origin) {
 - Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
 - Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Short AI Index: ${origin}/llms.txt
-- Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/app
+- Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/
 - RapidAPI Hub: https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
 - Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
 

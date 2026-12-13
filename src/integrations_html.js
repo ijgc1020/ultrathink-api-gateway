@@ -39,9 +39,9 @@ export function renderIntegrationsHtml(origin) {
       </div></section>
       <section id="chrome"><div class="label">Chrome Web Store</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
-        <p>Open the popup on a public page and expand Page signals to inspect headings, metadata and crawler access. Copy a Markdown summary for an editor or export JSON for a workflow. Review the suggested links before publishing an llms.txt file.</p>
-        <p>Install the live extension from the Chrome Web Store, or <a href="/compare">compare two public sites in Studio</a> without installing anything.</p>
-        <a class="install" href="https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj">Install Chrome extension</a>
+        <p>Open a public page and click the extension to check headings, metadata and crawler access. Copy a report to share with an editor, export JSON for a workflow or draft an llms.txt file from the page’s links.</p>
+        <p>Run the page audit without an account or API key. You can also <a href="/compare">compare two sites in Studio</a> from your browser.</p>
+        <a class="install" href="https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj">View in Chrome Web Store</a>
       </div></section>
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>

@@ -33,7 +33,7 @@ const API_LINKS = [
   ['ok', '/.well-known/mcp.json', '/.well-known/mcp.json'],
   ['ok', '/openapi.json', 'OpenAPI 3.1 Spec'],
   ['', '/widget.js', 'Embed /widget.js'],
-  ['', 'https://app.eurocompliancestudio.com/app', 'Shopify GEO &amp; Recall Shield'],
+  ['', 'https://app.eurocompliancestudio.com/', 'Shopify GEO &amp; Recall Shield'],
 ];
 const API_LINKS_HTML = API_LINKS.map(([cls, href, txt]) => `<a class="btn ${cls}" href="${href}" target="_blank" rel="noopener">${txt}</a>`).join('');
 
@@ -153,7 +153,7 @@ ${gapLinks}
 - GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Streamable JSON-RPC 2.0 Remote MCP: \`POST ${origin}/mcp\`
 - Official MCP Registry: \`io.github.ijgc1020/ultrathink-api-gateway\`
-- Shopify App: https://app.eurocompliancestudio.com/app
+- Shopify App: https://app.eurocompliancestudio.com/
 - RapidAPI Hub & Pro Plans: ${RAPIDAPI_PRICING_URL}
 - Apify Store: ${APIFY_URL}
 `;
