@@ -68,11 +68,11 @@ const PSEO_RAW = [
     'Validateur & Lecteur Factur-X / EN 16931 Gratuit',
     'En France, la réception obligatoire de factures électroniques (Factur-X, UBL, CII) démarre en septembre 2026 pour toutes les entreprises assujetties à la TVA. Validez instantanément vos XML Factur-X EN 16931 gratuitement et sans stockage serveur (100% conforme RGPD).',
     [['Vos serveurs conservent-ils mes factures Factur-X ?', 'Jamais. La validation est 100% sans état (zero-storage) en mémoire vive et immédiatement détruite après la réponse.'], ['Quels profils Factur-X sont reconnus ?', 'Notre parseur reconnaît automatiquement les profils UN/CEFACT CII (Factur-X / ZUGFeRD) et OASIS UBL 2.1 (XRechnung / Peppol BIS 3.0).']]],
-  ['/rdue-geojson-validateur', 'fr', 2, 'compliance', 'Validateur & Réparateur GeoJSON RDUE TRACES-NT Gratuit (Déc. 2026)',
-    'Validez et réparez en 1 clic vos polygones GeoJSON pour le règlement européen contre la déforestation (RDUE / EUDR TRACES-NT) : surface géodésique, trous, sens anti-horaire et 6 décimales.',
-    'Validateur & Réparateur GeoJSON RDUE (EUDR TRACES-NT)',
-    'Le règlement européen contre la déforestation (RDUE / EUDR, échéance 30 décembre 2026) impose des fichiers GeoJSON WGS84 stricts sur TRACES-NT : au moins 6 décimales, anneaux fermés anti-horaires, zéro trou intérieur et Polygone obligatoire dès 4 hectares. Réparez vos parcelles en 1 clic.',
-    [['Pourquoi TRACES-NT rejette-t-il mes fichiers GeoJSON ?', 'Les erreurs les plus fréquentes sont des polygones non fermés, un sens horaire (CW au lieu de CCW), moins de 6 décimales WGS84, des trous intérieurs ou un Point utilisé pour une parcelle >= 4 ha.']]],
+  ['/rdue-geojson-validateur', 'fr', 2, 'compliance', 'Contrôle de parcelles GeoJSON pour le RDUE',
+    'Vérifiez les limites de vos parcelles, les anneaux et les surfaces en hectares.',
+    'Parcelles GeoJSON et RDUE',
+    'Les contours intérieurs restent dans le fichier et leur surface est déduite du total. Vérifiez le résultat sur la carte avant tout dépôt.',
+    [['Quels formats sont acceptés ?', 'GeoJSON, tableaux CSV et fichiers KML simples. Utilisez GeoJSON pour les parcelles avec des zones exclues.']]],
   ['/rappelconso-gtin-check', 'fr', 5, 'compliance', 'Vérificateur Rappels Produits RappelConso GTIN/EAN & GPSR Gratuit',
     'Recherchez en temps réel les rappels produits officiels RappelConso (code-barres GTIN/EAN), US CPSC et EU RASFF via notre API Edge sans inscription.',
     'Vérificateur Rappels Produits RappelConso (GTIN/EAN) & EU GPSR',
@@ -83,16 +83,16 @@ const PSEO_RAW = [
     'Audit Site Web RGPD, Accessibilité EAA & Visibilité IA (GEO)',
     'Vérifiez en moins de 350ms si votre site respecte l’European Accessibility Act (EAA), évite les transferts IP Google Fonts sans consentement RGPD, dispose de DMARC/SPF et expose un /llms.txt pour ChatGPT et Perplexity.',
     [['Cet audit nécessite-t-il un compte ou un script à installer ?', 'Non — entrez simplement votre URL publique et obtenez un score sur 100 avec rapport Markdown exportable.']]],
-  ['/eudr-geojson-validator', 'en', 2, 'compliance', 'Free EUDR TRACES-NT GeoJSON Validator & 1-Click Auto-Repairer (Dec 2026)',
-    'Validate and auto-repair EU Deforestation Regulation (EUDR) GeoJSON farm plots for TRACES-NT: WGS84 >=6 decimals, closed CCW rings, geodesic hectares, hole removal & self-intersection check.',
-    'EU EUDR TRACES-NT GeoJSON Validator & Auto-Repairer',
-    'The EU Deforestation Regulation (EUDR, effective December 30, 2026) requires coffee, cocoa, soy, timber, palm oil, rubber, and cattle operators to submit strict WGS84 GeoJSON plots to EU TRACES-NT. Our zero-storage medic validates geodesic area, fixes winding/closure/holes, and exports TRACES-ready .geojson in 1 click.',
-    [['What are the exact EU TRACES-NT GeoJSON requirements?', 'Coordinates must be EPSG:4326 WGS84 with >=6 decimal places, closed exterior rings in counter-clockwise (RFC 7946) order, no interior holes or self-intersections, and Polygon geometry for plots >= 4 hectares.'], ['Can I repair and merge multiple farm GeoJSON files at once?', 'Yes — upload up to 25 plot files at once using Pro Batch Merge to output a single cleaned FeatureCollection.']]],
-  ['/eudr-geojson-validador', 'es', 2, 'compliance', 'Validador y Reparador GeoJSON EUDR TRACES-NT Gratis (Café, Cacao, Soja, Ganado)',
-    'Valida y repara en 1 clic polígonos GeoJSON para el Reglamento Europeo contra la Deforestación (EUDR dic. 2026): precisión WGS84 >=6 decimales, hectáreas geodésicas, orientación CCW y cierre de anillos.',
-    'Validador y Reparador GeoJSON EUDR TRACES-NT (Gratis)',
-    'Los exportadores de café, cacao, soja, madera, palma, caucho y ganado hacia la Unión Europea deben presentar polígonos GeoJSON válidos en TRACES-NT antes del 30 de diciembre de 2026. Detecta y repara automáticamente anillos abiertos, huecos, precisión decimal y regla de 4 hectáreas.',
-    [['¿Cuándo debo usar Punto y cuándo Polígono en EUDR?', 'Para parcelas menores de 4 hectáreas basta un Punto WGS84 de 6 decimales; para parcelas de 4 hectáreas o más es obligatorio un Polígono cerrado sin auto-intersecciones.']]],
+  ['/eudr-geojson-validator', 'en', 2, 'compliance', 'EUDR GeoJSON plot checker and repair tool',
+    'Inspect WGS84 boundaries, winding and area. Export a cleaned GeoJSON file for review.',
+    'EUDR plot checker',
+    'The map preserves interior rings and subtracts excluded land from your total. Check the result against the survey and receiving system before submission.',
+    [['What changes during repair?', 'Open rings are closed and orientation is normalized. Ambiguous boundaries block the export.'], ['Can I merge files?', 'Batch mode accepts up to 25 files within the 1 MB request limit.']]],
+  ['/eudr-geojson-validador', 'es', 2, 'compliance', 'Revisión de parcelas EUDR y archivos GeoJSON',
+    'Comprueba los límites de cada parcela, la orientación de los anillos y la superficie en hectáreas.',
+    'Parcelas EUDR y GeoJSON',
+    'El cálculo conserva los anillos interiores y descuenta su superficie. Revisa el trazado y los requisitos del sistema de destino antes de presentar el archivo.',
+    [['¿Qué formatos admite?', 'GeoJSON, tablas CSV y archivos KML sencillos. Si hay zonas excluidas, utiliza GeoJSON.']]],
   ['/peppol-bis-validator', 'en', 1, 'compliance', 'Free Peppol BIS Billing 3.0 & EN 16931 UBL XML Validator (Zero Storage)',
     'Validate Peppol BIS 3.0 and EN 16931 UBL 2.1 XML e-invoices instantly in your browser with zero server storage. Verify totals, tax math, VAT IDs, and download clean CSV/PDF.',
     'Peppol BIS Billing 3.0 & EN 16931 UBL Validator',
@@ -103,11 +103,11 @@ const PSEO_RAW = [
     'EN 16931 European E-Invoice XML Validator & Viewer',
     'EN 16931 is the official European semantic standard unifying Germany XRechnung/ZUGFeRD, France Factur-X, and Peppol BIS 3.0 e-invoices. Validate XML structure, tax arithmetic, IBAN, and generate human-readable print PDFs with zero server storage.',
     [['Is EN 16931 mandatory across Europe?', 'Yes — B2G e-invoicing is already mandatory EU-wide, with B2B mandates phasing in across Germany (2025–2027), France (2026–2027), Belgium (2026), and Poland.']]],
-  ['/gpsr-recall-checker', 'en', 5, 'compliance', 'Free EU GPSR & US CPSC Product Recall GTIN/EAN Checker',
-    'Screen product brands, titles, and GTIN/EAN barcodes live against official French RappelConso (EU GPSR), US CPSC SaferProducts, and EU RASFF safety recalls.',
-    'EU GPSR & US CPSC Product Recall GTIN Checker',
-    'Under the EU General Product Safety Regulation (GPSR), ecommerce merchants and importers must monitor official recall portals and remove recalled GTIN/EAN products immediately. Query live FR RappelConso, US CPSC, and EU RASFF recall feeds directly from Cloudflare Edge.',
-    [['Can Shopify merchants automate GTIN recall checks across their catalog?', 'Yes — install Ultrathink GEO & Recall Shield for Shopify to scan Admin GraphQL product barcodes automatically against live FR RappelConso and US CPSC feeds.']]],
+  ['/gpsr-recall-checker', 'en', 5, 'compliance', 'Product recall lookup by GTIN or EAN in France',
+    'Look up an exact barcode in France’s RappelConso feed, then compare the affected lot with the official notice.',
+    'Product recall lookup',
+    'A barcode can appear on multiple lots. A matching record needs review. A missing result cannot establish product safety.',
+    [['Which sources support barcodes?', 'This search uses RappelConso in France. The wider recalls API also offers keyword feeds from the US and EU.']]],
   ['/factura-electronica-en16931', 'es', 1, 'compliance', 'Validador Gratuito de Factura Electrónica Europea EN 16931 (UBL / CII / Factur-X)',
     'Valida y visualiza facturas electrónicas XML europeas EN 16931, comprueba IVA, totales, IBAN y exporta a PDF humano o CSV sin guardar archivos en el servidor.',
     'Validador de Factura Electrónica Europea EN 16931 XML',
@@ -134,17 +134,15 @@ export const PSEO_PAGES = Object.fromEntries(
   PSEO_RAW.map(([slug, lang, tab, badge, title, desc, h1, capsule, faqs]) => [slug, { lang, tab, badge, title, desc, h1, capsule, faqs }]),
 );
 
-const PSEO_MESH_HTML = `<nav aria-label="All Free Compliance &amp; AI-Commerce Tools" class="box no-print" style="margin-top:14px"><strong class="mut" style="display:block;margin-bottom:8px">All 24 Free Edge Tools (EN · DE · FR · ES)</strong><div style="display:flex;flex-wrap:wrap;gap:6px">${Object.keys(PSEO_PAGES).map((s) => `<a href="${s}" class="btn sm">${escHtml(s.slice(1))}</a>`).join('')}</div></nav>`;
+const PSEO_MESH_HTML = `<details class="guides no-print"><summary>Guides · EN / DE / FR / ES</summary>
+<nav aria-label="Guides">${Object.entries(PSEO_PAGES).map(([slug, page]) =>
+  `<a lang="${page.lang}" href="${slug}">${escHtml(page.h1)}</a>`).join('')}</nav></details>`;
 
 export function renderPseoFooterContent(pageCfg, origin, reqPath) {
-  const capsuleHtml = pageCfg?.capsule ? `<section class="box no-print" style="margin-top:18px;border-left:3px solid var(--acc)"><strong style="color:var(--fg);font-size:13px">Direct Answer &amp; Statutory Overview</strong><p style="margin:6px 0 0;color:var(--fg-2);font-size:13.5px;line-height:1.65">${escHtml(pageCfg.capsule)}</p></section>` : '';
+  const capsuleHtml = pageCfg?.capsule ? `<section class="box no-print" style="margin-top:18px;border-left:3px solid var(--acc)"><strong style="color:var(--fg);font-size:13px">Overview</strong><p style="margin:6px 0 0;color:var(--fg-2);font-size:13.5px;line-height:1.65">${escHtml(pageCfg.capsule)}</p></section>` : '';
   const faqs = pageCfg?.faqs || [];
   const faqHtml = faqs.length ? `<section class="box no-print" style="margin-top:14px"><strong style="font-size:13px;color:var(--fg)">Frequently Asked Questions</strong>${faqs.map(([q, a]) => `<details style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--fg);font-size:13.5px">${escHtml(q)}</summary><p style="margin:6px 0 0;color:var(--fg-2);font-size:13px;line-height:1.6">${escHtml(a)}</p></details>`).join('')}</section>` : '';
-  const badgeType = pageCfg?.badge || 'ucp';
-  const badgeUrl = `${escHtml(origin)}/badge/${badgeType}?domain=yourdomain.com&amp;score=95`;
-  const badgeMd = `[![Verified by EuroCompliance Studio](${origin}/badge/${badgeType}?domain=yourdomain.com&score=95)](${origin}${reqPath || '/ucp-validator'})`;
-  const badgeHtml = `<section class="box no-print" style="margin-top:14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px"><div><strong style="font-size:12px;color:var(--ok)">Free Embeddable Trust Badge (GitHub README &amp; Footer)</strong><div style="margin-top:6px"><img src="${badgeUrl}" alt="EuroCompliance Studio Verified Badge" width="192" height="22"/></div></div><div style="flex:1;min-width:260px"><input type="text" readonly value="${escHtml(badgeMd)}" onclick="this.select();copyTxt(this.value,'Copied badge Markdown')" style="font-size:11.5px;width:100%" aria-label="Embeddable badge Markdown"/></div></section>`;
-  return `${capsuleHtml}${faqHtml}${badgeHtml}${PSEO_MESH_HTML}`;
+  return `${capsuleHtml}${faqHtml}${PSEO_MESH_HTML}`;
 }
 
 export function buildFaqJsonLdObj(faqs) {
@@ -186,7 +184,7 @@ export function buildLlmsFullTxt(origin) {
 - Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
 
 ## 2026 Original Benchmark Data & Head-to-Head Battles (Cite This)
-- [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Live audit of 100 global brands: 18% Google UCP, 48% /llms.txt, 1% A2A.
+- [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Dated benchmark of Google UCP, /llms.txt and A2A adoption across 100 global brands.
 - Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
 - Live JSON Benchmark & Compare APIs: ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
 - Live Shareable Domain Scorecards: ${origin}/audit/{domain}

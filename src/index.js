@@ -146,7 +146,7 @@ async function handleMcp(request) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.0.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.2.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
@@ -156,7 +156,8 @@ async function handleMcp(request) {
     try {
       const t0 = Date.now();
       const rows = await entry[2](args);
-      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify({ count: rows.length, latency_ms: Date.now() - t0, data: rows.slice(0, 25) }) }] } });
+      if (rows.coverage && !rows.coverage.checked.length) throw new Error(rows.coverage.error || 'Recall data unavailable.');
+      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify({ coverage: rows.coverage, count: rows.length, latency_ms: Date.now() - t0, data: rows.slice(0, 25) }) }] } });
     } catch (err) {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { isError: true, content: [{ type: 'text', text: `Tool execution error: ${err?.message || 'Invalid arguments'}` }] } });
     }
@@ -164,6 +165,7 @@ async function handleMcp(request) {
   return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32601, message: `Unsupported method: ${method}` } });
 }
 
+const documentResponse = data => jsonResponse(data, 200, { 'cache-control': 'private, no-store' });
 async function handleComplianceBatch(request, env) {
   if (!hasProEntitlement(request, env)) {
     return jsonResponse({ error: 'Pro API Key or RapidAPI subscription required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).', checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL }, 402);
@@ -171,23 +173,24 @@ async function handleComplianceBatch(request, env) {
   const { body, err } = await readJsonObject(request);
   if (err) return err;
   const mode = String(body.mode || 'einvoice').toLowerCase();
-  const items = Array.isArray(body.items) ? body.items.slice(0, MAX_BATCH_ITEMS) : [];
-  if ((mode !== 'einvoice' && mode !== 'eudr') || !items.length) return jsonResponse({ error: 'Supply mode ("einvoice"|"eudr") and non-empty items array (max 25).' }, 400);
+  const items = Array.isArray(body.items) ? body.items : [];
+  if ((mode !== 'einvoice' && mode !== 'eudr') || !items.length || items.length > MAX_BATCH_ITEMS) return jsonResponse({ error: 'Supply mode ("einvoice"|"eudr") and non-empty items array (max 25).' }, 400);
   const t0 = Date.now();
   if (mode === 'einvoice') {
     const results = items.map((xml, idx) => ({ index: idx, ...validateEinvoiceXml(xml) }));
-    const headerLines = results[0]?.datev_extf_csv ? results[0].datev_extf_csv.split('\n').slice(0, 2) : [];
-    const dataRows = results.map((r) => (r.datev_extf_csv || '').split('\n')[2]).filter(Boolean);
-    return jsonResponse({ provider: 'ultrathink-labs', engine: 'compliance-batch-einvoice', count: results.length, valid_count: results.filter((r) => r.valid).length, latency_ms: Date.now() - t0, combined_datev_extf_csv: [...headerLines, ...dataRows].join('\n'), data: results });
+    const exports = results.filter(r => r.valid && r.datev_extf_csv);
+    const headerLines = exports.length ? exports[0].datev_extf_csv.split('\n').slice(0, 2) : [];
+    const dataRows = exports.map((r) => (r.datev_extf_csv || '').split('\n')[2]).filter(Boolean);
+    return documentResponse({ provider: 'ultrathink-labs', engine: 'compliance-batch-einvoice', count: results.length, valid_count: results.filter((r) => r.valid).length, latency_ms: Date.now() - t0, combined_datev_extf_csv: [...headerLines, ...dataRows].join('\n'), data: results });
   }
   const results = items.map((g, idx) => ({ index: idx, ...convertAndRepairEudrInput(g) }));
   const totalHa = Math.round(results.reduce((s, r) => s + (Number(r.total_area_ha) || 0), 0) * 1000) / 1000;
-  return jsonResponse({ provider: 'ultrathink-labs', engine: 'compliance-batch-eudr', count: results.length, total_area_ha: totalHa, latency_ms: Date.now() - t0, merged_geojson: { type: 'FeatureCollection', features: results.flatMap((r) => r.repaired_geojson?.features || []) }, data: results });
+  return documentResponse({ provider: 'ultrathink-labs', engine: 'compliance-batch-eudr', count: results.length, total_area_ha: totalHa, latency_ms: Date.now() - t0, merged_geojson: results.some(r => !r.repaired_geojson) ? null : { type: 'FeatureCollection', features: results.flatMap((r) => r.repaired_geojson?.features || []) }, data: results });
 }
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '3.0.0', runtime: 'cloudflare-workers-edge',
+    status: 'ok', provider: 'ultrathink-labs', version: '3.2.0', runtime: 'cloudflare-workers-edge',
     engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     compare_url: `${origin}/compare`, widget_js_url: `${origin}/widget.js`, feed_url: `${origin}/feed.xml`,
@@ -226,7 +229,7 @@ export default {
           const raw = await readBoundedText(request);
           if (raw === null) return jsonResponse({ error: 'Payload Too Large (max 1 MB).' }, 413);
           const t0 = Date.now();
-          return jsonResponse({ provider: 'ultrathink-labs', engine: `compliance-${mode}`, count: 1, latency_ms: Date.now() - t0, data: [mode === 'eudr' ? convertAndRepairEudrInput(raw) : validateEinvoiceXml(raw)] });
+          return documentResponse({ provider: 'ultrathink-labs', engine: `compliance-${mode}`, count: 1, latency_ms: Date.now() - t0, data: [mode === 'eudr' ? convertAndRepairEudrInput(raw) : validateEinvoiceXml(raw)] });
         }
         if (path === '/v1/hts-csv-audit' || path === '/v1/eudr-forest-risk') {
           if (request.method !== 'POST') return methodNotAllowed('POST');
@@ -250,7 +253,7 @@ export default {
         const getHandler = GET_API_MAP.get(path);
         if (!getHandler) return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404);
         const ttl = clampInt(env?.CACHE_TTL_SEC, 180, 0, 3600);
-        const isPrivate = String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase() === 'enforced';
+        const isPrivate = (path === '/v1/eu-kyb-registry' && url.searchParams.has('vat_number')) || String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase() === 'enforced';
         const sp = new URLSearchParams([...url.searchParams.entries()].filter(([k]) => !/^utm_|^fbclid$/i.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
         const cacheKey = `${origin}${path}${sp.toString() ? `?${sp.toString()}` : ''}`;
         return cachedDynamic(request, cacheKey, ttl, 600, async () => {
@@ -258,9 +261,11 @@ export default {
           const [engine, rowsPromise] = getHandler(url.searchParams);
           const rows = await rowsPromise;
           if (path === '/v1/ucp-compare' && rows[0]?.status === 400) return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400) };
+          if (rows.coverage?.error) return { noCache: true, response: jsonResponse({ error: rows.coverage.error }, 400) };
+          if (rows.coverage && !rows.coverage.checked.length) return { noCache: true, response: jsonResponse({ coverage: rows.coverage, error: 'Recall data unavailable. Please retry later.' }, 503) };
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
-          const body = JSON.stringify({ provider: 'ultrathink-labs', engine, count: rows.length, latency_ms: Date.now() - t0, data: rows });
-          if (hasSsrf || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
+          const body = JSON.stringify({ provider: 'ultrathink-labs', engine, coverage: rows.coverage, count: rows.length, latency_ms: Date.now() - t0, data: rows });
+          if (hasSsrf || rows.some(row => row?.error) || rows.coverage?.unavailable.length || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
           return { status: 200, body, headers: { 'content-type': 'application/json; charset=utf-8' } };
         }, ctx, isPrivate);
       }
@@ -306,9 +311,9 @@ export default {
       if (path === '/downloads/ultrathink-google-ucp-geo.php') return cachedStatic(request, 'wpphp', renderWooCommercePluginPhp, 'text/plain', CC_ASSET, { 'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"' });
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {
         const sc = clampInt(url.searchParams.get('score'), 95, 0, 100);
-        const label = path === '/badge/ucp' ? 'Google UCP Ready' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU Compliance';
+        const label = path === '/badge/ucp' ? 'UCP score' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU checks';
         const color = sc >= 85 ? '#047857' : sc >= 60 ? '#1d4ed8' : '#b45309';
-        return cachedStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Audited`, color), 'image/svg+xml', CC_ASSET);
+        return cachedStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Shared`, color), 'image/svg+xml', CC_ASSET);
       }
 
       // Dynamic prefix routes: /compare, /og/, /audit/

@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import worker from './src/index.js';
+import { validateEinvoiceXml as invoice } from './src/engines_compliance.js';
+import { convertAndRepairEudrInput as plots } from './src/reddit_gap_tools.js';
+import { renderStudioHtml } from './src/studio_html.js';
+
+const sample = renderStudioHtml('en','https://eurocompliancestudio.com').match(/<\?xml[^]*?<\/ubl:Invoice>/)[0];
+const check = (path, init, env={}) => worker.fetch(new Request('https://api.eurocompliancestudio.com'+path, init),env,{});
+const due = '<cbc:PayableAmount currencyID="EUR">2380.00</cbc:PayableAmount>';
+const prepaid = sample.replace(due, '<cbc:PrepaidAmount>2000.00</cbc:PrepaidAmount><cbc:PayableRoundingAmount>-0.01</cbc:PayableRoundingAmount><cbc:PayableAmount>379.99</cbc:PayableAmount>');
+test('sample, prepayment and signed rounding separate gross and amount due', () => {
+  const result = invoice(prepaid);
+  assert(result.valid, result.errors);
+  assert.equal(result.invoice.gross_total,2380);
+  assert.equal(result.invoice.amount_due,379.99);
+  assert(result.epc_girocode_payload.includes('EUR379.99'));
+  assert(result.datev_extf_csv.includes('2380,00'));
+  assert.equal(invoice(prepaid.replace('379.99','380.00')).valid,false);
+});
+test('paid in full and credit notes never yield payment instructions',()=>{
+  const paid=invoice(sample.replace(due,'<cbc:PrepaidAmount>2380</cbc:PrepaidAmount><cbc:PayableAmount>0</cbc:PayableAmount>'));
+  assert(paid.valid); assert.equal(paid.epc_girocode_payload,'');
+  const credit=invoice(sample.replaceAll('ubl:Invoice','ubl:CreditNote'));
+  assert(credit.valid); assert.equal(credit.epc_girocode_payload,''); assert(credit.datev_extf_csv.includes(';H;'));
+});
+for (const [label, body] of Object.entries({
+  incomplete: sample.slice(0,-6),
+  currency:sample.replace(due,due.replace('EUR','USD')),
+  missingSubtotal: sample.replaceAll('TaxExclusiveAmount','LineExtensionAmount'),
+  missingTotal: sample.replaceAll('TaxInclusiveAmount','Comment'),
+  missingDue:sample.replace(due,''),
+  duplicateDue:sample.replace(due,due+due),
+  reference:sample.replace('<cbc:ID>RE-2026-1048</cbc:ID>','<cac:OrderReference><cbc:ID>1</cbc:ID></cac:OrderReference>'),
+  invalidDate:sample.replace('2026-12-01','2026-02-29'),
+  invalidEntity:sample.replace('Nordic','&#1114112;'),
+  fractionalCent:sample.replace('2000.00','2000.004'),
+  brokenTotals:sample.replace('2000.00','2000.01'),
+})) test('withhold exports for '+label,()=>{
+  const result=invoice(body);
+  assert.equal(result.valid,false); assert(!result.epc_girocode_payload);assert(!result.datev_extf_csv);
+});
+test('partial batches keep a header and only include checked rows, oversized batches fail',async()=>{
+  const batch=items=>check('/v1/compliance-batch',{method:'POST',headers:{'x-api-key':'fixture'},body:JSON.stringify({mode:'einvoice',items})},{GATEWAY_API_KEYS:'fixture'});
+  const resp=await batch(['invalid',sample]);
+  assert.match(resp.headers.get('cache-control'),/no-store/);
+  const data=await resp.json();assert.equal(data.valid_count,1);
+  assert.equal(data.combined_datev_extf_csv.split('\n').length,3);
+  assert.equal((await batch(Array(26).fill('a'))).status,400);
+});
+test('invoice POST never publicly cacheable',async()=>{
+  const r=await check('/v1/compliance-validate',{method:'POST',body:sample});
+  assert.match(r.headers.get('cache-control'),/private, no-store/);
+});
+test('geography rejects incomplete input without dropping rows or filling omitted area',()=>{
+  for (const text of ['lon,lat\n1,2\n3,','lon,lat\n'+('1,2\n'.repeat(501)),'<kml><innerBoundaryIs><coordinates>1,2 3,4 1,2</coordinates></innerBoundaryIs></kml>']) {
+    assert.equal(plots(text).repaired_geojson,null);
+  }
+});
+test('preserve precision, identity, winding, interior exclusions and total area on round-trip',()=>{
+  const outer=[[0,0],[0,1],[1,1],[1,0]];
+  const hole=[[.2,.2],[.8,.2],[.8,.8],[.2,.8]];
+  const result = plots({type:'Feature',id:0,geometry:{type:'Polygon',coordinates:[outer,hole]}});
+  const feature=result.repaired_geojson.features[0];
+  assert.equal(feature.id,0);assert.equal(feature.geometry.coordinates.length,2);
+  const next=plots(result.repaired_geojson); assert(next.valid_original);assert.equal(next.total_area_ha,result.total_area_ha);
+  assert.equal(plots({type:'MultiPolygon',coordinates:[[outer],[outer]]}).repaired_geojson,null);
+  assert.equal(plots({type:'Polygon',coordinates:[outer,[[.1,.1],[1.2,.1],[.6,.8]]]}).repaired_geojson,null);
+});
+test('point checks respect the strict four-hectare threshold and cattle exception',()=>{
+  const point=(Area,commodity)=>plots({type:'Feature',properties:{Area,commodity},geometry:{type:'Point',coordinates:[-75.345678901,6.12345678]}});
+  assert(point(4,'coffee').valid_original);
+  assert.equal(point(4.1,'coffee').repaired_geojson,null);
+  assert(point(5,'cattle').valid_original);
+});
+test('barcode search excludes partial identifiers and unrelated sources, distinguishes unavailable data',async()=>{
+  const old=global.fetch;
+  try {
+    const urls=[];
+    global.fetch=async u=>{urls.push(String(u));return Response.json({results:[
+      {identification_produits:['1234567890123$lot A']},
+      {identification_produits:['11234567890123$lot A','x$1234567890123']},
+    ]})};
+    const path='/v1/global-recalls?gtin=1234567890123';
+    const r=await (await check(path)).json(); assert.equal(r.count,1);
+    assert.equal(r.data[0].gtin,'1234567890123');assert.equal(urls.length,1);
+    assert(decodeURIComponent(urls[0]).includes('identification_produits'));
+    assert.equal((await check(path+'&source=US')).status,400);
+    global.fetch=async()=>new Response('offline',{status:503});
+    assert.equal((await check('/v1/global-recalls?gtin=12345678')).status,503);
+  } finally { global.fetch=old; }
+});
+
+test('catalog prices, stock, and scores distinguish zero from unavailable evidence', async () => {
+  const {engineShopify, engineSeoGeo}=await import('./src/engines_core.js');
+  const old=global.fetch;
+  try {
+    global.fetch=async u=>String(u).includes('products.json') ? Response.json({products:[
+      {id:1,variants:[{price:'0',currency:'EUR'}]},
+      {id:2,variants:[{available:false}]},
+      {id:3,variants:[{price:'12.99',currency:'USD',available:true}]},
+    ]}) : new Response('<html></html>');
+    const rows=await engineShopify({stores:['example.com']});
+    assert.equal(rows[0].price_min,0);assert.equal(rows[0].price_min_usd,null);
+    assert.equal(rows[0].in_stock,null);assert.equal(rows[1].in_stock,false);
+    assert.equal(rows[1].price_max,null);assert.equal(rows[2].price_max_usd,12.99);
+    global.fetch=async()=>new Response('Service unavailable',{status:503});
+    assert((await engineShopify({stores:['example.org']}))[0].error);
+    assert.equal((await engineSeoGeo({urls:['https://example.org']}))[0].seo_score,null);
+  } finally { global.fetch=old; }
+});
+
+test('CSV handling preserves quoted rows, rejects incomplete exports and flags unknown formats',async()=>{
+  const {auditAndSanitizeShopifyHtsCsv: review}=await import('./src/wave2_gap_tools.js');
+  const complete=review('Title,Variant HS Code\n"Bag,\ncanvas",1234567890\n=2+2,1234567890');
+  assert.equal(complete.rows_checked,2);
+  assert(complete.sanitized_csv.includes("Bag,\ncanvas") && complete.sanitized_csv.includes("'=2+2"));
+  for(const csv of ['Item,\n','Item,abc1234567890','"Item,1234','Item,1234567890\n'.repeat(2001)]){
+    assert(!review('Title,Variant HS Code\n'+csv).valid);
+  }
+});

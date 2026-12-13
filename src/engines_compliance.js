@@ -8,11 +8,11 @@ const EUDR_POLYGON_THRESHOLD_HA = 4.0;
 const EUDR_MIN_DECIMALS = 6;
 const MAX_EUDR_VERTICES = 10_000;
 const MAX_EPC_AMOUNT_EUR = 999_999_999.99;
-const ARITHMETIC_TOLERANCE = 0.05;
+const cents = value => Math.round(value * 100);
 const RAD_PER_DEG = Math.PI / 180;
 const IBAN_RE = /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/;
 const BIC_RE = /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/;
-const UBL_HEADER_CUT_RE = /<(?:[a-z0-9_-]+:)?(?:accountingsupplierparty|accountingcustomerparty|paymentmeans|invoiceline|creditnoteline)[\s>]/;
+const UBL_HEADER_CUT_RE = /<(?:[a-z0-9_-]+:)?(?:orderreference|billingreference|additionaldocumentreference|contractdocumentreference|accountingsupplierparty|accountingcustomerparty|paymentmeans|invoiceline|creditnoteline)[\s>]/;
 const SITE_TIMEOUT_MS = 5000;
 const TRACKERS = [
   ['Google Analytics / GTM', /googletagmanager\.com|google-analytics\.com/i],
@@ -22,6 +22,8 @@ const TRACKERS = [
 ];
 
 const stripXmlComments = (xml) => String(xml || '').replace(/<!--[\s\S]*?-->/g, '');
+const validXmlCode = n => n === 9 || n === 10 || n === 13 ||
+  (n >= 32 && n <= 0xd7ff) || (n >= 0xe000 && n <= 0xfffd) || (n >= 0x10000 && n <= 0x10ffff);
 const decodeXmlEntities = (str) =>
   String(str || '')
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
@@ -134,20 +136,63 @@ function parseStrictAmount(raw) {
   const s = String(raw || '').trim();
   if (!s) return { present: false, value: NaN, badFormat: false };
   if (!/^-?\d+(?:\.\d+)?$/.test(s)) return { present: true, value: NaN, badFormat: true };
-  return { present: true, value: Number(s), badFormat: false };
+  const value = Number(s);
+  return { present: true, value, badFormat: !Number.isSafeInteger(cents(value)) || /\.\d{2}\d*[1-9]/.test(s) };
+}
+
+// Structural preflight. This deliberately does not claim full schema validation.
+function invoiceRoot(xml) {
+  const stack = [];
+  let directIdCount = 0;
+  let root = '', cursor = 0;
+  while (cursor < xml.length) {
+    const start = xml.indexOf('<', cursor);
+    if (!stack.length && xml.slice(cursor, start < 0 ? xml.length : start).trim()) return '';
+    if (start < 0) break;
+    const end = findTagEnd(xml, start + 1);
+    if (end < 0) return '';
+    const token = xml.slice(start + 1, end);
+    cursor = end + 1;
+    if (!root && /^\?xml\s.*\?$/s.test(token)) continue;
+    const name = /^\/?([\w.:-]+)(?=[\s/]|$)/.exec(token)?.[1];
+    if (!name || token.includes('<')) return '';
+    if (token.startsWith('/')) {
+      if (stack.pop() !== name || token.trimEnd() !== '/' + name) return '';
+    } else {
+      if (!stack.length && root) return '';
+      if (!root) root = name.split(':').pop().toLowerCase();
+      if (stack.length === 1 && name.split(':').pop() === 'ID') directIdCount++;
+      if (stack.length >= 128) return '';
+      if (!token.endsWith('/')) stack.push(name);
+    }
+  }
+  return stack.length || (root !== 'crossindustryinvoice' && directIdCount !== 1) ? '' : root;
+}
+
+function isCalendarDate(text) {
+  const iso = text.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+  const value = new Date(iso + 'T00:00:00Z');
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && Number.isFinite(+value) && value.toISOString().startsWith(iso);
+
 }
 const formatDatevDdMm = (iso) => { const c = String(iso || '').replace(/\D/g, ''); return c.length === 8 ? `${c.slice(6, 8)}${c.slice(4, 6)}` : '0101'; };
 
 /** 20A. Deterministic EN 16931 E-Invoice Validator (XRechnung 3.0.2 / ZUGFeRD / Factur-X / Peppol BIS 3.0). */
 export function validateEinvoiceXml(xmlRaw) {
-  const xml = stripXmlComments(String(xmlRaw || '').trim());
+  const xml = stripXmlComments(String(xmlRaw || '').trim()).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t) => t.replaceAll('&', '&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'));
   if (!xml || !xml.startsWith('<')) return { valid: false, syntax: 'UNKNOWN', errors: ['Input is not valid XML'], warnings: [], invoice: null };
+  for (const [, ref] of xml.matchAll(/&#(x[\da-f]+|\d+);/gi)) {
+    if (!validXmlCode(Number(/^x/i.test(ref) ? '0'+ref : ref))) {
+      return { valid:false, syntax:'UNKNOWN', errors:['Invalid XML character reference.'], warnings:[], invoice:null };
+    }
+  }
   const doc = slicePair(xml);
-  const isUbl = /<(?:[a-z0-9_-]+:)?(invoice|creditnote)\b/.test(doc.lower);
-  const isCii = /<(?:[a-z0-9_-]+:)?crossindustryinvoice\b/.test(doc.lower);
+  const root = invoiceRoot(xml);
+  const isUbl = root === 'invoice' || root === 'creditnote';
+  const isCii = root === 'crossindustryinvoice';
   const syntax = isUbl ? 'UBL_2.1' : isCii ? 'CII_D16B' : 'UNKNOWN';
   const errors = [], warnings = [];
-  if (syntax === 'UNKNOWN') errors.push('EN16931-SYNTAX: Root element must be UBL Invoice/CreditNote or CII CrossIndustryInvoice.');
+  if (syntax === 'UNKNOWN') errors.push('EN16931-SYNTAX: Check XML structure. Expected one complete UBL Invoice, CreditNote or CII CrossIndustryInvoice.');
 
   const headerScope = isCii ? extractBlock(doc, ['ExchangedDocument']) : (() => {
     const cut = doc.lower.search(UBL_HEADER_CUT_RE);
@@ -173,12 +218,31 @@ export function validateEinvoiceXml(xmlRaw) {
 
   const totals = extractBlock(settlement, ['LegalMonetaryTotal', 'SpecifiedTradeSettlementHeaderMonetarySummation']);
   const taxHeader = isCii ? totals : extractBlock(doc, ['TaxTotal']);
-  const netP = parseStrictAmount(extractTag(totals, ['TaxExclusiveAmount', 'TaxBasisTotalAmount', 'LineExtensionAmount']));
+  const netP = parseStrictAmount(extractTag(totals, ['TaxExclusiveAmount', 'TaxBasisTotalAmount']));
   const taxP = parseStrictAmount(extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']));
-  const grossP = parseStrictAmount(extractTag(totals, ['PayableAmount', 'GrandTotalAmount', 'TaxInclusiveAmount', 'DuePayableAmount']));
-  const netTotal = netP.present ? netP.value : 0;
+  const grossP = parseStrictAmount(extractTag(totals, ['TaxInclusiveAmount', 'GrandTotalAmount']));
+  const payableP = parseStrictAmount(extractTag(totals, ['PayableAmount', 'DuePayableAmount']));
+  const prepaidP = parseStrictAmount(extractTag(totals, ['PrepaidAmount', 'TotalPrepaidAmount']));
+  const roundingP = parseStrictAmount(extractTag(totals, ['PayableRoundingAmount', 'RoundingAmount']));
+  const netTotal = netP.value;
   const taxTotal = taxP.present ? taxP.value : 0;
-  const grossTotal = grossP.present ? grossP.value : NaN;
+  const prepaid = prepaidP.present ? prepaidP.value : 0;
+  const rounding = roundingP.present ? roundingP.value : 0;
+  const grossTotal = grossP.value;
+  const expectedDue = cents(grossTotal) - cents(prepaid) + cents(rounding);
+  const amountDue = payableP.value;
+  const moneyFields = new Set();
+  for (const [, name] of totals.xml.matchAll(/<(?:[\w.-]+:)?(TaxExclusiveAmount|TaxInclusiveAmount|PayableAmount|GrandTotalAmount|DuePayableAmount|TotalPrepaidAmount|TaxBasisTotalAmount|PrepaidAmount|PayableRoundingAmount|RoundingAmount)(?=[\s/>])/gi)) {
+    const field = name.toLowerCase();
+    if (moneyFields.has(field)) { errors.push('TOTALS: Duplicate monetary total.'); break; }
+    moneyFields.add(field);
+  }
+  const currencies = [...totals.xml.matchAll(/\bcurrencyID\s*=\s*["']([^'"]*)["']/gi)];
+  if (currencies.some(([, code]) => code !== currency)) {
+    errors.push('CURRENCY: Inconsistent currency in invoice totals. Review the amounts before exporting.');
+  }
+  if (!taxP.present) warnings.push('No tax total supplied. Calculations assume zero tax.');
+  const creditNote = root === 'creditnote' || (isCii && extractTag(headerScope, ['TypeCode']) === '381');
 
   const payeeAcct = extractBlock(settlement, ['PayeeFinancialAccount', 'PayeePartyCreditorFinancialAccount']);
   const rawIban = extractTag(payeeAcct, ['IBANID', 'ID']).replace(/\s+/g, '').toUpperCase();
@@ -191,14 +255,16 @@ export function validateEinvoiceXml(xmlRaw) {
   const isFacturX = /factur-x|zugferd|en16931/i.test(customizationId);
   const errRules = [
     [!invoiceNumber, 'BR-02: Missing mandatory Invoice Number (BT-1).'],
-    [!issueDate, 'BR-03: Missing mandatory Issue Date (BT-2).'],
+    [!isCalendarDate(issueDate), 'BR-03: Missing or invalid Issue Date (BT-2).'],
     [!/^[A-Z]{3}$/.test(currency), 'BR-05: Missing or invalid ISO-4217 DocumentCurrencyCode (BT-5).'],
     [!sellerName, 'BR-06: Missing mandatory Seller Name (BT-27).'],
     [!buyerName, 'BR-07: Missing mandatory Buyer Name (BT-44).'],
-    [netP.badFormat || taxP.badFormat || grossP.badFormat, 'BR-NUM: Invalid numeric amount syntax (EN 16931 requires dot-decimal numbers).'],
-    [!Number.isFinite(grossTotal) || grossTotal <= 0, 'BR-14: Payable / Grand Total amount (BT-112/115) must be a finite positive number.'],
-    [!netP.present && Number.isFinite(grossTotal) && grossTotal > 0, 'BR-13: Missing mandatory Net / TaxExclusiveAmount (BT-109).'],
-    [netP.present && Number.isFinite(netTotal) && Number.isFinite(taxTotal) && Number.isFinite(grossTotal) && Math.abs(netTotal + taxTotal - grossTotal) > ARITHMETIC_TOLERANCE, `BR-CO-15: Arithmetic mismatch — Net (${netTotal}) + Tax (${taxTotal}) != Gross (${grossTotal}).`],
+    [[netP, taxP, grossP, payableP, prepaidP, roundingP].some(p => p.badFormat), 'BR-NUM: Invalid numeric amount syntax (EN 16931 requires dot-decimal numbers).'],
+    [!Number.isFinite(grossTotal) || grossTotal < 0, 'BR-14: Missing or unsupported invoice total. This preview supports non-negative totals.'],
+    [!Number.isFinite(amountDue), 'BR-15: Missing or invalid amount due (BT-115).'],
+    [!netP.present, 'BR-13: Missing mandatory Net / TaxExclusiveAmount (BT-109).'],
+    [netP.present && Number.isFinite(netTotal) && Number.isFinite(taxTotal) && Number.isFinite(grossTotal) && cents(netTotal) + cents(taxTotal) !== cents(grossTotal), `BR-CO-15: Arithmetic mismatch — Net (${netTotal}) + Tax (${taxTotal}) != Gross (${grossTotal}).`],
+    [payableP.present && cents(amountDue) !== expectedDue, 'BR-CO-16: Amount due must equal gross less prepayment plus rounding.'],
     [isXRechnung && !buyerReference, 'BR-DE-15: XRechnung requires BuyerReference / Leitweg-ID (BT-10).'],
   ];
   for (const [cond, msg] of errRules) if (cond) errors.push(msg);
@@ -208,11 +274,12 @@ export function validateEinvoiceXml(xmlRaw) {
   if (iban && !isValidIbanMod97(iban)) warnings.push('BR-IBAN-MOD97: Payee IBAN failed ISO 7064 Mod-97 checksum.');
   if (!customizationId) warnings.push('BR-01: Specification identifier (BT-24 CustomizationID) missing.');
 
-  const epc = iban && currency === 'EUR' && Number.isFinite(grossTotal) && grossTotal > 0 && grossTotal <= MAX_EPC_AMOUNT_EUR
-    ? ['BCD', '002', '1', 'SCT', bic, (sellerName || 'Vendor').slice(0, 70), iban, `EUR${grossTotal.toFixed(2)}`, '', '', invoiceNumber.slice(0, 140)].join('\n')
+  const epc = !errors.length && !creditNote && payableP.present && iban && isValidIbanMod97(iban) &&
+    currency === 'EUR' && amountDue > 0 && amountDue <= MAX_EPC_AMOUNT_EUR
+    ? ['BCD', '002', '1', 'SCT', bic, (sellerName || 'Vendor').slice(0, 70), iban, `EUR${amountDue.toFixed(2)}`, '', '', invoiceNumber.slice(0, 140)].join('\n')
     : '';
   const datevRow = [
-    Number.isFinite(grossTotal) ? grossTotal.toFixed(2).replace('.', ',') : '0,00', 'S',
+    Number.isFinite(grossTotal) ? grossTotal.toFixed(2).replace('.', ',') : '0,00', creditNote ? 'H' : 'S',
     csvSafeCell(/^[A-Z]{3}$/.test(currency) ? currency : 'EUR', 3), '4400', '70000',
     formatDatevDdMm(issueDate), csvSafeCell(invoiceNumber, 36), csvSafeCell(sellerName || 'E-Rechnung', 40),
   ].join(';');
@@ -225,10 +292,12 @@ export function validateEinvoiceXml(xmlRaw) {
       invoice_number: invoiceNumber, issue_date: issueDate, due_date: dueDate, currency, buyer_reference: buyerReference,
       seller_name: sellerName, seller_vat: sellerVat, seller_country: sellerCountry, buyer_name: buyerName, buyer_country: buyerCountry,
       net_total: Number.isFinite(netTotal) ? netTotal : null, tax_total: Number.isFinite(taxTotal) ? taxTotal : null,
+      amount_due: Number.isFinite(amountDue) ? amountDue : null,
+      prepaid_amount: prepaid, rounding_amount: rounding, credit_note: creditNote,
       gross_total: Number.isFinite(grossTotal) ? grossTotal : null, iban, bic,
     },
     epc_girocode_payload: epc,
-    datev_extf_csv: `"EXTF";700;21;"Buchungsstapel";13;;"";"RE";"";;;;;;;;"EUR"\nUmsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);Belegdatum;Belegfeld 1;Buchungstext\n${datevRow}`,
+    datev_extf_csv: errors.length ? '' : `"EXTF";700;21;"Buchungsstapel";13;;"";"RE";"";;;;;;;;"EUR"\nUmsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);Belegdatum;Belegfeld 1;Buchungstext\n${datevRow}`,
   };
 }
 
@@ -287,38 +356,104 @@ function repairRing(rawRing) {
   const clean = [];
   for (const pt of rawRing) {
     if (!isValidLonLat(pt)) continue;
-    const lon = Number(pt[0].toFixed(EUDR_MIN_DECIMALS)), lat = Number(pt[1].toFixed(EUDR_MIN_DECIMALS));
+    const [lon, lat] = pt;
     const prev = clean[clean.length - 1];
-    if (!prev || prev[0] !== lon || prev[1] !== lat) clean.push([lon, lat]);
+    if (!prev || prev[0] !== lon || prev[1] !== lat) clean.push([...pt]);
   }
   if (clean.length >= 3) {
     const [f, l] = [clean[0], clean[clean.length - 1]];
-    if (f[0] !== l[0] || f[1] !== l[1]) clean.push([f[0], f[1]]);
+    if (f[0] !== l[0] || f[1] !== l[1]) clean.push([...f]);
     if (ringSignedAreaRad(clean) < 0) clean.reverse();
   }
   return clean;
 }
 
-function validatePolygonItem(poly, errs, warns, fixes) {
-  if (!Array.isArray(poly) || !poly.length || !Array.isArray(poly[0])) { errs.push('TRACES-EMPTY: Empty or malformed polygon coordinates.'); return { fixedOuter: [], areaHa: 0 }; }
-  if (poly.length > 1) { errs.push(`TRACES-HOLES: Polygon has ${poly.length - 1} interior hole(s) — EU TRACES rejects doughnut polygons.`); fixes.push(`Stripped ${poly.length - 1} interior hole ring(s)`); }
-  const rawOuter = poly[0];
+function checkRing(rawOuter, errs, warns, fixes, hole) {
+  if (!Array.isArray(rawOuter)) {
+    errs.push('TRACES-EMPTY: Missing polygon coordinates.');
+    return { fixedOuter: [], areaHa: 0 };
+  }
   if (rawOuter.length < 4) errs.push('TRACES-VERTICES: Polygon ring requires at least 4 coordinates.');
   if (rawOuter.some((p) => !isValidLonLat(p))) { errs.push('TRACES-CRS: Coordinate is non-numeric or exceeds WGS84 lon [-180,180] / lat [-90,90].'); return { fixedOuter: [], areaHa: 0 }; }
   const [first, last] = [rawOuter[0], rawOuter[rawOuter.length - 1]];
   const wasUnclosed = Boolean(first && last && (first[0] !== last[0] || first[1] !== last[1]));
-  if (wasUnclosed) { errs.push('TRACES-UNCLOSED: Exterior polygon ring is not closed (first != last).'); fixes.push('Auto-closed exterior ring'); }
+  if (wasUnclosed) { errs.push('TRACES-UNCLOSED: Polygon ring is not closed (first != last).'); fixes.push('Closed polygon ring'); }
   if (rawOuter.some((p) => countDecimals(p[0]) < EUDR_MIN_DECIMALS || countDecimals(p[1]) < EUDR_MIN_DECIMALS)) {
     warns.push('TRACES-PRECISION: Some coordinates serialize with <6 decimal digits (verify GPS survey precision).');
   }
   const closedRaw = wasUnclosed ? [...rawOuter, first] : rawOuter;
-  if (closedRaw.length >= 4 && ringSignedAreaRad(closedRaw) < 0) { errs.push('RFC7946-WINDING: Exterior ring is clockwise; RFC 7946 / TRACES requires counter-clockwise.'); fixes.push('Reversed ring to CCW winding order'); }
+  if (closedRaw.length >= 4 && (ringSignedAreaRad(closedRaw) < 0) !== hole) {
+    errs.push('RFC7946-WINDING: Incorrect polygon ring direction.');
+    fixes.push(hole ? 'Oriented interior ring clockwise' : 'Oriented exterior ring counterclockwise');
+  }
   const fixedOuter = repairRing(rawOuter);
+  if (hole) fixedOuter.reverse();
   const distinctVertices = new Set(fixedOuter.slice(0, -1).map((p) => `${p[0]},${p[1]}`)).size;
   const areaHa = fixedOuter.length >= 4 ? Math.abs(ringSignedAreaRad(fixedOuter)) / SQ_M_PER_HA : 0;
   if (distinctVertices < 3 || areaHa <= 0) errs.push('TRACES-DEGENERATE: Polygon has fewer than 3 distinct non-collinear vertices or zero area.');
   else if (hasSelfIntersection(fixedOuter)) errs.push('TRACES-SELF-INTERSECT: Polygon boundary has self-intersecting or overlapping edges.');
   return { fixedOuter, areaHa };
+}
+
+// A hole must be strictly inside the shell and disjoint from other holes.
+// Bound work for complex parcels. Never approximate a large plot by deleting its boundaries.
+function inside([x, y], ring) {
+  let hit = false;
+  for (let i = 1; i < ring.length; i++) {
+    const [a, b] = ring[i - 1], [c, d] = ring[i];
+    if ((b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a) hit = !hit;
+  }
+  return hit;
+}
+
+function disjointShells(a, b, budget) {
+  budget.left -= a.length * b.length;
+  if (budget.left < 0 || inside(a[0], b) || inside(b[0], a)) return false;
+  for (let i = 1; i < a.length; i++) {
+    for (let j = 1; j < b.length; j++) {
+      if (segmentsIntersect(a[i-1], a[i], b[j-1], b[j])) return false;
+    }
+  }
+  return true;
+}
+
+function checkPolygon(poly, errors, warnings, fixes, budget) {
+  const rings = [];
+  let area = 0;
+  if (!Array.isArray(poly) || !poly.length) {
+    errors.push('TRACES-EMPTY: Polygon needs an exterior ring.');
+    return null;
+  }
+  for (const raw of poly) {
+    const hole = rings.length > 0;
+    const { fixedOuter: ring, areaHa } = checkRing(raw, errors, warnings, fixes, hole);
+    if (ring.length < 4 || areaHa <= 0) return null;
+    for (const other of rings) {
+      budget.left -= ring.length * other.length;
+      if (budget.left < 0) {
+        errors.push('TRACES-LIMIT: Split this plot for a more detailed topology check.');
+        return null;
+      }
+      let invalid = other === rings[0] ? !inside(ring[0], other) :
+        inside(ring[0], other) || inside(other[0], ring);
+      for (let i = 1; i < ring.length && !invalid; i++) {
+        for (let j = 1; j < other.length; j++) {
+          if (segmentsIntersect(ring[i - 1], ring[i], other[j - 1], other[j])) {
+            invalid = true;
+            break;
+          }
+        }
+      }
+      if (invalid) {
+        errors.push('TRACES-INTERIOR: An interior ring crosses, overlaps or lies outside its plot.');
+        return null;
+      }
+    }
+    rings.push(ring);
+    area += hole ? -areaHa : areaHa;
+  }
+  if (rings.length > 1) warnings.push('Interior rings retained and excluded from area. Check destination support before filing.');
+  return { rings, area };
 }
 
 /** 20B. Deterministic EU EUDR TRACES-NT GeoJSON Validator & Auto-Repairer. */
@@ -333,7 +468,7 @@ export function validateAndRepairEudrGeoJson(input) {
   if (!features.length) return { valid_original: false, errors: ['No valid GeoJSON Feature or Geometry found'], repaired_geojson: null };
 
   let vertexCount = 0, totalErrors = 0, totalAreaHa = 0;
-  const diagnostics = [], repairedFeatures = [];
+  const diagnostics = [], repairedFeatures = [], budget = { left: 500000 };
   for (let idx = 0; idx < features.length; idx++) {
     const feat = features[idx];
     const geom = feat?.geometry && typeof feat.geometry === 'object' ? feat.geometry : {};
@@ -343,23 +478,32 @@ export function validateAndRepairEudrGeoJson(input) {
 
     if (geom.type === 'Point') {
       vertexCount += 1;
+      if (vertexCount > MAX_EUDR_VERTICES) return { valid_original: false, errors: ['Too many vertices.'], repaired_geojson: null };
       const pt = geom.coordinates;
       if (!isValidLonLat(pt)) errs.push('TRACES-CRS: Point coordinates must be finite numbers within WGS84 bounds [-180..180, -90..90].');
       else {
         if (countDecimals(pt[0]) < EUDR_MIN_DECIMALS || countDecimals(pt[1]) < EUDR_MIN_DECIMALS) warns.push('TRACES-PRECISION: Point serializes with <6 decimal digits.');
         const declaredHa = parseFloat(String(props.Area ?? props.area_ha ?? 0));
-        if (Number.isFinite(declaredHa) && declaredHa >= EUDR_POLYGON_THRESHOLD_HA) errs.push(`TRACES-4HA: Declared area (${declaredHa} ha) >= 4 ha requires a Polygon, not a Point.`);
-        repairedGeom = { type: 'Point', coordinates: [Number(pt[0].toFixed(EUDR_MIN_DECIMALS)), Number(pt[1].toFixed(EUDR_MIN_DECIMALS))] };
+        const cattle = /^cattle$/i.test(String(props.commodity || props.Commodity || '').trim());
+        if (!cattle && Number.isFinite(declaredHa) && declaredHa > EUDR_POLYGON_THRESHOLD_HA) errs.push(`TRACES-4HA: Declared area (${declaredHa} ha) exceeds 4 ha. Supply a polygon or confirm the cattle exception.`);
+        repairedGeom = { type: 'Point', coordinates: [...pt] };
       }
     } else if (geom.type === 'Polygon' || geom.type === 'MultiPolygon') {
       const polys = geom.type === 'Polygon' ? [geom.coordinates] : Array.isArray(geom.coordinates) ? geom.coordinates : [];
       const fixedPolys = [];
+      if (!polys.length) errs.push('TRACES-EMPTY: Empty MultiPolygon.');
       for (const poly of polys) {
-        vertexCount += Array.isArray(poly?.[0]) ? poly[0].length : 0;
+        vertexCount += Array.isArray(poly) ? poly.reduce((n, r) => n + (Array.isArray(r) ? r.length : 0), 0) : 0;
         if (vertexCount > MAX_EUDR_VERTICES) return { valid_original: false, errors: [`TRACES-LIMIT: Exceeded maximum vertex cap (${MAX_EUDR_VERTICES}).`], repaired_geojson: null };
-        const { fixedOuter, areaHa: pHa } = validatePolygonItem(poly, errs, warns, fixes);
-        areaHa += pHa;
-        if (fixedOuter.length) fixedPolys.push([fixedOuter]);
+        const checked = checkPolygon(poly, errs, warns, fixes, budget);
+        if (checked) {
+          if (fixedPolys.some(([shell]) => !disjointShells(shell, checked.rings[0], budget))) {
+            errs.push('TRACES-OVERLAP: Review overlapping or complex MultiPolygon boundaries.');
+            break;
+          }
+          fixedPolys.push(checked.rings);
+          areaHa += checked.area;
+        }
       }
       repairedGeom = geom.type === 'Polygon' ? { type: 'Polygon', coordinates: fixedPolys[0] || [] } : { type: 'MultiPolygon', coordinates: fixedPolys };
     } else {
@@ -369,9 +513,11 @@ export function validateAndRepairEudrGeoJson(input) {
     totalAreaHa += areaHa;
     const areaRounded = Math.round(areaHa * 1000) / 1000;
     diagnostics.push({ feature_index: idx, plot_name: String(props.ProducerName || props.name || `Plot #${idx + 1}`), geometry_type: String(geom.type || 'UNKNOWN'), computed_area_ha: areaRounded, traces_compliant_before_repair: errs.length === 0, errors: errs, warnings: warns, auto_fixes_applied: fixes });
-    repairedFeatures.push({ type: 'Feature', properties: { ...props, computed_area_ha: areaRounded }, geometry: repairedGeom });
+    repairedFeatures.push({ type: 'Feature', ...(feat?.id != null ? { id: feat.id } : {}), properties: { ...props, computed_area_ha: areaRounded }, geometry: repairedGeom });
   }
-  return { valid_original: totalErrors === 0, feature_count: features.length, total_area_ha: Math.round(totalAreaHa * 1000) / 1000, total_errors_found: totalErrors, diagnostics, repaired_geojson: { type: 'FeatureCollection', features: repairedFeatures } };
+  const unresolved = diagnostics.some(d => d.errors.some(e =>
+    !/^(TRACES-UNCLOSED|TRACES-VERTICES|RFC7946-WINDING):/.test(e)));
+  return { valid_original: totalErrors === 0, repair_complete: !unresolved, feature_count: features.length, total_area_ha: unresolved ? null : Math.round(totalAreaHa * 1000) / 1000, total_errors_found: totalErrors, diagnostics, repaired_geojson: unresolved ? null : { type: 'FeatureCollection', features: repairedFeatures } };
 }
 
 /** 20C. SSRF-Safe EU/DACH Multi-Compliance Website Scanner (includes has_main_landmark, has_h1, inputs_missing_label & self-audit). */

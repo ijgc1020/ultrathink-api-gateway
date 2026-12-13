@@ -3,7 +3,7 @@
   "name": "io.github.ijgc1020/ultrathink-api-gateway",
   "title": "EuroCompliance Studio & Ultrathink Edge MCP (36 Tools)",
   "description": "36 zero-storage EU compliance (EUDR, XRechnung, CBAM, BFSG) & Google UCP/A2A/llms.txt audit tools.",
-  "version": "3.0.1",
+  "version": "3.2.0",
   "websiteUrl": "https://eurocompliancestudio.com",
   "repository": {
     "url": "https://github.com/ijgc1020/ultrathink-api-gateway",

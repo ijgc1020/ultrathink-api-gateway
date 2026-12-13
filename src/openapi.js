@@ -73,7 +73,7 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP & EU Compliance API',
-      version: '3.1.0',
+      version: '3.2.0',
       description: '38 sub-second Cloudflare Edge API endpoints & 36 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt Top-100 benchmarks, US/UK HTS tariffs, global GTIN recalls, and sovereign EU/Asia/US registries.',
     },
     servers: [{ url: o }],

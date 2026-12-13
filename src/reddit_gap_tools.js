@@ -16,16 +16,26 @@ const US_MPF_RATE = 0.003464, US_MPF_MIN_USD = 32.71, US_MPF_MAX_USD = 634.62, U
 
 function parseKmlToGeoJson(kml) {
   const features = [];
+  if (/<(?:\w+:)?(?:innerBoundaryIs|LineString|MultiGeometry)\b/i.test(kml)) {
+    return { error:'KML with holes, lines or multiple geometries needs GeoJSON input to preserve boundaries.' };
+  }
   const blocks = [...kml.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi)].map((m) => m[1]);
   if (!blocks.length) blocks.push(kml);
-  blocks.forEach((block, i) => {
+  for (const [i, block] of blocks.entries()) {
     const name = (block.match(/<name[^>]*>([\s\S]*?)<\/name>/i)?.[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim() || `KML Plot #${i + 1}`;
     for (const cm of block.matchAll(/<coordinates[^>]*>([\s\S]*?)<\/coordinates>/gi)) {
-      const pts = cm[1].trim().split(/\s+/).map((tok) => tok.split(',').map(Number)).filter((p) => p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])).map((p) => [p[0], p[1]]);
+      const tuples = cm[1].trim().split(/\s+/).map(tok => tok.split(','));
+      if (tuples.length === 2 || tuples.some(pair => pair.length < 2 || pair.slice(0,2).some(n => !n || !Number.isFinite(Number(n))))) {
+        return { error:'Incomplete or nonnumeric KML coordinates.' };
+      }
+      const pts = tuples.map(([lon,lat]) => [Number(lon),Number(lat)]);
       if (pts.length === 1) features.push({ type: 'Feature', properties: { ProducerName: name, ProductionPlace: name }, geometry: { type: 'Point', coordinates: pts[0] } });
       else if (pts.length >= 3) features.push({ type: 'Feature', properties: { ProducerName: name, ProductionPlace: name }, geometry: { type: 'Polygon', coordinates: [pts] } });
     }
-  });
+  }
+  if (features.length !== (kml.match(/<coordinates\b/gi) || []).length || features.length < blocks.length) {
+    return { error:'A KML placemark or coordinate block is incomplete.' };
+  }
   return { type: 'FeatureCollection', features };
 }
 
@@ -41,10 +51,13 @@ function parseCsvToGeoJson(csv) {
   const ccIdx = hdr.findIndex((h) => /country|iso|cc/.test(h));
   const areaIdx = hdr.findIndex((h) => /area|hectare|ha/.test(h));
   const features = [];
-  for (let i = 1; i < lines.length && features.length < 500; i++) {
+  if (lines.length > 501) return { error:'CSV limit is 500 rows. Split the file before import.' };
+  for (let i = 1; i < lines.length; i++) {
     const cols = parseCsvLine(lines[i], sep).map((c) => c.trim());
     const lat = Number(cols[latIdx]), lon = Number(cols[lonIdx]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (!cols[latIdx] || !cols[lonIdx] || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return { error:'Missing or invalid coordinates in CSV row '+(i+1)+'. No rows were imported.' };
+    }
     const label = (nameIdx >= 0 && cols[nameIdx]) || `Plot #${i}`;
     const props = { ProducerName: label, ProductionPlace: label };
     if (ccIdx >= 0 && cols[ccIdx]) props.ProducerCountry = cols[ccIdx];
@@ -86,7 +99,7 @@ function healTracesFeature(feat, idx, preFixes) {
     });
     if (swapped) preFixes.push(`Feature #${idx + 1}: TRACES-SWAP-LATLON swapped inverted [lat, lon] MultiPolygon vertices to WGS84 [lon, lat]`);
   }
-  return { type: 'Feature', properties: props, geometry: geom };
+  return { type: 'Feature', ...(feat?.id != null ? { id: feat.id } : {}), properties: props, geometry: geom };
 }
 
 export function preprocessEudrInput(rawInput) {
@@ -96,9 +109,11 @@ export function preprocessEudrInput(rawInput) {
     const trimmed = rawInput.trim();
     if (trimmed.startsWith('<') && /<kml|<Placemark|<coordinates/i.test(trimmed)) {
       sourceFormat = 'kml'; obj = parseKmlToGeoJson(trimmed);
+      if (obj.error) return {error:obj.error, sourceFormat, preFixes:[]};
       preFixes.push(`Converted Google Earth KML into RFC 7946 GeoJSON (${obj.features.length} feature(s))`);
     } else if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
       sourceFormat = 'csv'; obj = parseCsvToGeoJson(trimmed);
+      if (obj.error) return {error:obj.error, sourceFormat, preFixes:[]};
       preFixes.push(`Converted CSV/TSV coordinate table into RFC 7946 GeoJSON (${obj.features.length} plot(s))`);
     } else {
       try { obj = JSON.parse(trimmed); }

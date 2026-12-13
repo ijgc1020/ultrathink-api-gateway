@@ -69,6 +69,10 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     if (page.blocked_ssrf) {
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
     }
+    if (!page.ok || !page.text?.trim()) {
+      const error = 'The storefront did not return a readable page.';
+      return { url:String(raw), http_status:page.status || 0, error, seo_score:null, ai_geo_score:null, issues:[error] };
+    }
     let origin = '';
     try { origin = new URL(page.url).origin; }
     catch { return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
@@ -215,14 +219,27 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
       safeFetchText(`https://${dom}`, { maxBytes: 512_000 }),
     ]);
     if (prod.blocked_ssrf || home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error }];
+    if (!prod.ok || !Array.isArray(prod.data?.products)) {
+      return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable.' }];
+    }
     const apps = SHOPIFY_APPS.filter(([, re]) => re.test(home.text || '')).map(([name]) => name);
     return (prod.data?.products || []).slice(0, safeLimit).map((p) => {
-      const prices = (p.variants || []).map((v) => Number(v.price || 0)).filter((n) => n > 0);
+      const variants = Array.isArray(p.variants) ? p.variants.filter(Boolean) : [];
+      const prices = variants.map(v => String(v.price ?? '').trim()).filter(v => /^\d+(?:\.\d+)?$/.test(v)).map(Number).filter(Number.isFinite);
+      const codes = new Set(variants.map(v => String(v.currency || p.currency || prod.data.currency || '').toUpperCase()));
+      const candidate = codes.size === 1 ? [...codes][0] : '';
+      const currency = /^[A-Z]{3}$/.test(candidate) ? candidate : null;
+      const known = codes.size === 1 && prices.length;
+      const low = known ? Math.min(...prices) : null;
+      const high = known ? Math.max(...prices) : null;
+      const available = variants.some(v => v.available === true) ? true :
+        variants.length && variants.every(v => v.available === false) ? false : null;
       return {
         store_domain: dom, product_id: String(p.id || ''), title: p.title || '', vendor: p.vendor || '',
         product_type: p.product_type || '', product_url: `https://${dom}/products/${p.handle || ''}`,
-        price_min_usd: prices.length ? Math.min(...prices) : 0, price_max_usd: prices.length ? Math.max(...prices) : 0,
-        in_stock: (p.variants || []).some((v) => v.available !== false), store_apps: apps,
+        currency, price_min:low, price_max:high,
+        price_min_usd:currency === 'USD' ? low : null, price_max_usd:currency === 'USD' ? high : null,
+        in_stock:available, store_apps:home.ok ? apps : null,
       };
     });
   });

@@ -1,21 +1,17 @@
-# EuroCompliance Studio & Ultrathink Global Edge MCP (`v3.0`)
+# EuroCompliance Studio and Ultrathink Edge MCP
 
-[![Google UCP Ready](https://eurocompliancestudio.com/badge/ucp?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/ucp-validator?url=https://eurocompliancestudio.com)
-[![AI-Search GEO](https://eurocompliancestudio.com/badge/geo?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/llms-txt-generator)
-[![EU Compliance](https://eurocompliancestudio.com/badge/compliance?domain=eurocompliancestudio.com&score=100)](https://eurocompliancestudio.com/bfsg-accessibility-check)
+Use [the Studio](https://eurocompliancestudio.com) for an individual check. Start with the built-in example before sending a document. For integrations, see the [38 API operations](https://api.eurocompliancestudio.com/openapi.json), [36 MCP tools](https://eurocompliancestudio.com/mcp-tools-directory) and [sample workflows](https://github.com/ijgc1020/ultrathink-labs-hub).
 
-**Zero-storage, stateless EU & Global Compliance Studio + 2026 Agentic Commerce Suite running at Cloudflare Edge: `40+` free interactive tools, `37` OpenAPI 3.1 REST endpoints, `36` Google Connected Apps ready Remote MCP tools (`POST https://api.eurocompliancestudio.com/mcp`), `68` canonical sitemap URLs, Top-100 Global Brand UCP/A2A Benchmark, Free WooCommerce WordPress Plugin, Free CI/CD GitHub Action & Embeddable Shadow-DOM Widget.**
+## Changes in 3.2.0
 
-- **Web Studio (EN · DE · FR · ES):** https://eurocompliancestudio.com
-- **2026 Original Top-100 Global Benchmark:** [Top-100 Google UCP, A2A & `/llms.txt` Global Leaderboard](https://eurocompliancestudio.com/ucp-leaderboard) — **18.0% (18/100) live on Google UCP (incl. PayPal, Chewy & 15 Shopify Plus DTC leaders), 48.0% on `/llms.txt`, and only 1.0% (1/100) live on Google A2A, while Amazon, Walmart, Nike, Apple, IKEA, Zalando & Stripe have zero UCP.**
-- **Viral Head-to-Head Battle Cards:** [Allbirds vs Amazon](https://eurocompliancestudio.com/compare/allbirds-vs-amazon) · [PayPal vs Stripe](https://eurocompliancestudio.com/compare/paypal-vs-stripe) · [Chewy vs Amazon](https://eurocompliancestudio.com/compare/chewy-vs-amazon) · [Gymshark vs Nike](https://eurocompliancestudio.com/compare/gymshark-vs-nike) · [Compare Any 2 Stores](https://eurocompliancestudio.com/compare)
-- **Wave-3 Specialized Statutory Tools (NEW in `v3.0`):** [Copernicus Sentinel-2 EUDR Pre-Screen](https://eurocompliancestudio.com/eudr-deforestation-check) · [EUDR CSV/KML Converter](https://eurocompliancestudio.com/eudr-csv-kml-converter) · [EU CBAM XML Builder](https://eurocompliancestudio.com/eu-cbam-xml-builder) · [EU DPP GS1 Passport](https://eurocompliancestudio.com/eu-dpp-passport-generator) · [XRechnung / Factur-X Generator](https://eurocompliancestudio.com/xrechnung-generator) · [ZUGFeRD PDF Extractor](https://eurocompliancestudio.com/zugferd-pdf-extractor) · [GoBD SHA-256 Hasher](https://eurocompliancestudio.com/gobd-archive-hasher) · [BFSG/EAA Statement Gen](https://eurocompliancestudio.com/bfsg-statement-generator) · [EU GPSR Safety Block](https://eurocompliancestudio.com/eu-gpsr-safety-generator) · [EU EPR/LUCID Calc](https://eurocompliancestudio.com/eu-epr-lucid-calculator) · [US CPSC CPC Generator](https://eurocompliancestudio.com/cpsc-cpc-generator) · [US/UK 10-Digit HTS Duty Calc](https://eurocompliancestudio.com/us-import-duty-calculator) · [Shopify Bulk HTS CSV Fixer](https://eurocompliancestudio.com/shopify-hts-csv-sanitizer) · [WooCommerce UCP WordPress Plugin](https://eurocompliancestudio.com/woocommerce-ucp-generator) · [AI Crawler GA4 Kit](https://eurocompliancestudio.com/ai-crawler-analytics-kit)
-- **Full 5-Protocol 2026 Agentic Discovery:** [OpenAPI 3.1](https://eurocompliancestudio.com/openapi.json) · [`/.well-known/ucp`](https://eurocompliancestudio.com/.well-known/ucp) · [`/.well-known/agent-card.json` (Google A2A)](https://eurocompliancestudio.com/.well-known/agent-card.json) · [`/.well-known/mcp.json`](https://eurocompliancestudio.com/.well-known/mcp.json) · [`/llms.txt`](https://eurocompliancestudio.com/llms.txt) · [`/llms-full.txt`](https://eurocompliancestudio.com/llms-full.txt) · **Markdown for Agents (`Accept: text/markdown` or `?format=md`)**
-- **Ecosystem Distribution:** [Official MCP Registry (`io.github.ijgc1020/ultrathink-api-gateway`)](https://registry.modelcontextprotocol.io/v0.1/servers?search=ultrathink) · [RapidAPI Hub (`29` Endpoints & Pro Plans)](https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing) · [Apify Store (`12` Public Actors)](https://apify.com/ultrathink-labs) · [Shopify App (`Ultrathink GEO & Recall Shield`)](https://app.eurocompliancestudio.com/app) · [Hugging Face Datasets](https://huggingface.co/ijgc1020)
+- The invoice preview separates gross, prepayments, rounding and balance. Selected field and arithmetic checks follow [Peppol BR-CO-15](https://docs.peppol.eu/poacc/billing/3.0/rules/ubl-tc434/BR-CO-15/) and [BR-CO-16](https://docs.peppol.eu/poacc/billing/3.0/rules/ubl-tc434/BR-CO-16/). Use formal schema and business-rule validation before submission. DATEV drafts use example accounts 4400 and 70000. Verify those mappings before posting.
+- Plot exports retain interior boundaries, subtract excluded areas and block unresolved geometry. For parcels with holes use GeoJSON. The point threshold follows [Article 2(28)](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32023R1115). Area calculations are estimates.
+- GTIN lookups use the French RappelConso feed. API coverage reports unavailable sources. Review each official notice. A missing record cannot establish safety.
+- The public catalog API exposes `price_min`, `price_max` and `currency`. Missing evidence returns null, including unknown stock. USD fields require explicit USD evidence.
+- Send a direct gateway key for batch requests. Up to 25 files fit in a single 1 MB request. Review each item. Invoice rows failing checks are omitted from the combined draft, and any unresolved plot blocks the merged export.
 
----
+## Studio tools and reference pages
 
-## 24 Free Live Interactive Compliance & AI-Commerce Tools (Zero Upload / Zero Server Storage)
 
 | Category | Live Tool URL | Language |
 | :--- | :--- | :--- |
@@ -76,5 +72,5 @@
 ## Verify Locally
 
 ```bash
-node test_worker.mjs
+npm test
 ```

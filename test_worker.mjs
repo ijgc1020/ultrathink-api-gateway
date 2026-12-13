@@ -18,7 +18,7 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '3.0.0');
+assert.equal(health.version, '3.2.0');
 assert.equal(health.engines, 38);
 assert.equal(health.mcp_tools, 36);
 assert.equal(health.pseo_pages, 24);
@@ -33,7 +33,7 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '3.0.0');
+assert.equal(a2aCard.version, '3.2.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -177,7 +177,7 @@ const ublValid = `<?xml version="1.0"?><ubl:Invoice xmlns:ubl="urn:oasis:names:s
 <cac:AccountingCustomerParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>Kunde AG</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingCustomerParty>
 <cac:PaymentMeans><cac:PayeeFinancialAccount><cbc:ID>DE89370400440532013000</cbc:ID><cac:FinancialInstitutionBranch></cac:FinancialInstitutionBranch></cac:PayeeFinancialAccount></cac:PaymentMeans>
 <cac:TaxTotal><cbc:TaxAmount>19.00</cbc:TaxAmount></cac:TaxTotal>
-<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount>100.00</cbc:TaxExclusiveAmount><cbc:PayableAmount>119.00</cbc:PayableAmount></cac:LegalMonetaryTotal></ubl:Invoice>`;
+<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount>100.00</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount>119.00</cbc:TaxInclusiveAmount><cbc:PayableAmount>119.00</cbc:PayableAmount></cac:LegalMonetaryTotal></ubl:Invoice>`;
 const rUbl = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ublValid })).json()).data[0];
 assert.equal(rUbl.valid, true);
 assert.equal(rUbl.invoice.bic, '', 'BIC must not match closing FinancialInstitutionBranch tag!');
@@ -191,7 +191,7 @@ const ciiValid = `<?xml version="1.0"?><rsm:CrossIndustryInvoice xmlns:rsm="urn:
 <ram:SellerTradeParty><ram:ID>SELLER-INTERNAL-01</ram:ID><ram:Name>Maison Paris SAS</ram:Name><ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">FR12345678901</ram:ID></ram:SpecifiedTaxRegistration></ram:SellerTradeParty>
 <ram:BuyerTradeParty><ram:Name>Berlin GmbH</ram:Name></ram:BuyerTradeParty>
 </ram:ApplicableHeaderTradeAgreement><ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
-<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:TaxBasisTotalAmount>500.00</ram:TaxBasisTotalAmount><ram:TaxTotalAmount>100.00</ram:TaxTotalAmount><ram:GrandTotalAmount>600.00</ram:GrandTotalAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:TaxBasisTotalAmount>500.00</ram:TaxBasisTotalAmount><ram:TaxTotalAmount>100.00</ram:TaxTotalAmount><ram:GrandTotalAmount>600.00</ram:GrandTotalAmount><ram:DuePayableAmount>600.00</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>
 </ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>`;
 const rCii = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ciiValid })).json()).data[0];
 assert.equal(rCii.valid, true, `CII failed: ${rCii.errors.join('; ')}`);
@@ -203,7 +203,7 @@ const badAmtXml = ublValid.replace('<cbc:PayableAmount>119.00</cbc:PayableAmount
 const rBadAmt = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: badAmtXml })).json()).data[0];
 assert.equal(rBadAmt.valid, false);
 assert(rBadAmt.errors.some((e) => e.includes('BR-05')));
-assert(rBadAmt.errors.some((e) => e.includes('BR-14')));
+assert(rBadAmt.errors.some((e) => e.includes('BR-15')));
 
 // ReDoS linear-time proof (15,000 unclosed <cbc:ID> tags must finish in <100ms)
 const tRedos = Date.now();
@@ -229,7 +229,11 @@ const brokenGeo = {
 };
 const rEudr1 = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(brokenGeo) })).json()).data[0];
 assert.equal(rEudr1.valid_original, false);
-assert.equal(rEudr1.repaired_geojson.features[0].geometry.coordinates.length, 1);
+assert.equal(rEudr1.repaired_geojson.features[0].geometry.coordinates.length, 2, 'Never erase interior rings');
+const shell = structuredClone(brokenGeo);
+shell.features[0].geometry.coordinates.pop();
+const shellResult = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(shell) })).json()).data[0];
+assert(rEudr1.total_area_ha > 0 && rEudr1.total_area_ha < shellResult.total_area_ha, 'Exclude holes from area');
 const rEudr2 = (await (await call('/v1/compliance-validate?mode=eudr', { method: 'POST', body: JSON.stringify(rEudr1.repaired_geojson) })).json()).data[0];
 assert.equal(rEudr2.valid_original, true, `Repaired GeoJSON failed re-validation: ${JSON.stringify(rEudr2.diagnostics)}`);
 
@@ -593,5 +597,5 @@ for (const slug of allHtmlPages) {
 }
 
 console.log(
-  `PASS Edge Gateway v5.0 Anti-Slop Full Adversarial & Craft Suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, AntiSlop-v5=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 3.2.0 integration suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

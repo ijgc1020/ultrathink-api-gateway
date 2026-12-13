@@ -5,7 +5,7 @@ import { escHtml, parseCsvLine } from './utils.js';
 
 const escLiquid = (v) => escHtml(v).replace(/\{\{/g, '&#123;&#123;').replace(/\{%/g, '&#123;%').replace(/\}\}/g, '&#125;&#125;').replace(/%\}/g, '%&#125;');
 const singleLine = (s, max = 140) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
-const csvEscape = (val) => { const s = String(val ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const csvEscape = (val) => { const raw = String(val ?? ''); const s = /^\s*[=+@-]/.test(raw) ? "'"+raw : raw; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 /** Deterministic EU GPSR Manufacturer / Responsible Person Safety Block Generator (HTML, Shopify Liquid & Markdown). */
 export function buildEuGpsrBlock({
@@ -75,7 +75,26 @@ export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.c
 
 /** Audit & Sanitize a Shopify products_export.csv for 10-digit HTS truncation & stripped leading zeros. */
 export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
-  const lines = String(rawCsv || '').trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
+  // Keep newlines inside quoted product descriptions in the same record.
+  const text = String(rawCsv || '').replace(/^\uFEFF/, '');
+  const lines = [];
+  let start = 0, quoted = false;
+  for (let i = 0; i <= text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') i++;
+      else quoted = !quoted;
+    }
+    if (!quoted && (char === '\n' || i === text.length)) {
+      const record = text.slice(start,i).replace(/\r$/,'');
+      if (record.trim()) lines.push(record);
+      start = i + 1;
+    }
+  }
+  if (quoted || lines.length > 2001) return {
+    valid:false, rows_checked:0, issues:[],
+    error:quoted ? 'Unclosed CSV quotation. No rows exported.' : 'Split the file into batches of at most 2,000 products.',
+  };
   if (lines.length < 2) return { valid: false, error: 'Supply a CSV with header row and at least 1 product row.', rows_checked: 0, issues: [] };
   const headers = parseCsvLine(lines[0]);
   const lower = headers.map((h) => h.trim().toLowerCase());
@@ -91,15 +110,17 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
     while (cols.length < headers.length) cols.push('');
     const rawHs = String(cols[hsIdx] || '').trim(), digits = rawHs.replace(/\D/g, '');
     const label = (titleIdx >= 0 && cols[titleIdx]) || (skuIdx >= 0 && cols[skuIdx]) || `Row ${i + 1}`;
-    if (!digits) { emptyCodes++; issues.push({ row: i + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-MISSING', message: 'Missing HS/HTS code.' }); }
+    if (/[^0-9.\s]/.test(rawHs)) {
+      issues.push({row:i+1,item:label,original:rawHs,severity:'error',code:'HTS-FORMAT',message:'Check nonnumeric characters in this code.'});
+    } else if (!digits) { emptyCodes++; issues.push({ row: i + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-MISSING', message: 'Missing HS/HTS code.' }); }
     else if (digits.length === 9) {
       const f = `0${digits}`;
       cols[hsIdx] = `${f.slice(0, 4)}.${f.slice(4, 6)}.${f.slice(6)}`;
       autoFixedZeroStrips++;
-      issues.push({ row: i + 1, item: label, original: rawHs, fixed: cols[hsIdx], severity: 'error', code: 'SHOPIFY-CSV-ZERO-STRIP', message: `Stripped leading zero (${rawHs} -> ${cols[hsIdx]}). Auto-restored!` });
+      issues.push({ row: i + 1, item: label, original: rawHs, fixed: cols[hsIdx], severity: 'error', code: 'SHOPIFY-CSV-ZERO-STRIP', message: `Possible missing leading zero (${rawHs} -> ${cols[hsIdx]}). Review this suggestion.` });
     } else if (digits.length === 6) {
       truncated6Digit++;
-      issues.push({ row: i + 1, item: label, original: rawHs, severity: 'error', code: 'HTS-6-DIGIT-TRUNCATED', message: `Only 6 digits (${rawHs}) — US CBP requires 10-digit USITC code.` });
+      issues.push({ row: i + 1, item: label, original: rawHs, severity: 'error', code: 'HTS-6-DIGIT-TRUNCATED', message: `Only 6 digits (${rawHs}). Verify the destination schedule.` });
     } else if (digits.length === 10) {
       valid10Digit++;
       cols[hsIdx] = `${digits.slice(0, 4)}.${digits.slice(4, 6)}.${digits.slice(6)}`;
@@ -109,7 +130,7 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
     fixedLines.push(cols.map(csvEscape).join(','));
   }
   return {
-    valid: truncated6Digit === 0 && autoFixedZeroStrips === 0, hs_column: headers[hsIdx],
+    valid: issues.length === 0, hs_column: headers[hsIdx],
     rows_checked: Math.min(lines.length - 1, 2000), valid_10_digit_count: valid10Digit,
     auto_fixed_zero_strips: autoFixedZeroStrips, truncated_6_digit_count: truncated6Digit,
     missing_hts_count: emptyCodes, issues: issues.slice(0, 200), sanitized_csv: fixedLines.join('\n'),
