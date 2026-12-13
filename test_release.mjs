@@ -174,7 +174,7 @@ test('HTML date revalidation works when the edge omits an ETag, but a stale expl
   assert.equal((await check('/en',{headers:{'if-modified-since':'invalid date'}})).status,200);
 });
 
-test('the Sheets storefront example checks the current Worker documents without invented network timing',async()=>{
+test('the storefront example checks the current Worker documents without invented network timing',async()=>{
   const result = await (await check('/v1/seo-geo-audit?url=https://eurocompliancestudio.com')).json();
   const row=result.data[0];
   assert.equal(row.source,'worker-render');
@@ -200,6 +200,30 @@ test('news and SEC feed denials cannot masquerade as empty result sets',async()=
       assert.equal((await empty.json()).count,0);
     }
   } finally {globalThis.fetch=saved;}
+});
+
+test('a missing or incomplete news feed offers the same search without copying unrelated parameters', async () => {
+  const saved=globalThis.fetch;
+  try {
+    const route='/v1/google-news?q=books%20%26%20crafts%23weekly&when=1d&country=ca&lang=fr&extra=private';
+    for (const body of ['<rss><channel><item>', '<rss><channel><item></item></channel></rss>', 'unavailable']) {
+      let rss;
+      globalThis.fetch=async url=>{rss=new URL(url);return new Response(body,{status:body==='unavailable'?503:200});};
+      const reply=await check(route);
+      assert.equal(reply.status,503);
+      assert.match(reply.headers.get('cache-control'),/no-store/);
+      const result=await reply.json();
+      assert.equal(result.data,undefined);
+      const target=new URL(result.search_url);
+      assert.equal(target.origin+target.pathname,'https://news.google.com/search');
+      assert.equal(target.search,rss.search);
+      assert.deepEqual(Object.fromEntries(target.searchParams),{q:'books & crafts#weekly when:1d',hl:'fr-CA',gl:'CA',ceid:'CA:fr'});
+    }
+    globalThis.fetch=async()=>new Response('<rss><channel><item><title>Sample</title><link>https://news.google.com/sample</link></item></channel></rss>');
+    const result=await (await check(route)).json();
+    assert.equal(result.search_url,undefined);
+    assert.equal(result.data[0].title,'Sample');
+  } finally { globalThis.fetch=saved; }
 });
 
 test('arbitrary SEC limits use supported feed sizes, count unique filings and read each archive once', async () => {

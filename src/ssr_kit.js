@@ -59,7 +59,7 @@ const CMD_STATIC = [
   ['OpenAPI 3.1 Specification (38 APIs)', '/openapi.json', 'API', 'openapi swagger rest endpoints'],
   ['EU VIES VAT & KYB Checker', '/eu-vat-vies-checker', 'EU', 'vies vat insee bodacc kyb'],
   ['Global GTIN Recall Checker', '/gpsr-recall-checker', 'EU', 'rappelconso cpsc rasff gtin recall'],
-  ['Integrations (Sheets, Chrome, n8n, Apify)', '/integrations', 'Guide', 'sheets chrome n8n apify install support'],
+  ['Integrations (Chrome, Shopify, n8n, Apify)', '/integrations', 'Guide', 'chrome shopify n8n apify install support'],
 ];
 
 /** Deduplicated global stylesheet shared by all SSR pages (Studio-only rules live in studio_style.js). */

@@ -34,9 +34,10 @@ for (const copy of ['Zero-Storage Commitment', 'id="sheets"', 'Remove saved key'
 }
 assert(!privacy.includes('stores only optional Pro unlock status'));
 const integrations = await (await call('/integrations')).text();
-for (const copy of ['id="sheets"', '/privacy#sheets', 'ULTRATHINK_UCP(A2)', 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj', '/releases/tag/v2.1.0', 'https://apify.com/ultrathink-labs']) {
+for (const copy of ['id="sheets"', 'id="shopify"', 'href="https://app.eurocompliancestudio.com/"', 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj', '/releases/tag/v2.1.0', 'https://apify.com/ultrathink-labs']) {
   assert(integrations.includes(copy));
 }
+assert(!integrations.includes('ULTRATHINK_UCP(') && !integrations.includes('Google Sheets'));
 assert(!integrations.includes('review preparation'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 

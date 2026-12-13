@@ -11,37 +11,35 @@ const styles = `
 .connect section{scroll-margin-top:95px;display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
 .connect p{margin:0 0 12px;line-height:1.6}
 .connect .label{font:600 12px/1.5 var(--f-mono);color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
-.connect .formula{border-left:3px solid var(--acc);background:var(--surf-2);padding:14px 16px;margin:14px 0 18px;overflow-wrap:anywhere}
-.connect code{white-space:normal;overflow-wrap:anywhere}
 .connect .install{display:inline-block;color:var(--acc-fg);background:var(--acc);text-decoration:none;border-radius:7px;padding:12px 17px;font-weight:600}
 .connect .install:hover{filter:brightness(.92)}
+.connect a:focus-visible{outline:3px solid var(--acc);outline-offset:4px}
+@media(prefers-reduced-motion:no-preference){.connect .install{transition:filter .16s ease,transform .16s ease}.connect .install:active{transform:translateY(1px)}}
 @media(max-width:630px){.connect section{grid-template-columns:1fr;gap:6px;padding:24px 0}.connect nav{column-gap:14px}}
 `;
 
 export function renderIntegrationsHtml(origin) {
   return renderPage({
     origin, canonical: `${origin}/integrations`,
-    title: 'Ultrathink Data for Sheets, Chrome, n8n and Apify',
-    desc: 'Check a storefront, copy a report or run a recurring workflow. Find formula examples, installation files, pricing and support for Ultrathink Data.',
+    title: 'Ultrathink Data for Chrome, Shopify, n8n and Apify',
+    desc: 'Audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find downloads, setup instructions, pricing and support for Ultrathink Data.',
     extraCss: styles,
     bodyHtml: `<article class="connect">
       <div class="label">EuroCompliance Studio / Integrations</div>
       <h1>Where do you want to run a check?</h1>
-      <p class="lede">Review one page in Chrome, compare stores in Sheets or schedule recurring checks with n8n and Apify.</p>
-      <nav aria-label="Integration guides"><a href="#sheets">Google Sheets</a><a href="#chrome">Chrome</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
-      <section id="sheets"><div class="label">Google Sheets · Preview</div><div>
-        <h2>Ultrathink Data for Sheets</h2>
-        <p>Check a public store, list products or look up jobs, headlines and SEC filings. The add-on includes seven formulas. For a first check, enter a public storefront URL in A2 and paste this formula in B2.</p>
-        <div class="formula"><code>=ULTRATHINK_UCP(A2)</code></div>
-        <p>Keep B2 through H3 empty for the result. A blank score with an unverified signal means a check was incomplete. Retry before comparing stores.</p>
-        <p>With the add-on installed, open <strong>Extensions → Ultrathink Data → Formulas and connection</strong>. Select <strong>Add example sheet</strong> from the add-on menu to see all seven formulas as plain text.</p>
-        <p>Formulas send their arguments to the gateway. Use public data only. A saved key connects one spreadsheet at a time. Editors can use the owner’s quota. <a href="/privacy#sheets">How Sheets data is handled</a></p>
-      </div></section>
+      <p class="lede">Review one page in Chrome, screen a Shopify catalog or schedule recurring checks with n8n and Apify.</p>
+      <nav aria-label="Integration guides"><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
       <section id="chrome"><div class="label">Chrome Web Store</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
         <p>Open a public page and click the extension to check headings, metadata and crawler access. Copy a report to share with an editor, export JSON for a workflow or draft an llms.txt file from the page’s links.</p>
         <p>Run the page audit without an account or API key. You can also <a href="/compare">compare two sites in Studio</a> from your browser.</p>
         <a class="install" href="https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj">View in Chrome Web Store</a>
+      </div></section>
+      <section id="shopify"><div class="label">Shopify</div><div>
+        <h2>GEO &amp; Recall Shield</h2>
+        <p>Enter a public storefront URL to check up to 25 products against recent US and French recall notices. Review potential matches against the original notices before taking action.</p>
+        <p>Try the sample report or scan your own store. The scan leaves your catalog unchanged.</p>
+        <a class="install" href="https://app.eurocompliancestudio.com/">Check a Shopify catalog</a>
       </div></section>
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>
@@ -55,7 +53,7 @@ export function renderIntegrationsHtml(origin) {
         <a class="install" href="https://apify.com/ultrathink-labs">Browse all Actors and prices</a>
       </div></section>
       <section id="help"><div class="label">Support</div><div>
-        <h2>Get help with a result</h2>
+        <h2 id="sheets">Get help with a result</h2>
         <p>Open a <a href="https://github.com/ijgc1020/ultrathink-labs-hub/issues">public support issue</a> with the product name, version and a public example. Leave out credentials, personal data, private records and account details.</p>
         <p><a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of service</a></p>
       </div></section>

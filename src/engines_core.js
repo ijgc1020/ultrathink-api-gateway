@@ -59,15 +59,16 @@ export async function engineAtsJobs({ companies = ['greenhouse:stripe', 'ashby:l
   return batches.flat().slice(0, safeLimit);
 }
 
-/** 2. Technical SEO & AI-Search (llms.txt / GEO) 0-100 auditor — parallel 1-wave aux fetches. */
 export class FeedUnavailable extends Error {
-  constructor(source, status) {
-    super(source + ' feed unavailable. Please retry later.');
+  constructor(source, status, searchUrl) {
+    super(source === 'GOOGLE_NEWS' ? 'Google News feed unavailable. Retry later or open the search in your browser.' : source + ' feed unavailable. Please retry later.');
     this.source = source;
     this.status = status;
+    this.searchUrl = searchUrl;
   }
 }
 
+/** 2. Technical SEO & AI-Search (llms.txt / GEO) 0-100 auditor — parallel 1-wave aux fetches. */
 export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = true }, renderLocal) {
   const list = toStringArray(urls, ['https://apify.com']).slice(0, 5);
   return mapConcurrent(list, 5, async (raw) => {
@@ -140,10 +141,13 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
   const lg = sanitizeToken(lang, 'en', 4).toLowerCase();
   const wh = sanitizeToken(when, '7d', 8);
   const batches = await mapConcurrent(toStringArray(queries, ['NVIDIA']).slice(0, 5), 5, async (q) => {
-    const qs = encodeURIComponent(wh ? `${q} when:${wh}` : q);
-    const r = await fetchText(`https://news.google.com/rss/search?q=${qs}&hl=${lg}-${cc}&gl=${cc}&ceid=${cc}:${lg}`, { maxBytes: 512_000, cfCacheTtl: 180 });
-    if (!r.ok || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text)) throw new FeedUnavailable('GOOGLE_NEWS', r.status);
-    return parseRssItems(r.text, safeLimit).map((it) => ({
+    const params = new URLSearchParams({q: q+' when:'+wh, hl: lg+'-'+cc, gl: cc, ceid: cc+':'+lg});
+    const r = await fetchText('https://news.google.com/rss/search?'+params, { maxBytes: 1_500_000, cfCacheTtl: 180, timeoutMs: 8500, retries: 0 });
+    const unavailable = () => new FeedUnavailable('GOOGLE_NEWS', r.status, 'https://news.google.com/search?'+params);
+    if (!r.ok || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text) || !/<\/channel>\s*<\/rss>/i.test(r.text)) throw unavailable();
+    const items = parseRssItems(r.text, safeLimit);
+    if ((!items.length && /<item\b/i.test(r.text)) || items.some(it => !it.title || !it.link)) throw unavailable();
+    return items.map((it) => ({
       query: q, title: it.title, source_name: it.source, source_url: it.sourceUrl, published_utc: it.pubDate, google_news_url: it.link,
     }));
   });

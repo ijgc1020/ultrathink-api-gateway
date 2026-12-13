@@ -305,6 +305,7 @@ export default {
             return { noCache: true, response: jsonResponse({
               provider: 'ultrathink-labs', engine, error: err.message,
               code: err.source + '_UNAVAILABLE', upstream_status: err.status,
+              ...(err.source === 'GOOGLE_NEWS' && err.searchUrl ? { search_url: err.searchUrl } : {}),
             }, 503, { 'cache-control': 'no-store' }) };
           }
           if (path === '/v1/ucp-compare' && rows[0]?.status === 400) return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400) };
