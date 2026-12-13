@@ -201,3 +201,46 @@ test('news and SEC feed denials cannot masquerade as empty result sets',async()=
     }
   } finally {globalThis.fetch=saved;}
 });
+
+test('arbitrary SEC limits use supported feed sizes, count unique filings and read each archive once', async () => {
+  const saved = globalThis.fetch;
+  const received = [];
+  const path = '/Archives/edgar/data/';
+  const id = '0000112233-26-000123';
+  const index = cik => path+cik+'/'+id.replaceAll('-','')+'/'+id+'-index.htm';
+  const entry = ref => '<entry><link rel="alternate" href="'+ref+'"/></entry>';
+  const feed = '<feed>'+entry('https://www.sec.gov'+index(100))+entry(index(101))+'</feed>';
+  const tx = '<nonDerivativeTransaction><transactionCode>P</transactionCode><transactionShares><value>250</value></transactionShares><transactionPricePerShare><value>120</value></transactionPricePerShare></nonDerivativeTransaction>';
+  const document = '<SEC-DOCUMENT><XML><ownershipDocument><issuerTradingSymbol>EXAMPLE</issuerTradingSymbol>'+tx+'</ownershipDocument></XML></SEC-DOCUMENT>';
+  try {
+    globalThis.fetch=async url=>{
+      const u=new URL(url);
+      assert.equal(u.origin,'https://www.sec.gov');
+      received.push(u);
+      return new Response(u.pathname.startsWith('/cgi-bin/')?feed:document);
+    };
+    const r=await check('/v1/sec-form4-buys?min_usd=25000&filings=25');
+    assert.equal(r.status,200);
+    assert.equal(received[0].searchParams.get('count'),'40');
+    assert.equal(received.length,2);
+    assert.equal(received[1].pathname,index(100).replace('-index.htm','.txt'));
+    const body=await r.json();
+    assert.equal(body.count,1);
+    assert.equal(body.data[0].total_usd,30000);
+    assert.equal(body.data[0].filing_url,'https://www.sec.gov'+index(100));
+    assert.equal(body.data[0].transaction_date,'');
+  } finally { globalThis.fetch=saved; }
+});
+
+test('SEC feed and filing truncation are failures, never empty results', async () => {
+  const saved=globalThis.fetch;
+  try {
+    for(const feed of ['<feed><entry></entry></feed>', '<feed><entry>', '<feed><entry><link href="/Archives/edgar/data/1/000011223326000123/0000112233-26-000123-index.htm"/></entry></feed>']){
+      globalThis.fetch=async url=>new Response(url.includes('browse-edgar')?feed:'<ownershipDocument><periodOfReport>2026-12-01');
+      const r=await check('/v1/sec-form4-buys?filings=1');
+      assert.equal(r.status,503);
+      assert.equal((await r.json()).code,'SEC_UNAVAILABLE');
+      assert.match(r.headers.get('cache-control'),/no-store/);
+    }
+  } finally { globalThis.fetch=saved; }
+});

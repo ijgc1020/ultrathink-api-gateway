@@ -1,7 +1,7 @@
 /** Shared HTTP, SSRF-safe streaming fetch, security headers, ETag/304, auth, concurrency & parsing helpers (v3.1). */
 
 export const USER_AGENT =
-  'UltrathinkLabs/3.1 (+https://eurocompliancestudio.com; contact@ultrathink-labs.dev)';
+  'Ultrathink Labs/3.2 (+https://eurocompliancestudio.com/integrations#help)';
 
 export const AI_BOTS = ['gptbot', 'claudebot', 'anthropic-ai', 'perplexitybot', 'oai-searchbot', 'google-extended'];
 export const DEFAULT_PRO_CHECKOUT_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing';

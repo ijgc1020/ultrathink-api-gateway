@@ -272,22 +272,39 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
   return batches.flat().slice(0, safeLimit);
 }
 
-/** 9. SEC EDGAR Form 4 Code-P executive open-market cash buys — parallel + per-transaction Code-P extraction. */
+// Pace all EDGAR reads within one Worker isolate. Bound queueing during bursts.
+let nextEdgarRequest = 0;
+async function readEdgar(url, maxBytes) {
+  const now = Date.now();
+  const start = Math.max(now, nextEdgarRequest);
+  if (start - now > 3000) throw new FeedUnavailable('SEC', 429);
+  nextEdgarRequest = start + 150;
+  if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
+  const response = await fetchText(url, { maxBytes, cfCacheTtl: 180, retries: 0 });
+  if (!response.ok) throw new FeedUnavailable('SEC', response.status);
+  return response.text;
+}
+
+/** 9. SEC Form 4 filings. Each accession can occur once per reporting party in the feed. */
 export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
   const safeLimit = clampInt(limit, 20, 1, 40);
   const safeMinUsd = clampInt(minUsd, 10000, 0, 100_000_000);
-  const atom = await fetchText(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count=${safeLimit}&output=atom`, { maxBytes: 512_000, cfCacheTtl: 180 });
-  if (!atom.ok || !/<feed\b/i.test(atom.text)) throw new FeedUnavailable('SEC', atom.status);
-  const links = [...atom.text.matchAll(/href="(https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/[^"]+-index\.htm)"/g)].map((m) => m[1]).slice(0, 12);
-  const results = await mapConcurrent(links, 5, async (idxUrl) => {
-    const idx = await fetchText(idxUrl, { timeoutMs: 5000, maxBytes: 128_000 });
-    if (!idx.ok) throw new FeedUnavailable('SEC', idx.status);
-    const xmlRel = [...idx.text.matchAll(/href="(\/Archives\/edgar\/data\/[^"]+\.xml)"/gi)]
-      .map(match => match[1]).find(path => !/xslF345/i.test(path));
-    if (!xmlRel) throw new FeedUnavailable('SEC', idx.status);
-    const filing = await fetchText(`https://www.sec.gov${xmlRel}`, { timeoutMs: 5000, maxBytes: 256_000 });
-    if (!filing.ok || !/<ownershipDocument\b/i.test(filing.text)) throw new FeedUnavailable('SEC', filing.status);
-    const xml = filing.text;
+  const pageSize = safeLimit <= 10 ? 10 : safeLimit <= 20 ? 20 : 40;
+  const atom = await readEdgar('https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count='+pageSize+'&output=atom', 512_000);
+  if (!/<feed\b/i.test(atom) || !/<\/feed>/i.test(atom)) throw new FeedUnavailable('SEC', 200);
+  const unique = new Map();
+  for (const entry of atom.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
+    const link = entry[1].match(/href\s*=\s*["'](?:https:\/\/www\.sec\.gov)?(\/Archives\/edgar\/data\/\d+\/(\d{18})\/(\d{10}-\d{2}-\d{6})-index\.html?)["']/i);
+    if (!link || link[2] !== link[3].replaceAll('-', '')) throw new FeedUnavailable('SEC', 200);
+    if (!unique.has(link[2])) unique.set(link[2], 'https://www.sec.gov'+link[1]);
+    if (unique.size === safeLimit) break;
+  }
+  if (!unique.size && /<entry\b/i.test(atom)) throw new FeedUnavailable('SEC', 200);
+  const results = await mapConcurrent([...unique.values()], 3, async (idxUrl) => {
+    // The full submission contains the XML, avoiding an extra request for each index page.
+    const filing = await readEdgar(idxUrl.replace(/-index\.html?$/i, '.txt'), 512_000);
+    const xml = filing.match(/<ownershipDocument\b[^>]*>[\s\S]*?<\/ownershipDocument>/i)?.[0];
+    if (!xml) throw new FeedUnavailable('SEC', 200);
     const txBlocks = [...xml.matchAll(/<nonDerivativeTransaction>([\s\S]*?)<\/nonDerivativeTransaction>/gi)]
       .map((m) => m[1])
       .filter((b) => /<transactionCode>\s*P\s*<\/transactionCode>/i.test(b));
@@ -299,8 +316,8 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
       if (Number.isFinite(sh) && Number.isFinite(pr) && sh > 0 && pr > 0) { totalShares += sh; totalUsd += sh * pr; }
     }
     const roundedTotal = Math.round(totalUsd * 100) / 100;
-    if (roundedTotal < safeMinUsd) return null;
-    const txDate = (txBlocks[0].match(/<transactionDate>\s*<value>([^<]+)</)?.[1] || xml.match(/<periodOfReport>([^<]+)</)?.[1] || '').trim();
+    if (!totalShares || roundedTotal < safeMinUsd) return null;
+    const txDate = (txBlocks[0].match(/<transactionDate>\s*<value>([^<]+)</)?.[1] || '').trim();
     return {
       ticker: (xml.match(/<issuerTradingSymbol>([^<]+)</)?.[1] || '').trim(),
       issuer_name: (xml.match(/<issuerName>([^<]+)</)?.[1] || '').trim(),
