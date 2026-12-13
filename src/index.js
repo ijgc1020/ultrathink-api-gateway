@@ -4,10 +4,11 @@
  */
 
 import { engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSecForm4, engineSeoGeo, engineShopify, engineSubstack } from './engines_core.js';
-import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup } from './engines_global.js';
+import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
 import { renderAtomFeedXml, renderPublicAuditReportHtml, renderUcpLeaderboardHtml, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './leaderboard_html.js';
+import { renderIntegrationsHtml } from './integrations_html.js';
 import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { buildOpenApi, OPENAPI_PATHS } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
@@ -273,7 +274,16 @@ export default {
         return cachedDynamic(request, cacheKey, ttl, 600, async () => {
           const t0 = Date.now();
           const [engine, rowsPromise] = getHandler(url.searchParams);
-          const rows = await rowsPromise;
+          let rows;
+          try {
+            rows = await rowsPromise;
+          } catch (err) {
+            if (!(err instanceof TariffSourceUnavailable)) throw err;
+            return { noCache: true, response: jsonResponse({
+              provider: 'ultrathink-labs', engine, error: err.message,
+              code: err.source + '_UNAVAILABLE', upstream_status: err.status,
+            }, 503, { 'cache-control': 'no-store' }) };
+          }
           if (path === '/v1/ucp-compare' && rows[0]?.status === 400) return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400) };
           if (rows.coverage?.error) return { noCache: true, response: jsonResponse({ error: rows.coverage.error }, 400) };
           if (rows.coverage && !rows.coverage.checked.length) return { noCache: true, response: jsonResponse({ coverage: rows.coverage, error: 'Recall data unavailable. Please retry later.' }, 503) };
@@ -308,6 +318,7 @@ export default {
         if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin, request);
         return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
+      if (path === '/integrations') return cachedStatic(request, `integrations:${origin}`, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
       if (path === '/privacy') return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
       if (path === '/terms') return cachedStatic(request, `term:${origin}`, () => renderTermsHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
       if (path === '/llms.txt') return cachedStatic(request, `llms:${origin}`, () => renderLlmsTxt(origin), 'text/plain', CC_HTML);

@@ -193,7 +193,7 @@ footer a{color:var(--mut);text-decoration:none;font-weight:500}footer a:hover{co
 @media(max-width:1070px){.tb-nav{display:none}}
 @media(max-width:920px){.grid,.spec-split{grid-template-columns:1fr}.metric-strip{grid-template-columns:repeat(2,1fr)}.metric-item:nth-child(2){border-right:0}.metric-item:nth-child(3){padding-left:0;border-top:1px solid var(--line)}.metric-item:nth-child(4){border-top:1px solid var(--line)}}
 @media(max-width:800px){.wrap{padding:22px 16px 36px}}
-@media(max-width:640px){.card{padding:var(--s4)}.kpi{grid-template-columns:repeat(2,1fr)}.vs-grid{grid-template-columns:1fr}.vs-sep{border-left:0;border-right:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:var(--s2)}.sm,button,.btn,.btn.sm,input,select{min-height:44px}.tb-in{min-height:58px}.tb-brand{font-size:15px;gap:6px}.brand-ic{width:21px;height:21px}.tb-util{gap:6px}.cmd-trig span,.cmd-trig kbd,.tb-in .langs{display:none}.cmd-trig,.icon-btn{width:44px;height:44px;min-height:44px;justify-content:center;padding:0}h1 code{font-size:.70em}}
+@media(max-width:640px){.card{padding:var(--s4)}.kpi{grid-template-columns:repeat(2,1fr)}.vs-grid{grid-template-columns:1fr}.vs-sep{border-left:0;border-right:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:var(--s2)}.sm,button,.btn,.btn.sm,input,select{min-height:44px}.tb-in{min-height:58px}.tb-brand{font-size:15px;gap:6px}.brand-ic{width:21px;height:21px}.tb-util{gap:6px}.cmd-trig span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.cmd-trig kbd,.tb-in .langs{display:none}.cmd-trig,.icon-btn{width:44px;height:44px;min-height:44px;justify-content:center;padding:0}h1 code{font-size:.70em}}
 @media(max-width:380px){.tb-brand{font-size:14px}}
 @media(prefers-reduced-motion:no-preference){.dropzone.drag{cursor:copy}.spec-split .card:has(pre[aria-busy=true]){border-color:var(--acc)}@view-transition{navigation:auto}.topbar{view-transition-name:studio-header}::view-transition-old(root){animation:paper-out .18s ease both}::view-transition-new(root){animation:paper-in .3s var(--ease) both}@keyframes paper-out{to{opacity:0;transform:translateX(-7px)}}@keyframes paper-in{from{opacity:.3;transform:translateX(13px)}}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
@@ -225,7 +225,7 @@ const STATIC_MEMO = new Map();
 const EDGE_MEMO = new Map();
 
 export function renderFooterHtml() {
-  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
+  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
 }
 
 function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
@@ -239,7 +239,7 @@ function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
   const langHtml = showLangs
     ? `<div class="langs" role="navigation" aria-label="Language">${['en', 'de', 'fr', 'es'].map((l) => `<a href="/${l}" class="${lang === l ? 'act' : ''}">${l.toUpperCase()}</a>`).join('')}</div>`
     : '';
-  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" aria-label="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd>⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
+  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" title="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd aria-hidden="true">⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
 }
 
 export function renderPage({

@@ -28,7 +28,15 @@ const oaPaths = Object.keys(oa.paths);
 assert.equal(oaPaths.length, 38);
 assert(oa.components?.securitySchemes?.ApiKeyAuth, 'OpenAPI must declare securitySchemes');
 assert(oa.paths['/v1/cbam-validate']?.post?.requestBody, 'OpenAPI POST paths must include requestBody');
-assert((await (await call('/privacy')).text()).includes('Zero-Storage Commitment'));
+const privacy = await (await call('/privacy')).text();
+for (const copy of ['Zero-Storage Commitment', 'id="sheets"', 'Remove saved key', 'clears the old activation flag', 'ten minutes']) {
+  assert(privacy.includes(copy));
+}
+assert(!privacy.includes('stores only optional Pro unlock status'));
+const integrations = await (await call('/integrations')).text();
+for (const copy of ['id="sheets"', '/privacy#sheets', 'ULTRATHINK_UCP(A2)', '/releases/tag/v2.1.0', 'https://apify.com/ultrathink-labs']) {
+  assert(integrations.includes(copy));
+}
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
@@ -272,8 +280,18 @@ const twClamp = await (await call('/v1/taiwan-monthly-revenue?limit=-1')).json()
 assert.equal(twClamp.count, 1, `limit=-1 bypass! Expected 1, got ${twClamp.count}`);
 const tw = await (await call('/v1/taiwan-monthly-revenue?symbols=2330,2317,2454')).json();
 assert(tw.count >= 2 && tw.data[0].monthly_revenue_twd_thousands > 0);
-const hts = await (await call('/v1/tariff-hts-lookup?keyword=laptop&country=US&limit=3')).json();
-assert(hts.count >= 1);
+// Live USITC smoke. The official guide uses copper as its reference query.
+// Only a confirmed access denial can skip this probe in local environments.
+const usitc = await call('/v1/tariff-hts-lookup?keyword=copper&country=US&limit=3');
+const hts = await usitc.json();
+if (usitc.status === 503 && hts.code === 'USITC_UNAVAILABLE' && hts.upstream_status === 403) {
+  assert.notEqual(process.env.REQUIRE_LIVE_USITC, '1', 'Live USITC check required but access denied');
+  console.warn('SKIP live USITC lookup (HTTP 403). Offline tariff checks still run.');
+} else {
+  assert.equal(usitc.status, 200);
+  assert(hts.count >= 1 && hts.count <= 3);
+  assert.equal(hts.data[0].jurisdiction, 'US_USITC');
+}
 const ted = await (await call('/v1/eu-ted-tenders?countries=DEU&limit=3')).json();
 assert(ted.count >= 1);
 const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).json();
@@ -325,9 +343,58 @@ assert.equal(rBfsgSsrf.blocked_ssrf, true);
 const rBfsg = (await (await call('/v1/bfsg-statement?url=https://apify.com&company=Acme%20GmbH&lang=de')).json()).data[0];
 assert(rBfsg.statement_markdown.includes('Erklärung zur Barrierefreiheit') && rBfsg.statement_html.includes('Acme GmbH'));
 
-const rDuty = (await (await call('/v1/import-duty-calc?hts=420222150&value_usd=3500&freight_usd=250&qty=50&origin=CN&dest=US')).json()).data[0];
-assert(rDuty.hts_validation.warnings.some((w) => w.includes('SHOPIFY-CSV-ZERO-STRIP')), 'Must detect 9-digit Shopify stripped leading zero');
-assert(rDuty.breakdown_usd.us_mpf_fee_usd >= 32.71 && rDuty.breakdown_usd.total_landed_cost_usd > 3750);
+// Verify success, no match and source failure independently of live coverage.
+const realFetch = globalThis.fetch;
+const lookupPath = '/v1/tariff-hts-lookup?keyword=laptop&country=US&limit=3';
+const dutyPath = '/v1/import-duty-calc?hts=420222150&value_usd=3500&freight_usd=250&qty=50&origin=CN&dest=US';
+try {
+  const requested = [];
+  globalThis.fetch = async url => {
+    requested.push(String(url));
+    return Response.json(Array.from({ length: 4 }, () => ({ htsno: '420222150', general: 'Free', description: 'Test fixture', footnotes: [] })));
+  };
+  const found = await (await call(lookupPath)).json();
+  assert.equal(found.count, 3);
+  assert.equal(found.data[0].description, 'Test fixture');
+  const rDuty = (await (await call(dutyPath)).json()).data[0];
+  assert(rDuty.hts_validation.warnings.some((w) => w.includes('SHOPIFY-CSV-ZERO-STRIP')), 'Must detect 9-digit Shopify stripped leading zero');
+  assert(rDuty.breakdown_usd.us_mpf_fee_usd >= 32.71 && rDuty.breakdown_usd.total_landed_cost_usd > 3750);
+  assert.deepEqual(requested, ['laptop', '420222150'].map(q => 'https://hts.usitc.gov/reststop/search?keyword=' + q));
+
+  globalThis.fetch = async () => Response.json([]);
+  const emptySearch = await call(lookupPath);
+  assert.equal(emptySearch.status, 200);
+  assert.equal((await emptySearch.json()).count, 0);
+  for (const rows of [[], [{htsno: '420222150'}], [{htsno: '420222150', general: '5% + fixed charge'}], [{htsno: '9876543210', general: 'Free'}]]) {
+    globalThis.fetch = async () => Response.json(rows);
+    const result = (await (await call(dutyPath)).json()).data[0];
+    assert.equal(result.breakdown_usd, null);
+    assert.equal(result.estimate_available, false);
+    assert.equal(result.partial, true);
+  }
+  globalThis.fetch = async () => new Response('Offline', {status: 503});
+  const uk = await call('/v1/tariff-hts-lookup?keyword=laptop&country=UK');
+  assert.equal(uk.status, 503);
+  assert.equal((await uk.json()).code, 'HMRC_UNAVAILABLE');
+  for (const simulate of [
+    () => new Response('Access denied', { status: 403 }),
+    () => new Response('Invalid response'),
+    () => Response.json({ error: 'No data' }),
+    () => Response.json([null]),
+  ]) {
+    globalThis.fetch = async () => simulate();
+    for (const path of [lookupPath, dutyPath]) {
+      const unavailable = await call(path);
+      assert.equal(unavailable.status, 503);
+      assert.equal(unavailable.headers.get('cache-control'), 'no-store');
+      const body = await unavailable.json();
+      assert.equal(body.code, 'USITC_UNAVAILABLE');
+      assert(!('data' in body));
+    }
+  }
+} finally {
+  globalThis.fetch = realFetch;
+}
 
 // 9. v2.7 Wave-2 Reddit OSINT Gap-Breakers (ZUGFeRD PDF Extractor, WooCommerce UCP Pack, EU GPSR Generator, Shopify Bulk HTS CSV Sanitizer)
 for (const slug of ['/zugferd-pdf-extractor', '/woocommerce-ucp-generator', '/eu-gpsr-safety-generator', '/shopify-hts-csv-sanitizer']) {
@@ -497,7 +564,7 @@ assert(rSwapMp.pre_fixes_applied.some((f) => f.includes('TRACES-SWAP-LATLON')), 
 
 // 11E. DOM-ID Integrity + A11y Landmarks + Zero Polar Checkout Leftovers across Studio & all 17 Gap Tools
 const allHtmlPages = [
-  '/en', '/de', '/fr', '/es', '/ucp-leaderboard', '/privacy', '/terms',
+  '/en', '/de', '/fr', '/es', '/ucp-leaderboard', '/privacy', '/terms', '/integrations',
   '/eudr-csv-kml-converter', '/bfsg-statement-generator', '/us-import-duty-calculator',
   '/zugferd-pdf-extractor', '/woocommerce-ucp-generator', '/eu-gpsr-safety-generator', '/shopify-hts-csv-sanitizer',
   '/eudr-deforestation-check', '/eu-cbam-xml-builder', '/eu-dpp-passport-generator',

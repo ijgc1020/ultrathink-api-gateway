@@ -198,9 +198,9 @@ export async function generateBfsgStatement({ url = 'https://eurocompliancestudi
 
 export function parseDutyRatePct(dutyStr) {
   const s = String(dutyStr || '').trim();
-  if (!s || /^free$/i.test(s)) return 0;
-  const m = s.match(/(\d+(?:\.\d+)?)\s*%/);
-  return m ? Number(m[1]) : 0;
+  if (/^free$/i.test(s)) return 0;
+  const m = s.match(/^(\d+(?:\.\d+)?|\.\d+)\s*%$/);
+  return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : null;
 }
 
 export async function calculateImportDuty({ hts = '', keyword = '', valueUsd = 1000, freightUsd = 0, qty = 10, origin = 'CN', dest = 'US' }) {
@@ -216,8 +216,20 @@ export async function calculateImportDuty({ hts = '', keyword = '', valueUsd = 1
   }
   const searchTerm = cleanCode || String(keyword || 'laptop').trim();
   const matches = await engineTariffLookup({ keyword: searchTerm, country: safeDest, limit: 8 });
-  const best = matches.find((m) => m.hts_code && m.hts_code.replace(/\D/g, '').length >= 8) || matches[0] || null;
-  const baseDutyPct = best ? parseDutyRatePct(best.general_duty) : 0;
+  const best = digitsOnly
+    ? matches.find(m => String(m.hts_code || '').replace(/\D/g, '') === digitsOnly) || null
+    : matches.find(m => m.hts_code && m.hts_code.replace(/\D/g, '').length >= 8) || matches[0] || null;
+  const baseDutyPct = parseDutyRatePct(best?.general_duty);
+  if (baseDutyPct === null) {
+    htsWarnings.push(best ? 'The matched record has no simple percentage or explicit free rate.' : 'No matching tariff record.');
+    return {
+      destination: safeDest, origin_country: safeOrigin, query: searchTerm,
+      hts_validation: { supplied_code: cleanCode || null, digits_count: digitsOnly.length, is_valid_10_digit: digitsOnly.length === 10, warnings: htsWarnings },
+      matched_tariff: best, alternatives: matches.slice(0, 5),
+      partial: true, estimate_available: false, breakdown_usd: null,
+      disclaimer: 'No duty estimate is available. Check the official tariff record for the applicable rate.',
+    };
+  }
   const section301Pct = safeDest === 'US' && safeOrigin === 'CN' && Boolean(best?.has_section_301_ch99_note) ? 25.0 : 0;
   const customsValue = safeDest === 'UK' ? safeVal + safeFreight : safeVal;
   const baseDutyUsd = round((customsValue * baseDutyPct) / 100), section301Usd = round((customsValue * section301Pct) / 100);
@@ -228,7 +240,7 @@ export async function calculateImportDuty({ hts = '', keyword = '', valueUsd = 1
     destination: safeDest, origin_country: safeOrigin, query: searchTerm,
     hts_validation: { supplied_code: cleanCode || null, digits_count: digitsOnly.length, is_valid_10_digit: digitsOnly.length === 10, warnings: htsWarnings },
     matched_tariff: best, alternatives: matches.slice(0, 5),
-    breakdown_usd: {
+    estimate_available: true, breakdown_usd: {
       declared_goods_value_usd: round(safeVal), freight_insurance_usd: round(safeFreight), customs_basis_usd: round(customsValue),
       base_mfn_rate_pct: baseDutyPct, base_mfn_duty_usd: baseDutyUsd, section_301_estimated_pct: section301Pct, section_301_estimated_usd: section301Usd,
       us_mpf_fee_usd: mpfUsd, total_duties_and_fees_usd: totalDutyFeesUsd, total_landed_cost_usd: totalLandedUsd,

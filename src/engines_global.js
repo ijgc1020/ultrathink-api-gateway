@@ -54,28 +54,44 @@ export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyP
   return rows.slice(0, safeLimit);
 }
 
-/** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup (edge-cached 1h). */
+export class TariffSourceUnavailable extends Error {
+  constructor(status, source = 'USITC') {
+    super(source + ' tariff data unavailable. Please retry later.');
+    this.source = source;
+    this.status = status;
+  }
+}
+
+/** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
 export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const cc = String(country || 'US').toUpperCase();
   if (cc === 'UK' || cc === 'GB') {
     const r = await fetchJson(`https://www.trade-tariff.service.gov.uk/api/v2/search?q=${encodeURIComponent(keyword)}`, { cfCacheTtl: 3600 });
-    const attrs = r.data?.data?.attributes || {};
+    const attrs = r.data?.data?.attributes;
+    if (!r.ok || !attrs || typeof attrs !== 'object' || Array.isArray(attrs)) {
+      throw new TariffSourceUnavailable(r.status, 'HMRC');
+    }
     const results = (attrs.goods_nomenclature_match?.commodities || []).slice(0, safeLimit).map((c) => ({
       jurisdiction: 'UK_HMRC', hts_code: c._source?.goods_nomenclature_item_id || '',
       description: c._source?.description || '', declarable: Boolean(c._source?.declarable),
     }));
     return results.length ? results : attrs.entry ? [{ jurisdiction: 'UK_HMRC', code: attrs.entry.id, endpoint: attrs.entry.endpoint, match_type: attrs.type, keyword }] : [];
   }
-  const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`, { cfCacheTtl: 3600 });
-  if (!r.ok || !Array.isArray(r.data)) return [];
+  // Cache only successful gateway responses. An upstream denial must never
+  // become a successful empty search or a zero-rate duty calculation.
+  const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`);
+  if (!r.ok || !Array.isArray(r.data) || r.data.some(row =>
+    !row || (typeof row.htsno !== 'string' && typeof row.description !== 'string'))) {
+    throw new TariffSourceUnavailable(r.status);
+  }
   return r.data.slice(0, safeLimit).map((row) => {
     const fns = Array.isArray(row.footnotes) ? row.footnotes : [];
     return {
       jurisdiction: 'US_USITC', hts_code: row.htsno || '', description: row.description || '',
       general_duty: row.general || '', special_duty: row.special || '', column2_duty: row.other || '', units: row.units || [],
       has_section_301_ch99_note: fns.some((f) => SEC301_RE.test(f?.value || '')),
-      footnotes: fns.map((f) => f.value).filter(Boolean).slice(0, 3),
+      footnotes: fns.map((f) => f?.value).filter(Boolean).slice(0, 3),
     };
   });
 }
