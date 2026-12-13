@@ -207,7 +207,7 @@ function renderHealth(origin) {
   });
 }
 
-const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
+const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 const CC_ASSET = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
 const SITEMAP_EXTRA = [...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']);
@@ -217,6 +217,12 @@ export default {
     try {
       if (request.method === 'OPTIONS') return corsPreflightResponse();
       const url = new URL(request.url);
+      if (url.hostname === 'www.eurocompliancestudio.com' || (url.protocol === 'http:' && url.hostname === 'eurocompliancestudio.com')) {
+        return new Response(null, {
+          status: 301,
+          headers: { location: `https://eurocompliancestudio.com${url.pathname}${url.search}`, 'cache-control': 'public, max-age=86400' },
+        });
+      }
       const path = url.pathname.replace(/\/+$/, '') || '/';
       const origin = url.origin;
 

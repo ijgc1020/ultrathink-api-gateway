@@ -643,6 +643,18 @@ const rForest4ha = (await (await call('/v1/eudr-forest-risk', { method: 'POST', 
 assert.equal(rForest4ha.ok, false);
 assert(String(rForest4ha.error).includes('TRACES-4HA'), `Forest-risk should surface TRACES-4HA detail, got: ${rForest4ha.error}`);
 
+// 11I. GSC Canonical 301 Redirects (www & http -> https apex) + robots.txt POST-endpoint Disallow (zero AI-bot blocking)
+for (const alt of ['https://www.eurocompliancestudio.com/de?ref=1', 'http://www.eurocompliancestudio.com/privacy', 'http://eurocompliancestudio.com/llms.txt']) {
+  const redir = await worker.fetch(new Request(alt), OPEN_ENV, {});
+  assert.equal(redir.status, 301, `Expected 301 for ${alt}`);
+  const expectedLoc = alt.replace(/^http:\/\/|^https:\/\/www\.|^http:\/\/www\./, 'https://').replace('https://www.', 'https://');
+  assert.equal(redir.headers.get('location'), expectedLoc);
+}
+const robTxt = await (await call('/robots.txt')).text();
+assert(robTxt.includes('Disallow: /mcp') && robTxt.includes('Disallow: /v1/'), 'robots.txt must disallow POST-only /mcp and /v1/ to prevent GSC 4xx crawl errors');
+const { parseBlockedAiBots } = await import('./src/utils.js');
+assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
+
 console.log(
   `PASS EuroCompliance Gateway 3.2.0 integration suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );
