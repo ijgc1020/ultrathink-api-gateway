@@ -4,6 +4,6 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test test_release.mjs && node test_worker.mjs"
+    "test": "node --test test_release.mjs test_signals.mjs test_action.mjs && node test_worker.mjs"
   }
 }

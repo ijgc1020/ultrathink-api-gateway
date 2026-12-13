@@ -285,10 +285,20 @@ assert.equal(selfAudit.data[0].supports_markdown_for_agents, true);
 
 const cmpLive = await (await call('/v1/ucp-compare?a=allbirds.com&b=amazon.com')).json();
 assert.equal(cmpLive.count, 1);
-assert.equal(cmpLive.data[0].winner, 'allbirds.com');
-assert(cmpLive.data[0].score_margin >= 60, `Expected Allbirds to crush Amazon by >=60pts, got ${cmpLive.data[0].score_margin}`);
+const matchup = cmpLive.data[0];
+assert.equal(matchup.domain_a.domain,'allbirds.com');
+assert.equal(matchup.domain_b.domain,'amazon.com');
+if (matchup.partial) {
+  assert(matchup.domain_a.partial || matchup.domain_b.partial);
+  assert.equal(matchup.winner,null);
+  assert.equal(matchup.score_margin,null);
+} else {
+  const diff = matchup.domain_a.agentic_commerce_score - matchup.domain_b.agentic_commerce_score;
+  assert.equal(matchup.winner, diff===0 ? 'tie' : (diff>0 ? 'allbirds.com' : 'amazon.com'));
+  assert.equal(matchup.score_margin, Math.abs(diff));
+}
 const cmpHtml = await (await call('/compare/allbirds-vs-amazon')).text();
-assert(cmpHtml.includes('allbirds.com vs amazon.com') && cmpHtml.includes('og/compare-allbirds-vs-amazon.svg'));
+assert(cmpHtml.includes('allbirds.com vs amazon.com') && (cmpHtml.includes('og/compare-allbirds-vs-amazon.svg') || cmpHtml.includes('Incomplete check')));
 
 // 8. v2.6 Reddit OSINT Gap-Breaker Suite (EUDR CSV/KML + ISO-3 + LatLon swap, BFSG Statement Generator, US HTS Truncation + Duty Calc)
 for (const slug of ['/eudr-csv-kml-converter', '/bfsg-statement-generator', '/us-import-duty-calculator']) {
@@ -587,7 +597,11 @@ for (const tok of ['oklch(', 'tabular-nums', 'prefers-reduced-motion', 'id="cmdM
 assert(lbHtml.includes('class="masthead"') && lbHtml.includes('class="metric-strip"') && lbHtml.includes('class="bar-wrap"'), 'Leaderboard must use v5.0 broadsheet masthead, metric-strip, and score bars');
 const cbamHtml = await (await call('/eu-cbam-xml-builder')).text();
 assert(cbamHtml.includes('class="spec-hd') && cbamHtml.includes('class="spec-split"'), 'Gap tools must use v5.0 spec-sheet master-detail layout');
-assert(cmpHtml.includes('class="vs-sep"') && cmpHtml.includes('class="st '), 'Compare page must use v5.0 editorial faceoff separator & status dots');
+if (cmpHtml.includes('Incomplete check')) {
+  assert(cmpHtml.includes('Unverified') && cmpHtml.includes('Retry check'));
+} else {
+  assert(cmpHtml.includes('class="vs-sep"') && cmpHtml.includes('class="st '));
+}
 for (const [lbl, body] of [['/en', enHtml], ['/ucp-leaderboard', lbHtml], ['/eu-cbam-xml-builder', cbamHtml], ['/compare', cmpHtml], ['/og/ucp-leaderboard.svg', ogSvg], ['/og/vs.svg', vsSvg]]) {
   assert(!/#060b14|#22d3ee|#081629/i.test(body), `Legacy AI dark-navy/neon-cyan hex leaked on ${lbl}`);
 }

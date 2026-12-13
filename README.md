@@ -19,27 +19,29 @@ Use [the Studio](https://eurocompliancestudio.com) for an individual check. Star
 | **Google UCP & Gemini Shopping** | [Gemini Shopping & UCP Readiness Checker](https://eurocompliancestudio.com/ucp-checker) | EN |
 | **AI Search Discovery** | [Free `/llms.txt` Validator & GEO Scanner](https://eurocompliancestudio.com/llms-txt-generator) | EN |
 | **AI Crawler Access** | [AI Bot `robots.txt` Checker (GPTBot, ClaudeBot, PerplexityBot, Google-Extended)](https://eurocompliancestudio.com/ai-bot-robots-checker) | EN |
-| **Germany E-Rechnung (Jan 2027)** | [XRechnung 3.0.2 Viewer & EN 16931 Prüfer](https://eurocompliancestudio.com/xrechnung-viewer) | DE |
+| **Germany E-Rechnung** | [XRechnung 3.0.2 Viewer & EN 16931 Prüfer](https://eurocompliancestudio.com/xrechnung-viewer) | DE |
 | **Germany ZUGFeRD 2.3** | [ZUGFeRD 2.3 / EN 16931 Validator](https://eurocompliancestudio.com/zugferd-validator) | DE |
 | **Germany DATEV Buchungsstapel** | [XRechnung / ZUGFeRD zu DATEV EXTF CSV Konverter](https://eurocompliancestudio.com/datev-extf-converter) | DE |
 | **SEPA Payments** | [EPC069-12 SEPA GiroCode Generator](https://eurocompliancestudio.com/epc-girocode-generator) | DE |
 | **Germany BFSG / EAA** | [BFSG Barrierefreiheits- & WCAG 2.1 Website-Check](https://eurocompliancestudio.com/bfsg-accessibility-check) | DE |
 | **Germany DSGVO** | [DSGVO Google Fonts & § 5 DDG Impressum Prüfer](https://eurocompliancestudio.com/dsgvo-google-fonts-check) | DE |
 | **Email Auth** | [DMARC & SPF DNS Checker](https://eurocompliancestudio.com/dmarc-spf-check) | DE |
-| **France Factur-X (Sept 2026)** | [Validateur & Lecteur Factur-X EN 16931 Gratuit](https://eurocompliancestudio.com/factur-x-validateur) | FR |
+| **France Factur-X** | [Validateur & Lecteur Factur-X EN 16931 Gratuit](https://eurocompliancestudio.com/factur-x-validateur) | FR |
 | **France RDUE / EUDR** | [Validateur & Réparateur GeoJSON RDUE TRACES-NT](https://eurocompliancestudio.com/rdue-geojson-validateur) | FR |
 | **France RappelConso** | [Vérificateur Rappels Produits RappelConso GTIN/EAN](https://eurocompliancestudio.com/rappelconso-gtin-check) | FR |
 | **France RGPD / EAA** | [Audit Site Web RGPD, EAA & `/llms.txt`](https://eurocompliancestudio.com/audit-rgpd-eaa) | FR |
-| **EU EUDR (Dec 30, 2026)** | [EUDR TRACES-NT GeoJSON Validator & 1-Click Auto-Repairer](https://eurocompliancestudio.com/eudr-geojson-validator) | EN |
+| **EU EUDR** | [EUDR TRACES-NT GeoJSON Validator & 1-Click Auto-Repairer](https://eurocompliancestudio.com/eudr-geojson-validator) | EN |
 | **LATAM / Spain EUDR** | [Validador y Reparador GeoJSON EUDR TRACES-NT Gratis](https://eurocompliancestudio.com/eudr-geojson-validador) | ES |
 | **Pan-EU E-Invoicing** | [Peppol BIS Billing 3.0 Validator](https://eurocompliancestudio.com/peppol-bis-validator) · [EN 16931 XML Validator](https://eurocompliancestudio.com/en16931-xml-validator) · [Factura Electrónica EN 16931](https://eurocompliancestudio.com/factura-electronica-en16931) | EN / ES |
-| **EU GPSR & US CPSC Recalls** | [EU GPSR & US CPSC Product Recall GTIN Checker](https://eurocompliancestudio.com/gpsr-recall-checker) | EN |
+| **EU GPSR & US CPSC Recalls** | [Product recall search and French GTIN lookup](https://eurocompliancestudio.com/gpsr-recall-checker) | EN |
 | **KYB, VAT & Customs Tariffs** | [Live EU VIES VAT & Pan-EU KYB Checker](https://eurocompliancestudio.com/eu-vat-vies-checker) · [10-Digit USITC HTS & UK HMRC Tariff Checker](https://eurocompliancestudio.com/us-hts-tariff-checker) | EN |
 | **MCP Agents** | [36 Live Remote MCP Tools Directory](https://eurocompliancestudio.com/mcp-tools-directory) | EN |
 
 ---
 
-## Free GitHub Action (CI/CD Google UCP, A2A & `/llms.txt` Gate)
+## Storefront checks in GitHub Actions
+
+Use a runner with Bash and Node.js 20 or newer. Supply a public HTTPS origin and an integer score threshold from 0 through 100. A threshold of 0 disables only the minimum score rule. Incomplete checks and invalid responses still fail the step.
 
 ```yaml
 - uses: ijgc1020/ultrathink-api-gateway@main
@@ -49,7 +51,11 @@ Use [the Studio](https://eurocompliancestudio.com) for an individual check. Star
     compare_with: amazon.com
 ```
 
-## 1-Line Embeddable Blog & Agency Checker Widget (Shadow DOM, Zero Cookies)
+## Embed the storefront checker
+
+Place this script where you want the widget or add a `<div id="ultrathink-ucp-widget"></div>` as its destination. Set `data-theme` to `light` for light backgrounds. A scan sends the hostname to the API over HTTPS. It omits cookies, the referring URL, paths, queries and fragments.
+
+Check `partial` before using a score from `/v1/ucp-audit`. When a source is unavailable, `unavailable` lists the affected checks and the numeric score is provisional. The widget withholds it. A partial comparison has no winner or margin. Retry when the upstream source is available.
 
 ```html
 <script src="https://eurocompliancestudio.com/widget.js" data-theme="dark" async></script>

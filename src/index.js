@@ -1,5 +1,5 @@
 /**
- * Ultrathink Labs — Cloudflare Workers Edge Data Gateway v3.1 + EuroCompliance Studio
+ * Ultrathink Labs — Cloudflare Workers Edge Data Gateway + EuroCompliance Studio
  * 38 live endpoints + 36 Streamable-HTTP MCP tools + 47 zero-storage SSR compliance & UCP pages ($0/mo).
  */
 
@@ -21,6 +21,12 @@ import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBun
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
 import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderWooCommercePluginPhp } from './wave3_tier2_tools.js';
 
+import { incompleteReport } from './incomplete.js';
+
+function pendingReport(origin, sites, markdown) {
+  return {noCache:true, response:textResponse(incompleteReport(origin, sites, markdown),
+    markdown ? 'text/markdown' : 'text/html', 200, {'cache-control':'no-store',vary:'Accept'})};
+}
 const STUDIO_MAP = new Map([
   ['/studio', { lang: 'en', tab: 1 }], ['/en', { lang: 'en', tab: 1 }], ['/de', { lang: 'de', tab: 1 }],
   ['/fr', { lang: 'fr', tab: 1 }], ['/es', { lang: 'es', tab: 1 }],
@@ -265,7 +271,7 @@ export default {
           if (rows.coverage && !rows.coverage.checked.length) return { noCache: true, response: jsonResponse({ coverage: rows.coverage, error: 'Recall data unavailable. Please retry later.' }, 503) };
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
           const body = JSON.stringify({ provider: 'ultrathink-labs', engine, coverage: rows.coverage, count: rows.length, latency_ms: Date.now() - t0, data: rows });
-          if (hasSsrf || rows.some(row => row?.error) || rows.coverage?.unavailable.length || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
+          if (hasSsrf || rows.some(row => row?.error || row?.partial) || rows.coverage?.unavailable.length || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
           return { status: 200, body, headers: { 'content-type': 'application/json; charset=utf-8' } };
         }, ctx, isPrivate);
       }
@@ -329,6 +335,7 @@ export default {
         return cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
+          if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd);
           if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { compare: cmp }), origin, request) };
           return { status: 200, body: renderCompareHtml(origin, cmp, slug), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, false);
@@ -369,6 +376,7 @@ export default {
           const targetUrl = `https://${rawDomain}`;
           const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl)]);
           if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return { noCache: true, response: jsonResponse({ error: 'Private or forbidden target domain' }, 400) };
+          if (ucpRes.partial) return pendingReport(origin, [ucpRes], wantMd);
           if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } }), origin, request) };
           return { status: 200, body: renderPublicAuditReportHtml(origin, rawDomain, ucpRes, euRes), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, false);

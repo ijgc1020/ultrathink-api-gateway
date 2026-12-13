@@ -102,7 +102,7 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
       url: origin, domain, http_status: 200, agentic_commerce_score: 100, has_ucp_manifest: true,
       ucp_valid: sv.valid, ucp_version: sv.version, ucp_transports: sv.transports, ucp_capabilities: sv.capabilities,
       ucp_signing_keys_count: sv.key_count, has_llms_txt: true, has_a2a_agent_card: true, supports_markdown_for_agents: true,
-      blocked_ai_bots: [], issues: [], generated_ucp_manifest: selfDoc,
+      blocked_ai_bots: [], partial:false, unavailable:[], issues: [], generated_ucp_manifest: selfDoc,
       embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=100)](https://eurocompliancestudio.com/audit/${encodeURIComponent(domain)})`,
     };
   }
@@ -125,6 +125,14 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
       return { url: origin, domain, blocked_ssrf: true, http_status: 400, error: ssrfHit.error, agentic_commerce_score: 0, has_ucp_manifest: false, ucp_valid: false, has_llms_txt: false, blocked_ai_bots: [], issues: [ssrfHit.error] };
     }
     const hasA2a = isA2aJson(a2aResp) || isA2aJson(legacyA2a);
+    // A missing file is a valid observation. Access failures and temporary errors are not.
+    const unknown = r => !r.ok && r.status !== 404 && r.status !== 410;
+    const unavailable = [];
+    if (unknown(ucpResp)) unavailable.push('ucp');
+    if (unknown(llmsResp)) unavailable.push('llms.txt');
+    if (unknown(robResp)) unavailable.push('robots.txt');
+    if (!hasA2a && (unknown(a2aResp) || unknown(legacyA2a))) unavailable.push('a2a');
+    if (unknown(mdResp)) unavailable.push('markdown');
     const supportsMarkdownForAgents = Boolean(mdResp.ok && String(mdResp.headers?.get?.('content-type') || '').toLowerCase().includes('text/markdown'));
     let hasUcp = false;
     let ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: [`No /.well-known/ucp manifest found (HTTP ${ucpResp.status || 0}).`], warnings: [] };
@@ -137,8 +145,9 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
     let score = 15 + (parsed.protocol === 'https:' ? 10 : 0) + (hasUcp ? 25 : 0) + (ucpVal.valid ? 15 : 0) + (ucpVal.key_count > 0 ? 5 : 0) + (hasLlmsTxt ? 20 : 0);
     score += blockedAiBots.length === 0 ? 10 : -Math.min(20, blockedAiBots.length * 7);
     score = Math.max(0, Math.min(100, score));
-    const issues = [...ucpVal.errors, ...ucpVal.warnings];
-    if (!hasLlmsTxt) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
+    const issues = unknown(ucpResp) ? [] : [...ucpVal.errors, ...ucpVal.warnings];
+    if (unavailable.length) issues.unshift('Unverified sources: ' + unavailable.join(', ') + '. Retry before comparing scores.');
+    if (!hasLlmsTxt && !unknown(llmsResp)) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
     if (blockedAiBots.length) issues.push(`robots.txt blocks AI shopping crawlers: ${blockedAiBots.join(', ')}.`);
 
     const out = {
@@ -146,9 +155,13 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
       has_ucp_manifest: hasUcp, ucp_valid: ucpVal.valid, ucp_version: ucpVal.version,
       ucp_transports: ucpVal.transports, ucp_capabilities: ucpVal.capabilities, ucp_signing_keys_count: ucpVal.key_count,
       has_llms_txt: hasLlmsTxt, has_a2a_agent_card: hasA2a, supports_markdown_for_agents: supportsMarkdownForAgents,
-      blocked_ai_bots: blockedAiBots, issues, generated_ucp_manifest: generateUcpManifest(origin),
+      blocked_ai_bots: blockedAiBots, issues, partial:unavailable.length>0, unavailable, generated_ucp_manifest: generateUcpManifest(origin),
       embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${score})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
     };
+    if (out.partial) {
+      out.embed_badge_markdown = '';
+      return out;
+    }
     memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
     return out;
   })();
