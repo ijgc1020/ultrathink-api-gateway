@@ -5,6 +5,7 @@ import { DESK_CLIENT } from './desk_client.js';
 import { STUDIO_CONTROLS } from './studio_controls.js';
 import { buildFaqJsonLdObj, PSEO_PAGES, renderPseoFooterContent } from './pseo_catalog.js';
 import { APIFY_URL, CLIENT_UTIL_JS, IC, RAPIDAPI_PRICING_URL, renderPage } from './ssr_kit.js';
+import { STUDIO_CSS } from './studio_style.js';
 import { GAP_TOOLS, HUB_GRID_HTML } from './tool_catalog.js';
 import { escHtml } from './utils.js';
 
@@ -113,7 +114,7 @@ ${renderPseoFooterContent(pseo, origin, reqPath)}
 
   return renderPage({
     lang: c.lang, origin, canonical, title: pageTitle, desc: pageDesc, ogImg: `${origin}/og/${ogSlug}.svg`,
-    hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true,
+    hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true, extraCss: STUDIO_CSS,
     jsonLd: [
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: pseo ? pageH1 : 'EuroCompliance Studio by Ultrathink Labs', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: canonical, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, description: pageDesc },
       buildFaqJsonLdObj(pseo?.faqs),
