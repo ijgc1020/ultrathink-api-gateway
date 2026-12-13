@@ -130,3 +130,31 @@ test('HTML date revalidation works when the edge omits an ETag, but a stale expl
   assert.equal((await check('/en',{headers:{'if-modified-since':date,'if-none-match':'"old"'}})).status,200);
   assert.equal((await check('/en',{headers:{'if-modified-since':'invalid date'}})).status,200);
 });
+
+test('the Sheets storefront example checks the current Worker documents without invented network timing',async()=>{
+  const result = await (await check('/v1/seo-geo-audit?url=https://eurocompliancestudio.com')).json();
+  const row=result.data[0];
+  assert.equal(row.source,'worker-render');
+  assert.equal(row.ttfb_ms,null);
+  assert.ok(row.has_sitemap && row.has_robots_txt && row.has_llms_txt);
+  assert.ok(Number.isInteger(row.seo_score));
+  assert.ok(renderStudioHtml('en','https://eurocompliancestudio.com',1,'/').includes('<title>'+row.title+'</title>'));
+});
+
+test('news and SEC feed denials cannot masquerade as empty result sets',async()=>{
+  const saved=globalThis.fetch;
+  try {
+    for (const [path,code] of [['/v1/google-news?q=sample','GOOGLE_NEWS'],['/v1/sec-form4-buys?filings=3','SEC']]) {
+      for (const status of [200,403,503]) {
+        globalThis.fetch=async()=>new Response('unavailable',{status});
+        const r=await check(path);
+        assert.equal(r.status,503);
+        assert.equal((await r.json()).code,code+'_UNAVAILABLE');
+      }
+      globalThis.fetch=async()=>new Response(code==='SEC'?'<feed></feed>':'<rss><channel></channel></rss>');
+      const empty=await check(path);
+      assert.equal(empty.status,200);
+      assert.equal((await empty.json()).count,0);
+    }
+  } finally {globalThis.fetch=saved;}
+});

@@ -3,7 +3,7 @@
  * 38 live endpoints + 36 Streamable-HTTP MCP tools + 47 zero-storage SSR compliance & UCP pages ($0/mo).
  */
 
-import { engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSecForm4, engineSeoGeo, engineShopify, engineSubstack } from './engines_core.js';
+import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSecForm4, engineSeoGeo, engineShopify, engineSubstack } from './engines_core.js';
 import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
@@ -42,7 +42,7 @@ const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP provides 36 read-only statele
 /** [name, desc, handler, properties, openWorldHint] */
 const MCP_TOOL_DEFS = [
   ['ats_direct_jobs', 'Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs' }, keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }, true],
+  ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a, renderOwnHomepage), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }, true],
   ['ucp_commerce_audit', 'Audit a domain for Google UCP (/.well-known/ucp), A2A agent card, Markdown-for-Agents, /llms.txt, and AI bot access.', async (a) => [await auditUcpAndAgenticCommerce(a.url || 'https://eurocompliancestudio.com')], { url: { type: 'string', description: 'Public HTTPS URL' } }, true],
   ['ucp_compare', 'Compare two public domains head-to-head on Google UCP, A2A agent card, /llms.txt, and AI crawler permissions.', async (a) => [await compareTwoDomainsUcp(a.a || 'allbirds.com', a.b || 'amazon.com')], { a: { type: 'string' }, b: { type: 'string' } }, true],
   ['google_news_intel', 'Fetch Google News articles and publishers for any query.', (a) => engineGoogleNews(a), { queries: { type: 'string' }, when: { type: 'string' }, limit: { type: 'integer' } }, true],
@@ -88,7 +88,7 @@ const MCP_DISCOVERY_TOOLS = MCP_TOOL_DEFS.map(([name, description]) => ({ name, 
 
 const GET_API_MAP = new Map([
   ['/v1/ats-jobs', (sp) => ['ats-direct-jobs-api', engineAtsJobs({ companies: parseCsv(sp.get('companies'), 'greenhouse:stripe,ashby:linear'), keywords: parseCsv(sp.get('keywords'), ''), remoteOnly: sp.get('remote_only') === 'true', limit: clampInt(sp.get('limit'), 20, 1, 100) })]],
-  ['/v1/seo-geo-audit', (sp) => ['technical-seo-audit-pro', engineSeoGeo({ urls: parseCsv(sp.get('urls') || sp.get('url'), 'https://apify.com'), checkAux: sp.get('check_aux') !== 'false' })]],
+  ['/v1/seo-geo-audit', (sp) => ['technical-seo-audit-pro', engineSeoGeo({ urls: parseCsv(sp.get('urls') || sp.get('url'), 'https://apify.com'), checkAux: sp.get('check_aux') !== 'false' }, renderOwnHomepage)]],
   ['/v1/google-news', (sp) => ['google-news-intelligence', engineGoogleNews({ queries: parseCsv(sp.get('q'), 'NVIDIA'), when: sp.get('when') || '7d', country: sp.get('country') || 'US', lang: sp.get('lang') || 'en', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/enrich-domain', (sp) => ['website-contact-email-tech-extractor', engineEnrichDomain({ domains: parseCsv(sp.get('domains') || sp.get('domain'), 'apify.com') })]],
   ['/v1/appstore-reviews', (sp) => ['appstore-reviews-intelligence', engineAppStore({ appIds: parseCsv(sp.get('app_ids') || sp.get('app_id'), '1232780281'), countries: parseCsv(sp.get('countries'), 'us') })]],
@@ -208,6 +208,19 @@ function renderHealth(origin) {
   });
 }
 
+// Workers cannot fetch their own custom domain as an external origin.
+// Use the same HTML and discovery files as the GET handlers for this exact
+// homepage. The response identifies local rendering and omits network timing.
+function renderOwnHomepage(value) {
+  const origin = 'https://eurocompliancestudio.com';
+  if (![origin, origin + '/', 'eurocompliancestudio.com'].includes(value)) return null;
+  const document = text => ({ ok: true, status: 200, text });
+  return {
+    page: { ...document(renderStudioHtml('en', origin, 1, '/')), url: origin + '/' },
+    files: [ROBOTS_TXT(origin), renderLlmsTxt(origin), buildSitemapXml(origin, SITEMAP_EXTRA)].map(document),
+  };
+}
+
 const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 const CC_ASSET = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
@@ -278,7 +291,7 @@ export default {
           try {
             rows = await rowsPromise;
           } catch (err) {
-            if (!(err instanceof TariffSourceUnavailable)) throw err;
+            if (!(err instanceof TariffSourceUnavailable || err instanceof FeedUnavailable)) throw err;
             return { noCache: true, response: jsonResponse({
               provider: 'ultrathink-labs', engine, error: err.message,
               code: err.source + '_UNAVAILABLE', upstream_status: err.status,

@@ -60,11 +60,20 @@ export async function engineAtsJobs({ companies = ['greenhouse:stripe', 'ashby:l
 }
 
 /** 2. Technical SEO & AI-Search (llms.txt / GEO) 0-100 auditor — parallel 1-wave aux fetches. */
-export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = true }) {
+export class FeedUnavailable extends Error {
+  constructor(source, status) {
+    super(source + ' feed unavailable. Please retry later.');
+    this.source = source;
+    this.status = status;
+  }
+}
+
+export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = true }, renderLocal) {
   const list = toStringArray(urls, ['https://apify.com']).slice(0, 5);
   return mapConcurrent(list, 5, async (raw) => {
     const t0 = Date.now();
-    const page = await safeFetchText(raw, { maxBytes: 512_000 });
+    const local = renderLocal?.(raw);
+    const page = local?.page || await safeFetchText(raw, { maxBytes: 512_000 });
     const ttfb = Date.now() - t0;
     if (page.blocked_ssrf) {
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
@@ -87,7 +96,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
 
     let hasRobots = false, hasSitemap = false, hasLlms = false, blockedAiBots = [];
     if (checkAux) {
-      const [rob, llms, sm] = await Promise.all([
+      const [rob, llms, sm] = local?.files || await Promise.all([
         safeFetchText(`${origin}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
         safeFetchText(`${origin}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
         safeFetchText(`${origin}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 }),
@@ -114,7 +123,8 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     if (!jsonLdTypes.length) issues.push('Missing JSON-LD structured data');
     if (blockedAiBots.length) issues.push(`robots.txt blocks AI bots: ${blockedAiBots.join(', ')}`);
     return {
-      url: page.url, final_url: page.url, http_status: page.status, ttfb_ms: ttfb,
+      url: page.url, final_url: page.url, http_status: page.status, ttfb_ms: local ? null : ttfb,
+      source: local ? 'worker-render' : 'http',
       seo_score: Math.max(0, Math.min(100, seo)), ai_geo_score: Math.max(0, Math.min(100, geo)),
       title, title_len: title.length, meta_description_len: metaDesc.length, h1_count: h1Count, canonical,
       has_viewport: hasViewport, open_graph_tags: ogTags, json_ld_types: jsonLdTypes,
@@ -132,7 +142,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
   const batches = await mapConcurrent(toStringArray(queries, ['NVIDIA']).slice(0, 5), 5, async (q) => {
     const qs = encodeURIComponent(wh ? `${q} when:${wh}` : q);
     const r = await fetchText(`https://news.google.com/rss/search?q=${qs}&hl=${lg}-${cc}&gl=${cc}&ceid=${cc}:${lg}`, { maxBytes: 512_000, cfCacheTtl: 180 });
-    if (!r.ok) return [];
+    if (!r.ok || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text)) throw new FeedUnavailable('GOOGLE_NEWS', r.status);
     return parseRssItems(r.text, safeLimit).map((it) => ({
       query: q, title: it.title, source_name: it.source, source_url: it.sourceUrl, published_utc: it.pubDate, google_news_url: it.link,
     }));
@@ -267,12 +277,17 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
   const safeLimit = clampInt(limit, 20, 1, 40);
   const safeMinUsd = clampInt(minUsd, 10000, 0, 100_000_000);
   const atom = await fetchText(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count=${safeLimit}&output=atom`, { maxBytes: 512_000, cfCacheTtl: 180 });
+  if (!atom.ok || !/<feed\b/i.test(atom.text)) throw new FeedUnavailable('SEC', atom.status);
   const links = [...atom.text.matchAll(/href="(https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/[^"]+-index\.htm)"/g)].map((m) => m[1]).slice(0, 12);
   const results = await mapConcurrent(links, 5, async (idxUrl) => {
     const idx = await fetchText(idxUrl, { timeoutMs: 5000, maxBytes: 128_000 });
-    const xmlRel = idx.text.match(/href="(\/Archives\/edgar\/data\/[^"]+\.xml)"/i)?.[1];
-    if (!xmlRel || xmlRel.includes('xslF345')) return null;
-    const xml = (await fetchText(`https://www.sec.gov${xmlRel}`, { timeoutMs: 5000, maxBytes: 256_000 })).text;
+    if (!idx.ok) throw new FeedUnavailable('SEC', idx.status);
+    const xmlRel = [...idx.text.matchAll(/href="(\/Archives\/edgar\/data\/[^"]+\.xml)"/gi)]
+      .map(match => match[1]).find(path => !/xslF345/i.test(path));
+    if (!xmlRel) throw new FeedUnavailable('SEC', idx.status);
+    const filing = await fetchText(`https://www.sec.gov${xmlRel}`, { timeoutMs: 5000, maxBytes: 256_000 });
+    if (!filing.ok || !/<ownershipDocument\b/i.test(filing.text)) throw new FeedUnavailable('SEC', filing.status);
+    const xml = filing.text;
     const txBlocks = [...xml.matchAll(/<nonDerivativeTransaction>([\s\S]*?)<\/nonDerivativeTransaction>/gi)]
       .map((m) => m[1])
       .filter((b) => /<transactionCode>\s*P\s*<\/transactionCode>/i.test(b));
