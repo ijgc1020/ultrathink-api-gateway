@@ -22,7 +22,9 @@ function receipt(d) {
     '<details><summary>EPC SEPA · '+esc(inv.iban)+'</summary><pre>'+esc(d.epc_girocode_payload)+'</pre></details>' : '';
   return '<article class="receipt"><header><b>'+esc(inv.invoice_number || '—')+'</b><time>'+esc(inv.issue_date)+'</time></header>'+
     '<dl>'+field(text.seller,inv.seller_name)+field(text.buyer,inv.buyer_name)+'</dl>'+
-    '<dl>'+field(text.net,money(inv.net_total))+field(text.tax,money(inv.tax_total))+field(text.gross,money(inv.gross_total))+'</dl>'+
+    '<dl>'+field(text.net,money(inv.net_total))+field(text.tax,money(inv.tax_total))+field(text.gross,money(inv.gross_total))+
+    (inv.prepaid_amount?field(text.prepaid||'Prepaid',money(inv.prepaid_amount)):'')+
+    (inv.rounding_amount?field(text.rounding||'Rounding',money(inv.rounding_amount)):'')+'</dl>'+
     '<div class="balance"><span>'+text.due+'</span><b>'+esc(money(inv.amount_due))+'</b></div></article>'+
     '<p class="mut">'+esc(d.profile_detected)+' · '+esc(inv.buyer_reference || inv.seller_vat || d.syntax)+'</p>'+notes+payment;
 }
@@ -163,6 +165,7 @@ function desk(id, sample) {
       if (!response.data?.length) throw new Error(text.fail);
       const d = response.data[0];
       const valid = response.data.every(r => geo ? !!r.repaired_geojson : r.valid);
+      const validCount = geo ? response.data.filter(r => !!r.repaired_geojson).length : (response.valid_count ?? response.data.filter(r => r.valid).length);
       exportData = geo ? (batch ? response.merged_geojson : d.repaired_geojson) :
         (batch ? response.combined_datev_extf_csv : d.datev_extf_csv);
       if (geo) drawParcels(exportData);
@@ -170,9 +173,10 @@ function desk(id, sample) {
       out.innerHTML = batch ? response.data.map((item,i) => '<details><summary>'+
         esc(files[i].name)+' · '+((geo ? item.repaired_geojson : item.valid) ? text.pass : text.fail)+
         '</summary>'+result(item)+'</details>').join('') : result(d);
+      const hasPartialExport = Boolean(batch && !geo && exportData && validCount > 0);
       status.className = 'stamp '+(valid ? 'good' : 'warn');
-      status.textContent = !valid ? text.fail : batch ? response.count+' / '+files.length : geo ? response.data[0].total_area_ha+' ha' : text.pass;
-      el('Export').hidden = !exportData || !valid;
+      status.textContent = batch ? (validCount+' / '+files.length+(valid ? '' : ' · '+text.fail)) : (!valid ? text.fail : geo ? response.data[0].total_area_ha+' ha' : text.pass);
+      el('Export').hidden = !exportData || (!valid && !hasPartialExport);
       if (matchMedia('(max-width:800px)').matches) status.closest('.proof').scrollIntoView({block:'start'});
       utToast(status.textContent,valid?'ok':'bad');
     } catch(e) {

@@ -285,12 +285,13 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
     }
     const roundedTotal = Math.round(totalUsd * 100) / 100;
     if (roundedTotal < safeMinUsd) return null;
+    const txDate = (txBlocks[0].match(/<transactionDate>\s*<value>([^<]+)</)?.[1] || xml.match(/<periodOfReport>([^<]+)</)?.[1] || '').trim();
     return {
       ticker: (xml.match(/<issuerTradingSymbol>([^<]+)</)?.[1] || '').trim(),
       issuer_name: (xml.match(/<issuerName>([^<]+)</)?.[1] || '').trim(),
       insider_name: (xml.match(/<rptOwnerName>([^<]+)</)?.[1] || '').trim(),
       insider_role: (xml.match(/<officerTitle>([^<]+)</)?.[1] || 'Director/Insider').trim(),
-      transaction_code: 'P', shares_bought: totalShares,
+      transaction_date: txDate, transaction_code: 'P', shares_bought: totalShares,
       price_per_share_usd: totalShares ? Math.round((roundedTotal / totalShares) * 100) / 100 : 0,
       total_usd: roundedTotal, filing_url: idxUrl,
     };

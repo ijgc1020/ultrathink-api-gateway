@@ -23,9 +23,11 @@ import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderWooComm
 
 import { incompleteReport } from './incomplete.js';
 
-function pendingReport(origin, sites, markdown) {
-  return {noCache:true, response:textResponse(incompleteReport(origin, sites, markdown),
-    markdown ? 'text/markdown' : 'text/html', 200, {'cache-control':'no-store',vary:'Accept'})};
+function pendingReport(origin, sites, markdown, slug = '') {
+  const headers = { 'cache-control': 'no-store', vary: 'Accept' };
+  if (slug) headers['retry-after'] = '60';
+  return {noCache:true, response:textResponse(incompleteReport(origin, sites, markdown, slug),
+    markdown ? 'text/markdown' : 'text/html', slug ? 503 : 200, headers)};
 }
 const STUDIO_MAP = new Map([
   ['/studio', { lang: 'en', tab: 1 }], ['/en', { lang: 'en', tab: 1 }], ['/de', { lang: 'de', tab: 1 }],
@@ -335,7 +337,7 @@ export default {
         return cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
-          if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd);
+          if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd, slug);
           if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { compare: cmp }), origin, request) };
           return { status: 200, body: renderCompareHtml(origin, cmp, slug), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, false);

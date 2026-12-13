@@ -71,7 +71,7 @@ async function reverseGeocodeFast(lat, lon) {
 
 export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee', operatorName = 'EU Operator GmbH') {
   const repaired = convertAndRepairEudrInput(rawInput);
-  if (!repaired.repaired_geojson?.features?.length) return { ok: false, error: repaired.errors?.[0] || 'Invalid EUDR geometry input.', repaired };
+  if (!repaired.repaired_geojson?.features?.length) return { ok: false, error: repaired.errors?.[0] || repaired.diagnostics?.flatMap(d => d.errors || [])[0] || 'Invalid EUDR geometry input.', repaired };
   const feat = repaired.repaired_geojson.features[0];
   const centroid = extractCentroid(feat.geometry);
   if (!centroid) return { ok: false, error: 'Could not extract valid WGS84 centroid.', repaired };

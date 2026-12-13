@@ -21,7 +21,36 @@ const TRACKERS = [
   ['Hotjar', /static\.hotjar\.com/i],
 ];
 
-const stripXmlComments = (xml) => String(xml || '').replace(/<!--[\s\S]*?-->/g, '');
+function stripXmlComments(xml) {
+  const s = String(xml || '');
+  if (!s.includes('<!--')) return s;
+  let out = '', pos = 0;
+  while (pos < s.length) {
+    const open = s.indexOf('<!--', pos);
+    if (open < 0) { out += s.slice(pos); break; }
+    const close = s.indexOf('-->', open + 4);
+    if (close < 0) { out += s.slice(pos); break; }
+    out += s.slice(pos, open);
+    pos = close + 3;
+  }
+  return out;
+}
+function replaceCdata(xml, escape) {
+  const s = String(xml || '');
+  if (!s.includes('<![CDATA[')) return s;
+  let out = '', pos = 0;
+  while (pos < s.length) {
+    const open = s.indexOf('<![CDATA[', pos);
+    if (open < 0) { out += s.slice(pos); break; }
+    const close = s.indexOf(']]>', open + 9);
+    if (close < 0) { out += s.slice(pos); break; }
+    out += s.slice(pos, open);
+    const body = s.slice(open + 9, close);
+    out += escape ? body.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : body;
+    pos = close + 3;
+  }
+  return out;
+}
 const validXmlCode = n => n === 9 || n === 10 || n === 13 ||
   (n >= 32 && n <= 0xd7ff) || (n >= 0xe000 && n <= 0xfffd) || (n >= 0x10000 && n <= 0x10ffff);
 const decodeXmlEntities = (str) =>
@@ -130,7 +159,7 @@ function extractBlock(ctx, names, attrFilter = '') {
 function extractTag(ctx, names, attrFilter = '') {
   const raw = extractBlock(ctx, names, attrFilter).xml;
   if (!raw) return '';
-  return decodeXmlEntities(raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ')).replace(/\s+/g, ' ').trim();
+  return decodeXmlEntities(replaceCdata(raw, false).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 function parseStrictAmount(raw) {
   const s = String(raw || '').trim();
@@ -153,7 +182,7 @@ function invoiceRoot(xml) {
     if (end < 0) return '';
     const token = xml.slice(start + 1, end);
     cursor = end + 1;
-    if (!root && /^\?xml\s.*\?$/s.test(token)) continue;
+    if (!root && /^\?[\w.-]+(?:\s[\s\S]*)?\?$/.test(token) && !token.includes('<')) continue;
     const name = /^\/?([\w.:-]+)(?=[\s/]|$)/.exec(token)?.[1];
     if (!name || token.includes('<')) return '';
     if (token.startsWith('/')) {
@@ -179,7 +208,7 @@ const formatDatevDdMm = (iso) => { const c = String(iso || '').replace(/\D/g, ''
 
 /** 20A. Deterministic EN 16931 E-Invoice Validator (XRechnung 3.0.2 / ZUGFeRD / Factur-X / Peppol BIS 3.0). */
 export function validateEinvoiceXml(xmlRaw) {
-  const xml = stripXmlComments(String(xmlRaw || '').trim()).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t) => t.replaceAll('&', '&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'));
+  const xml = replaceCdata(stripXmlComments(String(xmlRaw || '').trim()), true);
   if (!xml || !xml.startsWith('<')) return { valid: false, syntax: 'UNKNOWN', errors: ['Input is not valid XML'], warnings: [], invoice: null };
   for (const [, ref] of xml.matchAll(/&#(x[\da-f]+|\d+);/gi)) {
     if (!validXmlCode(Number(/^x/i.test(ref) ? '0'+ref : ref))) {
@@ -218,8 +247,16 @@ export function validateEinvoiceXml(xmlRaw) {
 
   const totals = extractBlock(settlement, ['LegalMonetaryTotal', 'SpecifiedTradeSettlementHeaderMonetarySummation']);
   const taxHeader = isCii ? totals : extractBlock(doc, ['TaxTotal']);
+  const taxAccountingCurrency = extractTag(isCii ? settlement : headerScope, ['TaxCurrencyCode']).toUpperCase();
   const netP = parseStrictAmount(extractTag(totals, ['TaxExclusiveAmount', 'TaxBasisTotalAmount']));
-  const taxP = parseStrictAmount(extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']));
+  const ciiTaxMatches = isCii ? [...totals.xml.matchAll(/<(?:[\w.-]+:)?TaxTotalAmount\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?TaxTotalAmount>/gi)] : [];
+  const ciiTaxRaw = ciiTaxMatches.length > 1
+    ? (ciiTaxMatches.find(([, attrs]) => {
+      const m = /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(attrs);
+      return !m || m[1].toUpperCase() === currency;
+    })?.[2] ?? '')
+    : extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']);
+  const taxP = parseStrictAmount(isCii ? ciiTaxRaw : extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']));
   const grossP = parseStrictAmount(extractTag(totals, ['TaxInclusiveAmount', 'GrandTotalAmount']));
   const payableP = parseStrictAmount(extractTag(totals, ['PayableAmount', 'DuePayableAmount']));
   const prepaidP = parseStrictAmount(extractTag(totals, ['PrepaidAmount', 'TotalPrepaidAmount']));
@@ -237,12 +274,12 @@ export function validateEinvoiceXml(xmlRaw) {
     if (moneyFields.has(field)) { errors.push('TOTALS: Duplicate monetary total.'); break; }
     moneyFields.add(field);
   }
-  const currencies = [...totals.xml.matchAll(/\bcurrencyID\s*=\s*["']([^'"]*)["']/gi)];
-  if (currencies.some(([, code]) => code !== currency)) {
+  const currencies = [...totals.xml.matchAll(/<(?:[\w.-]+:)?([\w-]+)\b[^>]*\bcurrencyID\s*=\s*["']([^'"]*)["']/gi)];
+  if (currencies.some(([, tag, code]) => code !== currency && !(isCii && tag.toLowerCase() === 'taxtotalamount' && taxAccountingCurrency && code.toUpperCase() === taxAccountingCurrency))) {
     errors.push('CURRENCY: Inconsistent currency in invoice totals. Review the amounts before exporting.');
   }
   if (!taxP.present) warnings.push('No tax total supplied. Calculations assume zero tax.');
-  const creditNote = root === 'creditnote' || (isCii && extractTag(headerScope, ['TypeCode']) === '381');
+  const creditNote = root === 'creditnote' || extractTag(headerScope, isCii ? ['TypeCode'] : ['InvoiceTypeCode', 'CreditNoteTypeCode']) === '381';
 
   const payeeAcct = extractBlock(settlement, ['PayeeFinancialAccount', 'PayeePartyCreditorFinancialAccount']);
   const rawIban = extractTag(payeeAcct, ['IBANID', 'ID']).replace(/\s+/g, '').toUpperCase();

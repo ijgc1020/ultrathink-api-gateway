@@ -54,13 +54,13 @@ tabs.forEach((tab,i) => tab.addEventListener('keydown',e=>{
   if (Number.isInteger(k)) { e.preventDefault(); tabs[k].focus(); tabs[k].click(); }
 }));
 
-function wireCheck(fieldId, buttonId, outputId, check, invalidate = () => {}) {
+function wireCheck(fieldId, buttonId, outputId, check, invalidate = () => {}, idleText = text.wait) {
   const field=$(fieldId), btn=$(buttonId), out=$(outputId);
   let task;
   field.addEventListener('input',()=>{
     task?.abort();
     task = null;
-    btn.disabled=false; out.textContent=text.wait; out.removeAttribute('aria-busy'); invalidate();
+    btn.disabled=false; out.textContent=idleText; out.removeAttribute('aria-busy'); invalidate();
   });
   field.addEventListener('keydown',event=>{ if(event.key==='Enter') btn.click(); });
   btn.onclick = async () => {
@@ -97,14 +97,13 @@ wireCheck('recallCode','recallRun','recallOut',async signal => {
       esc(row.published_date)+' '+(href?'<a href="'+esc(href)+'" target="_blank" rel="noopener">RappelConso ↗</a>':'')+'</article>';
   }).join('') : 'No exact match in the French records searched. Check the official notice and lot number before drawing conclusions.';
 });
-$('proKeyInput').oninput = () => { $('proBadge').className = ''; };
 wireCheck('proKeyInput','verify','proBadge',async signal => {
   const key = $('proKeyInput').value.trim();
   const response = await getResult('/v1/auth-check',{headers:{'x-api-key':key}},signal);
   if (signal.aborted) return;
   $('proBadge').textContent = response.valid ? text.pass : text.fail;
   $('proBadge').className = response.valid ? 'good' : 'err';
-});
+}, () => { $('proBadge').className = ''; }, '');
 // Do not restore or persist a commercial key between visits.
 try { localStorage.removeItem('ut_pro_key'); localStorage.removeItem('ut_pro'); } catch {}
 const qpUrl=new URLSearchParams(location.search).get('url');

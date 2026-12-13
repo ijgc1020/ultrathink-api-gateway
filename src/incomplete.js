@@ -12,7 +12,7 @@ function state(site, id, prop) {
   if (id==='ucp' && site.has_ucp_manifest && !site.ucp_valid) return 'Needs review';
   return site[prop] ? 'Found' : 'Not detected';
 }
-export function incompleteReport(origin, sites, markdown) {
+export function incompleteReport(origin, sites, markdown, slug = '') {
   const title = sites.map(s => s.domain).join(' vs ') + ' · Incomplete check';
   const desc = 'One or more sources did not respond reliably. Try again before using these results.';
   const rows = checks.map(([id,name,prop])=>[name,...sites.map(site=>state(site,id,prop))]);
@@ -20,7 +20,7 @@ export function incompleteReport(origin, sites, markdown) {
   if (markdown) return ['# '+title,'',desc,'',labels.join(' | '), labels.map(()=>'---').join(' | '), ...rows.map(row=>row.join(' | '))].join('\n');
   const cells = (row,tag) => row.map(cell=>'<' + tag + '>' + escHtml(cell) + '</' + tag + '>').join('');
   const compare = sites.length > 1;
-  const canonical = origin + (compare ? '/compare?a='+sites[0].domain+'&b='+sites[1].domain : '/audit/'+sites[0].domain);
+  const canonical = origin + (compare ? (slug ? '/compare/'+encodeURIComponent(slug) : '/compare?a='+sites[0].domain+'&b='+sites[1].domain) : '/audit/'+sites[0].domain);
   const bodyHtml = `<section class="spec-hd"><div class="kicker">Storefront discovery</div>
     <h1 style="overflow-wrap:anywhere">${escHtml(title)}</h1><p class="sub">${desc}</p></section>
     <div class="card"><div class="tbl-wrap"><table><thead><tr>${cells(labels,'th')}</tr></thead>

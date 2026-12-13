@@ -31,7 +31,8 @@ html[data-theme=dark] footer{color:var(--fg-2)}
 :where(.grid,.spec-split,.desk,.row,.fgrid,.tb-in,.proof,.vs-grid)>*{min-width:0}
 h1,h2,h3,dd,pre,.box,.card,.panel,footer,.k b,.mut,.probar{overflow-wrap:anywhere}
 button,.btn,input,select,textarea{max-width:100%}
-button,.btn{line-height:1.35;white-space:normal}
+button,.btn{line-height:1.35;white-space:normal;overflow-wrap:normal;word-break:normal}
+td .btn,td button{white-space:nowrap}
 button.pri,.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-fg)}
 button.pri:hover,.btn.pri:hover{opacity:1;background:color-mix(in srgb,var(--acc) 90%,var(--fg));box-shadow:0 4px 10px #173a9d1a}
 button:not(:disabled):active,.btn:active{transform:scale(.975)}
@@ -161,7 +162,7 @@ button[aria-busy=true]::after{content:'';width:12px;height:12px;border:2px solid
   .tab span:after{content:attr(data-short);font-size:11px;font-weight:600}
   .tab[aria-selected=true] span:after{font-weight:700}
   .tb-in{min-height:58px}.tb-brand{font-size:15px;gap:6px}.brand-ic{width:21px;height:21px}.tb-util{gap:6px}
-  .cmd-trig kbd{display:none}.cmd-trig,.icon-btn{width:41px;height:41px;min-height:41px;justify-content:center;padding:0}
+  .cmd-trig kbd{display:none}.cmd-trig,.icon-btn{width:44px;height:44px;min-height:44px;justify-content:center;padding:0}
   .hero-langs{margin-bottom:16px}.hero-langs a{padding:9px 12px}
   .hero-split .ledger{display:block;position:absolute;top:-15px;width:130px;right:0;z-index:-1}
   .desk>div{padding:21px 18px}.receipt{padding:20px 15px}.balance b{font-size:20px}

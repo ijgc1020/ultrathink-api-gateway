@@ -610,6 +610,38 @@ for (const slug of allHtmlPages) {
   assert(h.includes('id="cmdModal"') && h.includes('id="utToasts"') && h.includes('id="themeBtn"'), `Missing global shell controls on ${slug}`);
 }
 
+// 11H. 2026-12-12 Corpus Sweep Regression Guards (ReDoS O(n), ZUGFeRD upload, UBL 381, XML PI, CII dual-currency, CSS nowrap/44px, IKEA FAQ, EUDR error detail)
+const tCdata = Date.now();
+await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: '<ubl:Invoice>' + '<![CDATA['.repeat(30000) + '<!--'.repeat(30000) + '</ubl:Invoice>' });
+const cdataMs = Date.now() - tCdata;
+assert(cdataMs < 150, `CDATA/Comment ReDoS regression: took ${cdataMs}ms`);
+
+const ubl381Xml = ublValid.replace('<cbc:IssueDate>', '<cbc:InvoiceTypeCode>381</cbc:InvoiceTypeCode><cbc:IssueDate>');
+const rUbl381 = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ubl381Xml })).json()).data[0];
+assert.equal(rUbl381.valid, true, `UBL 381 credit note failed: ${rUbl381.errors.join('; ')}`);
+assert.equal(rUbl381.invoice.credit_note, true);
+assert.equal(rUbl381.epc_girocode_payload, '');
+assert(rUbl381.datev_extf_csv.includes(';H;'));
+
+const ublPiXml = ublValid.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="xrechnung.xsl"?>');
+const rUblPi = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ublPiXml })).json()).data[0];
+assert.equal(rUblPi.valid, true, `XML stylesheet PI rejected: ${rUblPi.errors.join('; ')}`);
+
+const ciiDualXml = ciiValid
+  .replace('<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>', '<ram:TaxCurrencyCode>EUR</ram:TaxCurrencyCode><ram:InvoiceCurrencyCode>USD</ram:InvoiceCurrencyCode>')
+  .replace('<ram:TaxTotalAmount>100.00</ram:TaxTotalAmount>', '<ram:TaxTotalAmount currencyID="EUR">92.00</ram:TaxTotalAmount><ram:TaxTotalAmount currencyID="USD">100.00</ram:TaxTotalAmount>');
+const rCiiDual = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ciiDualXml })).json()).data[0];
+assert.equal(rCiiDual.valid, true, `CII dual-currency TaxTotalAmount failed: ${rCiiDual.errors.join('; ')}`);
+assert.equal(rCiiDual.invoice.tax_total, 100);
+
+const zugferdHtml = await (await call('/zugferd-pdf-extractor')).text();
+assert(zugferdHtml.includes('runTool(opBtn,validateExtracted)') && zugferdHtml.includes('if(toolTask) toolTask.valid='), 'ZUGFeRD drop upload must route through runTool with guarded toolTask');
+assert(lbHtml.includes('td .btn,td button{white-space:nowrap}') && lbHtml.includes('width:44px;height:44px;min-height:44px'), 'Leaderboard nowrap & mobile 44px touch targets required');
+assert(lbHtml.includes('PayPal, Chewy, IKEA') && !lbHtml.includes('Nike, IKEA, Zalando'), 'Leaderboard FAQ must reflect IKEA live UCP status');
+const rForest4ha = (await (await call('/v1/eudr-forest-risk', { method: 'POST', body: JSON.stringify({ type: 'Feature', properties: { Area: '4.5 ha' }, geometry: { type: 'Point', coordinates: [-75.561234, 6.241234] } }) })).json()).data[0];
+assert.equal(rForest4ha.ok, false);
+assert(String(rForest4ha.error).includes('TRACES-4HA'), `Forest-risk should surface TRACES-4HA detail, got: ${rForest4ha.error}`);
+
 console.log(
-  `PASS EuroCompliance Gateway 3.2.0 integration suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 3.2.0 integration suite (38 endpoints, 36 MCP tools, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

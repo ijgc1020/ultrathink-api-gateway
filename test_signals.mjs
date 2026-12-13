@@ -39,7 +39,7 @@ test('incomplete results never suppress a successful retry',async t=>{
   assert.equal((await (await get(path)).json()).data[0].partial,false);
 });
 test('no winner, score badge or stale report on an incomplete comparison',async t=>{
-  fixture(t,(host,path)=>host==='blocked.example' && path==='/.well-known/ucp'?failed():null);
+  fixture(t,(host,path)=>(host==='blocked.example'||host==='amazon.com') && path==='/.well-known/ucp'?failed():null);
   const pair='?a=up.example&b=blocked.example';
   const json=await get('/v1/ucp-compare'+pair);
   assert.match(json.headers.get('cache-control'),/no-store/);
@@ -54,6 +54,11 @@ test('no winner, score badge or stale report on an incomplete comparison',async 
     assert.match(text,/Incomplete check/);
     assert.doesNotMatch(text,/leads by|badge\/ucp\?domain=|tied at/);
   }
+  const curated=await get('/compare/allbirds-vs-amazon');
+  assert.equal(curated.status,503);
+  assert.equal(curated.headers.get('retry-after'),'60');
+  assert.match(curated.headers.get('cache-control'),/no-store/);
+  assert.match(await curated.text(),/\/compare\/allbirds-vs-amazon/);
 });
 test('complete comparisons compute the correct winner and ties in either direction',async t=>{
   fixture(t,(host,path)=>host==='higher.example' && path==='/.well-known/ucp'?Response.json(generateUcpManifest('https://higher.example')):null);

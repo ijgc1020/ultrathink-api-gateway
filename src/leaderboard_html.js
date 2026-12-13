@@ -62,7 +62,7 @@ export function renderUcpLeaderboardHtml(origin) {
         distribution: [{ '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: `${origin}/v1/ucp-leaderboard` }],
       },
       { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: [
-        { '@type': 'Question', name: 'Which major brands have adopted Google Universal Commerce Protocol (UCP) in 2026?', acceptedAnswer: { '@type': 'Answer', text: `In our live audit of ${m.brands_audited} global brands, ${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited}) — including PayPal, Chewy, and Shopify Plus DTC leaders (Allbirds, Brooklinen, ColourPop, Glossier, Gymshark) — serve valid /.well-known/ucp manifests, whereas Amazon, Walmart, Nike, IKEA, Zalando, and Decathlon have zero UCP support.` } },
+        { '@type': 'Question', name: 'Which major brands have adopted Google Universal Commerce Protocol (UCP) in 2026?', acceptedAnswer: { '@type': 'Answer', text: `In our live audit of ${m.brands_audited} global brands, ${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited}) — including PayPal, Chewy, IKEA, and Shopify Plus DTC leaders (Allbirds, Brooklinen, ColourPop, Glossier, Gymshark) — serve valid /.well-known/ucp manifests, whereas Amazon, Walmart, Nike, Zalando, and Decathlon have zero UCP support.` } },
         { '@type': 'Question', name: 'What percentage of top brands block AI shopping crawlers in robots.txt?', acceptedAnswer: { '@type': 'Answer', text: `${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited}) actively block major AI crawlers in robots.txt, while ${m.llms_txt_pct}% (${m.llms_txt_count}/${m.brands_audited}) publish /llms.txt.` } },
       ] },
     ],

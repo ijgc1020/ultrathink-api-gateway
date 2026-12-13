@@ -34,7 +34,7 @@ async function toolRequest(path,options={}) {
   if(row?.error || row?.blocked_ssrf || row?.ok===false)throw new Error(row.error||'No usable result.');
   if(row?.errors?.length && !row.diagnostics && !row.invoice) throw new Error(row.errors.join(' '));
   if(!row)throw new Error(json.error||'No data returned. Check the input and try again.');
-  toolTask.valid=!!row.sanitized_csv || row.valid!==false && row.repair_complete!==false && row.self_validated_en16931!==false;
+  if(toolTask) toolTask.valid=!!row.sanitized_csv || row.valid!==false && row.repair_complete!==false && row.self_validated_en16931!==false;
   return {json:async()=>json,ok:true,status:response.status};
 }
 
