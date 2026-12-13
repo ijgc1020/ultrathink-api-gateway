@@ -119,3 +119,14 @@ test('CSV handling preserves quoted rows, rejects incomplete exports and flags u
     assert(!review('Title,Variant HS Code\n'+csv).valid);
   }
 });
+
+test('HTML date revalidation works when the edge omits an ETag, but a stale explicit tag takes precedence',async()=>{
+  const response=await check('/en');
+  const date=response.headers.get('last-modified');
+  assert(Number.isFinite(Date.parse(date)));
+  const conditional=await check('/en',{headers:{'if-modified-since':date}});
+  assert.equal(conditional.status,304);
+  assert.equal((await conditional.text()).length,0);
+  assert.equal((await check('/en',{headers:{'if-modified-since':date,'if-none-match':'"old"'}})).status,200);
+  assert.equal((await check('/en',{headers:{'if-modified-since':'invalid date'}})).status,200);
+});

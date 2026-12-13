@@ -351,11 +351,18 @@ export function cachedStatic(request, key, builder, contentType, cacheControl, e
     const etag = fnv1aEtag(body);
     const svgCsp = contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {};
     const headers = { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...svgCsp, 'cache-control': cacheControl, etag, 'x-edge-cache': 'STATIC-MEM', ...extraHeaders };
+    // Some intermediaries omit a weak HTML ETag. Give this rendered copy a
+    // second validator without changing compression or zone-wide settings.
+    if (contentType === 'text/html') headers['last-modified'] = new Date().toUTCString();
     entry = memoSet(STATIC_MEMO, key, { bytes, etag, headers }, 360);
   }
   if (request?.headers?.get?.('if-none-match')) {
     const notMod = checkNotModified(request, entry.etag, entry.headers);
     if (notMod) return notMod;
+  } else if (entry.headers['last-modified'] &&
+      request?.headers?.get('if-modified-since') === entry.headers['last-modified'] &&
+      (request.method === 'GET' || request.method === 'HEAD')) {
+    return new Response(null, { status:304, headers:entry.headers });
   }
   return new Response(entry.bytes, { status: 200, headers: entry.headers });
 }
