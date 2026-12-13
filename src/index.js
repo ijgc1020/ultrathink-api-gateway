@@ -210,7 +210,7 @@ function renderHealth(origin) {
 const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 const CC_ASSET = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
-const SITEMAP_EXTRA = [['/compare', '0.9', 'daily'], ...[...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']), ...[...CURATED_MAP.keys()].map((s) => [`/compare/${s}`, '0.85', 'weekly'])];
+const SITEMAP_EXTRA = [...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']);
 
 export default {
   async fetch(request, env, ctx) {

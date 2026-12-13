@@ -88,7 +88,8 @@ assert.equal(mcpDisc.tool_count, 36);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 66, 'Sitemap must include >=66 canonical URLs');
+assert((smXml.match(/<url>/g) || []).length >= 54, 'Sitemap must include >=54 deterministic indexable URLs');
+assert(!smXml.includes('/compare</loc>') && !smXml.includes('/compare/'), 'Sitemap must exclude noindex /compare and live-probed /compare/* URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));
 
