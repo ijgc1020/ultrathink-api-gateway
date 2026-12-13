@@ -155,7 +155,7 @@ export function buildSitemapXml(origin, extraPaths = []) {
     ['/', '1.0', 'daily'], ['/ucp-leaderboard', '0.95', 'daily'], ...extraPaths,
     ['/en', '0.9', 'weekly'], ['/de', '0.9', 'weekly'], ['/fr', '0.9', 'weekly'], ['/es', '0.9', 'weekly'],
     ...Object.keys(PSEO_PAGES).map((p) => [p, '0.85', 'weekly']),
-    ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
+    ['/integrations', '0.8', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
     ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
     ['/.well-known/agent-card.json', '0.7', 'weekly'],
   ];

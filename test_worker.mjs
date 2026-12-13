@@ -34,9 +34,10 @@ for (const copy of ['Zero-Storage Commitment', 'id="sheets"', 'Remove saved key'
 }
 assert(!privacy.includes('stores only optional Pro unlock status'));
 const integrations = await (await call('/integrations')).text();
-for (const copy of ['id="sheets"', '/privacy#sheets', 'ULTRATHINK_UCP(A2)', '/releases/tag/v2.1.0', 'https://apify.com/ultrathink-labs']) {
+for (const copy of ['id="sheets"', '/privacy#sheets', 'ULTRATHINK_UCP(A2)', 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj', '/releases/tag/v2.1.0', 'https://apify.com/ultrathink-labs']) {
   assert(integrations.includes(copy));
 }
+assert(!integrations.includes('review preparation'));
 assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
@@ -96,7 +97,8 @@ assert.equal(mcpDisc.tool_count, 36);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
-assert((smXml.match(/<url>/g) || []).length >= 54, 'Sitemap must include >=54 deterministic indexable URLs');
+assert((smXml.match(/<url>/g) || []).length >= 55, 'Sitemap must include >=55 deterministic indexable URLs');
+assert(smXml.includes('/integrations</loc>'), 'Sitemap must include /integrations');
 assert(!smXml.includes('/compare</loc>') && !smXml.includes('/compare/'), 'Sitemap must exclude noindex /compare and live-probed /compare/* URLs');
 const badgeSvg = await (await call('/badge/ucp?score=98&domain=<script>')).text();
 assert(badgeSvg.includes('<svg') && badgeSvg.includes('98/100') && !badgeSvg.includes('<script>'));

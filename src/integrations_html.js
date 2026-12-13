@@ -37,10 +37,11 @@ export function renderIntegrationsHtml(origin) {
         <p>With the add-on installed, open <strong>Extensions → Ultrathink Data → Formulas and connection</strong>. Select <strong>Add example sheet</strong> from the add-on menu to see all seven formulas as plain text.</p>
         <p>Formulas send their arguments to the gateway. Use public data only. A saved key connects one spreadsheet at a time. Editors can use the owner’s quota. <a href="/privacy#sheets">How Sheets data is handled</a></p>
       </div></section>
-      <section id="chrome"><div class="label">Chrome · Preview</div><div>
+      <section id="chrome"><div class="label">Chrome Web Store</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
         <p>Open the popup on a public page and expand Page signals to inspect headings, metadata and crawler access. Copy a Markdown summary for an editor or export JSON for a workflow. Review the suggested links before publishing an llms.txt file.</p>
-        <p>While the extension is in review preparation, you can <a href="/compare">compare two public sites in Studio</a>.</p>
+        <p>Install the live extension from the Chrome Web Store, or <a href="/compare">compare two public sites in Studio</a> without installing anything.</p>
+        <a class="install" href="https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj">Install Chrome extension</a>
       </div></section>
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>
