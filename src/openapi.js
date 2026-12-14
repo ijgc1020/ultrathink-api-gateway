@@ -72,6 +72,7 @@ export function buildOpenApi(origin) {
   const paths = {};
   for (const [path, method, operationId, summary, parameters, requestBody, extraRes] of ENDPOINTS) {
     const op = { operationId, summary, responses: { ...STD_RES, ...(extraRes || {}) } };
+    if (!path.startsWith('/v1/x402/') || path === '/v1/x402/catalog') op.security = [];
     if (parameters?.length) op.parameters = parameters;
     if (requestBody) op.requestBody = requestBody;
     paths[path] = { [method]: op };
@@ -81,6 +82,11 @@ export function buildOpenApi(origin) {
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
       version: '3.3.1',
+      contact: {
+        name: 'Ultrathink Labs',
+        email: 'ijgc1020pr@gmail.com',
+        url: 'https://eurocompliancestudio.com',
+      },
       description: '45 sub-second Cloudflare Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs) & 40 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt benchmarks, SEC Equity DD, Polymarket CLOB slippage, Solana+Base token safety, and prompt-injection-safe web extraction.',
     },
     servers: [{ url: o }],
