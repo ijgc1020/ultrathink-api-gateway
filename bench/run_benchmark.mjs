@@ -62,6 +62,6 @@ for (const probe of PROBES) {
 if (AS_JSON) {
   console.log(JSON.stringify({ base_url: BASE, timestamp: new Date().toISOString(), results }, null, 2));
 } else {
-  console.log(`\nUltrathink Agent Decision Desk v4.0.0 — Reproducible Live Edge Benchmark (${BASE})`);
+  console.log(`\nUltrathink Agent Decision Desk v4.1.0 — Reproducible Live Edge Benchmark (${BASE})`);
   console.table(results);
 }

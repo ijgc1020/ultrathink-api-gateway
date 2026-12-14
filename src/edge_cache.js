@@ -73,7 +73,7 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v4/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://cache.ultrathink.internal/v41/${hashedKey}`, { method: 'GET' });
 }
 
 function isCacheablePayload(data) {
