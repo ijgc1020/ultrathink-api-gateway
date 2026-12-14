@@ -154,9 +154,9 @@ export function buildSitemapXml(origin, extraPaths = []) {
     ['/', '1.0', 'daily'], ['/ucp-leaderboard', '0.95', 'daily'], ...extraPaths,
     ['/en', '0.9', 'weekly'], ['/de', '0.9', 'weekly'], ['/fr', '0.9', 'weekly'], ['/es', '0.9', 'weekly'],
     ...Object.keys(PSEO_PAGES).map((p) => [p, '0.85', 'weekly']),
-    ['/integrations', '0.8', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
+    ['/integrations', '0.8', 'weekly'], ['/benchmarks', '0.9', 'daily'], ['/skill.md', '0.85', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
     ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
-    ['/.well-known/agent-card.json', '0.7', 'weekly'],
+    ['/.well-known/agent-card.json', '0.7', 'weekly'], ['/.well-known/x402', '0.85', 'daily'],
   ];
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${corePaths.map(([p, prio, freq]) => `<url><loc>${o}${escXml(p)}</loc><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`).join('')}</urlset>`;
 }
@@ -166,15 +166,18 @@ export function buildLlmsFullTxt(origin) {
   const gapLines = [...GAP_TOOLS.values()].map((t) => `- [${t.hub.replace(/^[^A-Za-z0-9]+/, '')}](${origin}${t.path}) — ${t.desc}`).join('\n');
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge MCP (Complete Reference)
 
-> Zero-storage stateless European compliance toolkit, Google Universal Commerce Protocol (UCP) validator, AI-Search GEO scanner, 38 Edge API endpoints, and 36 Remote MCP tools hosted on Cloudflare Edge.
+> Zero-storage stateless European compliance toolkit, Google Universal Commerce Protocol (UCP) validator, AI-Search GEO scanner, 45 Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs), and 40 Remote MCP tools hosted on Cloudflare Edge.
 
 ## Canonical Machine-Readable Discovery Endpoints
-- Remote MCP Server (Streamable HTTP JSON-RPC 2.0): \`POST ${origin}/mcp\`
+- Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 40 tools): \`POST ${origin}/mcp\`
 - MCP Discovery Manifest: ${origin}/.well-known/mcp.json
+- Dual-Chain x402 v2 Agent Decision Desk Catalog (Base + Solana USDC): ${origin}/.well-known/x402
+- Head-to-Head Agent API Benchmarks: ${origin}/benchmarks (JSON: ${origin}/benchmarks?format=json)
+- Plug-and-Play Agent Skill: ${origin}/skill.md
 - Google UCP Manifest: ${origin}/.well-known/ucp
 - Google A2A Protocol Agent Card: ${origin}/.well-known/agent-card.json (alias: /.well-known/agent.json)
 - Markdown for Agents Content Negotiation: send \`Accept: text/markdown\` (or \`?format=md\`) to any HTML page
-- OpenAPI 3.1 Specification (38 endpoints): ${origin}/openapi.json
+- OpenAPI 3.1 Specification (45 endpoints): ${origin}/openapi.json
 - Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
 - Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Short AI Index: ${origin}/llms.txt

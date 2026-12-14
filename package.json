@@ -1,9 +1,9 @@
 {
   "name": "ultrathink-api-gateway",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test test_release.mjs test_signals.mjs test_action.mjs && node test_worker.mjs"
+    "test": "node --test test_release.mjs test_signals.mjs test_action.mjs test_x402.mjs && node test_worker.mjs"
   }
 }

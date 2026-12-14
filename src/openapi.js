@@ -1,4 +1,4 @@
-/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v3.1 (38 live endpoints, memoized). */
+/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v3.3 (45 live endpoints, memoized). */
 
 import { memoSet } from './utils.js';
 
@@ -53,6 +53,13 @@ const ENDPOINTS = [
   ['/v1/ai-attribution-kit', 'get', 'getAiAttributionKit', 'Generate GA4 AI-Shopping Channel Regex, Cloudflare Worker AI-Crawler Logger & Nginx AI-Bot Log Filter', [p('domain', 'string', 'yourstore.com')]],
   ['/v1/cpsc-cpc', 'post', 'generateCpscCpc', "Generate 7-Element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 Tracking Label", [], JSON_BODY],
   ['/v1/epr-lucid-calc', 'post', 'calculateEuEprLucid', 'EU Packaging EPR Calculator (Germany VerpackG LUCID & France AGEC/CITEO Triman Annual kg & Fee Estimate)', [], JSON_BODY],
+  ['/v1/x402/catalog', 'get', 'getX402Catalog', 'Machine-Readable Dual-Chain (Base + Solana USDC) x402 v2 Discovery Catalog & Bazaar Schemas'],
+  ['/v1/x402/equity-dd', 'get', 'getX402EquityDd', 'x402 v2 ($0.02 Base+Solana USDC): Fused SEC EDGAR Form 4 Insider Clusters, 8-K Item 4.02 Risk, 13D/13G, USAspending Contracts & Verdict', [p('ticker', 'string', 'NVDA'), p('limit', 'integer', 5), p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
+  ['/v1/x402/insider-trades', 'get', 'getX402InsiderTrades', 'x402 v2 ($0.02 Base+Solana USDC): Drop-In SEC Insider Trades + Cluster Scoring, 8-K Risk & Verdict (Commercial Use Allowed)', [p('ticker', 'string', 'AAPL'), p('limit', 'integer', 5), p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
+  ['/v1/x402/prediction-edge', 'get', 'getX402PredictionEdge', 'x402 v2 ($0.015 Base+Solana USDC): Polymarket CLOB Orderbook Depth, VWAP Slippage ($100/$1k/$10k), Dynamic Taker Fee p*(1-p) & Kalshi Match', [p('query', 'string', 'bitcoin'), p('slug'), p('market_id')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
+  ['/v1/x402/token-verdict', 'get', 'getX402TokenVerdict', 'x402 v2 ($0.02 Base+Solana USDC): Dual-Chain Solana + Base/EVM Pre-Trade Token Safety & Liquidity Verdict (GoPlus + DexScreener + RugCheck)', [p('address', 'string', 'So11111111111111111111111111111111111111112'), p('chain', 'string', 'solana', ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
+  ['/v1/x402/company-compliance-dd', 'get', 'getX402CompanyComplianceDd', 'x402 v2 ($0.05 Base+Solana USDC): Pan-EU / LATAM / Global KYB + France BODACC Insolvency + Live EU Site Compliance & Google UCP Dossier', [p('q', 'string', 'mistral'), p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('url'), p('vat_country'), p('vat_number')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.05 USDC on Base or Solana)' } }],
+  ['/v1/x402/web-extract', 'get', 'getX402WebExtract', 'x402 v2 ($0.015 Base+Solana USDC): SSRF-Hardened URL to Clean Markdown, JSON-LD, Contacts, Tech Stack & Prompt-Injection Scanner', [p('url', 'string', 'https://eurocompliancestudio.com'), p('max_chars', 'integer', 12000)], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
 ];
 
 export const OPENAPI_PATHS = ENDPOINTS.map(([path]) => path);
@@ -72,9 +79,9 @@ export function buildOpenApi(origin) {
   const spec = {
     openapi: '3.1.0',
     info: {
-      title: 'Ultrathink Labs Global Edge Data, Google UCP & EU Compliance API',
-      version: '3.2.0',
-      description: '38 sub-second Cloudflare Edge API endpoints & 36 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt Top-100 benchmarks, US/UK HTS tariffs, global GTIN recalls, and sovereign EU/Asia/US registries.',
+      title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
+      version: '3.3.0',
+      description: '45 sub-second Cloudflare Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs) & 40 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt benchmarks, SEC Equity DD, Polymarket CLOB slippage, Solana+Base token safety, and prompt-injection-safe web extraction.',
     },
     servers: [{ url: o }],
     components: {

@@ -40,6 +40,7 @@ export function buildAgenticLinkHeader(origin) {
   return [
     `<${o}/llms.txt>; rel="describedby"; type="text/markdown"`,
     `<${o}/.well-known/ucp>; rel="https://ucp.dev/rel/manifest"; type="application/json"`,
+    `<${o}/.well-known/x402>; rel="https://x402.org/rel/catalog"; type="application/json"`,
     `<${o}/.well-known/mcp.json>; rel="https://modelcontextprotocol.io/rel/server"; type="application/json"`,
     `<${o}/.well-known/agent-card.json>; rel="https://a2a-protocol.org/rel/agent-card"; type="application/json"`,
     `<${o}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
@@ -70,19 +71,19 @@ export function markdownAgentResponse(markdown, origin, request = null, status =
   return new Response(body, { status, headers });
 }
 
-export function buildA2aAgentCard(origin, mcpToolCount = 36) {
+export function buildA2aAgentCard(origin, mcpToolCount = 40) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
     protocolVersion: '0.3.0',
     name: 'Ultrathink Labs — EuroCompliance & Google UCP Agent',
-    description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and cross-nation government data agent.',
-    url: `${o}/mcp`, version: '3.2.0', documentationUrl: `${o}/llms-full.txt`,
+    description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and dual-chain (Base+Solana) x402 v2 Agent Decision Desk.',
+    url: `${o}/mcp`, version: '3.3.0', documentationUrl: `${o}/llms-full.txt`,
     provider: { organization: 'Ultrathink Labs', url: o },
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
-    authentication: { schemes: ['none', 'apiKey'] },
+    authentication: { schemes: ['none', 'apiKey', 'x402'] },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/markdown'],
-    interfaces: { mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    interfaces: { mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: `${o}/benchmarks`, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
     toolCount: mcpToolCount,
     skills: [
       { id: 'ucp-commerce-audit', name: 'Google UCP, A2A & /llms.txt Agentic Commerce Audit', description: 'Validate /.well-known/ucp, /.well-known/agent-card.json, /llms.txt, Markdown-for-Agents, and AI shopping bot rules.', tags: ['google-ucp', 'agentic-commerce', 'llms-txt', 'a2a', 'geo'], examples: ['Audit allbirds.com for Google UCP and AI bot readiness', 'Compare gymshark.com vs nike.com on agentic commerce'] },

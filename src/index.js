@@ -1,8 +1,9 @@
 /**
- * Ultrathink Labs — Cloudflare Workers Edge Data Gateway + EuroCompliance Studio
- * 38 live endpoints + 36 Streamable-HTTP MCP tools + 47 zero-storage SSR compliance & UCP pages ($0/mo).
+ * Ultrathink Labs — Cloudflare Workers Edge Data Gateway + EuroCompliance Studio + x402 v2 Agent Decision Desk
+ * 45 live endpoints (incl. 6 dual-chain Base+Solana x402 v2 APIs) + 40 Streamable-HTTP MCP tools + 48 zero-storage SSR pages ($0/mo).
  */
 
+import { engineCompanyComplianceDd, engineEquityDd, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './engines_agent_desk.js';
 import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSecForm4, engineSeoGeo, engineShopify, engineSubstack } from './engines_core.js';
 import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
@@ -23,6 +24,8 @@ import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEu
 import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderWooCommercePluginPhp } from './wave3_tier2_tools.js';
 
 import { incompleteReport } from './incomplete.js';
+import { handleX402Request, X402_ROUTE_MAP } from './x402.js';
+import { buildX402Catalog, renderAgentSkillMd, renderBenchmarksHtml, renderBenchmarksJson, renderBenchmarksMarkdown } from './x402_pages.js';
 
 function pendingReport(origin, sites, markdown, slug = '') {
   const headers = { 'cache-control': 'no-store', vary: 'Accept' };
@@ -35,11 +38,11 @@ const STUDIO_MAP = new Map([
   ['/fr', { lang: 'fr', tab: 1 }], ['/es', { lang: 'es', tab: 1 }],
   ...Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }]),
 ]);
-const SITE_PAGES = new Set(['/integrations', '/privacy', '/terms', '/ucp-leaderboard', '/sitemap.xml']);
+const SITE_PAGES = new Set(['/integrations', '/privacy', '/terms', '/ucp-leaderboard', '/benchmarks', '/sitemap.xml']);
 const SITE_ORIGIN = 'https://eurocompliancestudio.com';
 const MAX_BATCH_ITEMS = 25;
 const SUPPORTED_MCP_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
-const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP provides 36 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 validation & generation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair & live Copernicus Sentinel-2 deforestation pre-screen, EU CBAM XML, EU ESPR Digital Product Passport GS1 JSON-LD, BFSG/DSGVO/DMARC scans & Accessibility Statements, EU GPSR storefront safety blocks, US CPSC CPC certificates, EU Packaging EPR LUCID/Triman), Google Universal Commerce Protocol (UCP /.well-known/ucp), WooCommerce UCP packs & AI attribution kits, Google A2A agent card & GEO audits, brand comparisons, global GTIN recalls, US/UK HTS tariffs, and sovereign EU/Asia/US registries. All tools are non-destructive and store zero user data.';
+const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP provides 40 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 validation & generation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair & live Copernicus Sentinel-2 deforestation pre-screen, EU CBAM XML, EU ESPR Digital Product Passport GS1 JSON-LD, BFSG/DSGVO/DMARC scans & Accessibility Statements, EU GPSR storefront safety blocks, US CPSC CPC certificates, EU Packaging EPR LUCID/Triman), Google Universal Commerce Protocol (UCP /.well-known/ucp), WooCommerce UCP packs & AI attribution kits, Google A2A agent card & GEO audits, brand comparisons, global GTIN recalls, US/UK HTS tariffs, sovereign EU/Asia/US registries, plus Agent Decision Desk verdicts (SEC Equity/Insider DD, Polymarket CLOB slippage & Kalshi edge, Solana+Base token safety verdict, and prompt-injection-safe web extraction; also available over dual-chain Base+Solana x402 v2 at /.well-known/x402). All tools are non-destructive and store zero user data.';
 
 /** [name, desc, handler, properties, openWorldHint] */
 const MCP_TOOL_DEFS = [
@@ -79,7 +82,18 @@ const MCP_TOOL_DEFS = [
   ['get_ai_attribution_kit', 'Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string' } }, false],
   ['generate_cpsc_cpc', "Generate a 7-element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 tracking label.", async (a) => [buildCpscCpc(a)], { productName: { type: 'string' }, sku: { type: 'string' }, importerName: { type: 'string' }, mfgDateLocation: { type: 'string' }, testDateLocation: { type: 'string' } }, false],
   ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer' }, paperCardboardGrams: { type: 'number' }, plasticGrams: { type: 'number' }, glassGrams: { type: 'number' } }, false],
+  ['equity_dd_verdict', 'Paid Pro/x402 ($0.02): Fused SEC EDGAR Form 4 open-market insider clusters, 8-K Item 4.02 risk, 13D/13G filings, USAspending 12m contracts & deterministic verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK' }, limit: { type: 'integer' }, transaction_type: { type: 'string' } }, true],
+  ['prediction_market_edge', 'Paid Pro/x402 ($0.015): Live Polymarket CLOB orderbook depth, VWAP slippage at $100/$1k/$10k, dynamic taker fee & Kalshi cross-venue match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market search keyword' }, slug: { type: 'string' }, market_id: { type: 'string' } }, true],
+  ['token_safety_verdict', 'Paid Pro/x402 ($0.02): Dual-chain Solana + Base/EVM pre-trade token safety & liquidity verdict fusing GoPlus, DexScreener & RugCheck.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'] } }, true],
+  ['safe_web_extract', 'Paid Pro/x402 ($0.015): SSRF-hardened URL-to-Markdown extractor with JSON-LD, contact/tech stack, and deterministic prompt-injection scanner.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract' }, max_chars: { type: 'integer' } }, true],
 ];
+
+const PAID_MCP_TOOLS = new Map([
+  ['equity_dd_verdict', '/v1/x402/equity-dd'],
+  ['prediction_market_edge', '/v1/x402/prediction-edge'],
+  ['token_safety_verdict', '/v1/x402/token-verdict'],
+  ['safe_web_extract', '/v1/x402/web-extract'],
+]);
 
 const MCP_TOOL_MAP = new Map(MCP_TOOL_DEFS.map((d) => [d[0], d]));
 const MCP_TOOLS_LIST_JSON = JSON.stringify(MCP_TOOL_DEFS.map(([name, description, , properties, openWorld]) => ({
@@ -141,7 +155,7 @@ async function readJsonObject(request) {
   }
 }
 
-async function handleMcp(request) {
+async function handleMcp(request, env, origin) {
   const raw = await readBoundedText(request);
   if (raw === null) return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Payload exceeds 1 MB limit' } }, 413);
   let body;
@@ -157,12 +171,34 @@ async function handleMcp(request) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.2.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.3.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
     const entry = MCP_TOOL_MAP.get(params?.name);
     if (!entry) return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: `Unknown tool: ${String(params?.name || '')}` } });
+    const paidPath = PAID_MCP_TOOLS.get(params?.name);
+    if (paidPath && !hasProEntitlement(request, env)) {
+      const spec = X402_ROUTE_MAP.get(paidPath);
+      return jsonResponse({
+        jsonrpc: '2.0',
+        id: rpcId,
+        result: {
+          isError: true,
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              payment_required: true,
+              message: `Tool "${params.name}" requires either a Pro X-API-Key header or direct x402 v2 payment ($${spec?.priceUsd} USDC on Base or Solana).`,
+              x402_endpoint: `${origin}${paidPath}`,
+              x402_catalog: `${origin}/.well-known/x402`,
+              price_usdc: spec?.priceUsd,
+              skill_md: `${origin}/skill.md`,
+            }),
+          }],
+        },
+      });
+    }
     const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
     try {
       const t0 = Date.now();
@@ -201,9 +237,10 @@ async function handleComplianceBatch(request, env) {
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '3.2.0', runtime: 'cloudflare-workers-edge',
-    engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, pseo_pages: Object.keys(PSEO_PAGES).length,
+    status: 'ok', provider: 'ultrathink-labs', version: '3.3.0', runtime: 'cloudflare-workers-edge',
+    engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
+    benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
     compare_url: `${origin}/compare`, widget_js_url: `${origin}/widget.js`, feed_url: `${origin}/feed.xml`,
     ucp_url: `${origin}/.well-known/ucp`, a2a_agent_card_url: `${origin}/.well-known/agent-card.json`,
     mcp_discovery_url: `${origin}/.well-known/mcp.json`, privacy_url: `${origin}/privacy`, endpoints: OPENAPI_PATHS,
@@ -251,10 +288,27 @@ export default {
       const origin = sitePage ? SITE_ORIGIN : url.origin;
 
       // FAST-PATH 1: API & MCP routes (O(1) Map dispatch — skips all HTML/SEO/static checks!)
+      if (path === '/v1/x402/catalog') {
+        if (request.method !== 'GET') return methodNotAllowed('GET');
+        return cachedStatic(request, `x402cat:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', 'public, max-age=120, stale-while-revalidate=600');
+      }
+      const x402Spec = X402_ROUTE_MAP.get(path);
+      if (x402Spec) {
+        const sp = url.searchParams;
+        const execMap = {
+          '/v1/x402/equity-dd': () => engineEquityDd({ ticker: sp.get('ticker') || 'NVDA', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-equity-dd' }),
+          '/v1/x402/insider-trades': () => engineEquityDd({ ticker: sp.get('ticker') || 'AAPL', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-insider-trades' }),
+          '/v1/x402/prediction-edge': () => enginePredictionEdge({ query: sp.get('query') || sp.get('q') || '', slug: sp.get('slug') || '', marketId: sp.get('market_id') || '' }),
+          '/v1/x402/token-verdict': () => engineTokenVerdict({ chain: sp.get('chain') || '', address: sp.get('address') || sp.get('mint') || '' }),
+          '/v1/x402/company-compliance-dd': () => engineCompanyComplianceDd({ q: sp.get('q') || sp.get('query') || '', country: sp.get('country') || 'FR', url: sp.get('url') || '', vatCountry: sp.get('vat_country') || '', vatNumber: sp.get('vat_number') || '' }),
+          '/v1/x402/web-extract': () => engineWebExtract({ url: sp.get('url') || '', maxChars: clampInt(sp.get('max_chars'), 12000, 500, 50000), renderOwnHomepage }),
+        };
+        return handleX402Request(request, env, url.origin, x402Spec, execMap[path]);
+      }
       if (path === '/mcp' || path.startsWith('/v1/')) {
         const authErr = checkAuth(request, env);
         if (authErr) return authErr;
-        if (path === '/mcp') return request.method === 'POST' ? handleMcp(request) : methodNotAllowed('POST');
+        if (path === '/mcp') return request.method === 'POST' ? handleMcp(request, env, url.origin) : methodNotAllowed('POST');
         if (path === '/v1/auth-check') {
           if (request.method !== 'GET') return methodNotAllowed('GET');
           return jsonResponse({ valid: hasProEntitlement(request, env), pricing_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL }, 200, { 'cache-control': 'no-store' });
@@ -349,6 +403,16 @@ export default {
       if (path === '/llms-full.txt') return cachedStatic(request, `llmsf:${origin}`, () => buildLlmsFullTxt(origin), 'text/plain', CC_HTML);
       if (path === '/agents.md' || path === '/AGENTS.md') return cachedStatic(request, `agents:${origin}`, () => buildLlmsFullTxt(origin), 'text/markdown', CC_HTML);
       if (path === `/${INDEXNOW_KEY}.txt`) return cachedStatic(request, 'idxnow', () => INDEXNOW_KEY, 'text/plain', CC_ASSET);
+      if (path === '/.well-known/x402') return cachedStatic(request, `wkx402:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/skill.md' || path === '/SKILL.md') return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
+      if (path === '/benchmarks') {
+        const payKey = `${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`;
+        if (url.searchParams.get('format') === 'json' || (request.headers.get('accept') || '').startsWith('application/json')) {
+          return cachedStatic(request, `bjson:${url.origin}:${payKey}`, () => JSON.stringify(renderBenchmarksJson(url.origin, env)), 'application/json', CC_HTML, { vary: 'Accept', link: linkHdr });
+        }
+        if (wantMd) return markdownAgentResponse(renderBenchmarksMarkdown(url.origin, env), origin, request);
+        return cachedStatic(request, `bhtml:${origin}:${payKey}`, () => renderBenchmarksHtml(origin, env), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+      }
       if (path === '/.well-known/ucp') return cachedStatic(request, `wkucp:${origin}`, () => JSON.stringify(buildSelfUcpManifest(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') return cachedStatic(request, `wka2a:${origin}`, () => JSON.stringify(buildA2aAgentCard(origin, MCP_TOOL_DEFS.length)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/mcp.json') return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, MCP_DISCOVERY_TOOLS)), 'application/json', CC_HTML, { link: linkHdr });

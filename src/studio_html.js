@@ -127,10 +127,13 @@ export function renderLlmsTxt(origin) {
   const gapLinks = [...GAP_TOOLS.values()].map((t) => `- [${t.hub}](${origin}${t.path})`).join('\n');
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator, generator & DATEV EXTF CSV, EUDR TRACES GeoJSON & Copernicus Sentinel-2 pre-screen, EU CBAM XML, EU DPP GS1, BFSG/DSGVO/DMARC scanner), Google UCP (/.well-known/ucp) & Google A2A validator, 38 Edge API endpoints, and 36 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
+> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator, generator & DATEV EXTF CSV, EUDR TRACES GeoJSON & Copernicus Sentinel-2 pre-screen, EU CBAM XML, EU DPP GS1, BFSG/DSGVO/DMARC scanner), Google UCP (/.well-known/ucp) & Google A2A validator, 45 Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs), and 40 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
 
 ## Core Interactive Tools & Benchmarks (EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)
+- [Ultrathink Agent Decision Desk Benchmarks (x402 v2)](${origin}/benchmarks)
+- [Plug-and-Play Agent Skill (/skill.md)](${origin}/skill.md)
+- [Dual-Chain x402 v2 Discovery Catalog](${origin}/.well-known/x402)
 - [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard)
 - [Head-to-Head Brand vs Brand UCP Battle (Allbirds vs Amazon)](${origin}/compare/allbirds-vs-amazon)
 - [Compare Any Two Domains Live](${origin}/compare)
@@ -140,7 +143,7 @@ export function renderLlmsTxt(origin) {
 - [XRechnung 3.0.2 & ZUGFeRD Viewer (DE)](${origin}/xrechnung-viewer)
 - [Factur-X Validateur EN 16931 (FR)](${origin}/factur-x-validateur)
 - [EUDR TRACES-NT GeoJSON Auto-Repairer](${origin}/eudr-geojson-validator)
-- [36 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
+- [40 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
 ${gapLinks}
 
 ## Machine-Readable APIs, UCP, A2A & MCP
