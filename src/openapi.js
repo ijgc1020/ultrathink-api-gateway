@@ -80,7 +80,7 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '3.3.0',
+      version: '3.3.1',
       description: '45 sub-second Cloudflare Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs) & 40 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt benchmarks, SEC Equity DD, Polymarket CLOB slippage, Solana+Base token safety, and prompt-injection-safe web extraction.',
     },
     servers: [{ url: o }],

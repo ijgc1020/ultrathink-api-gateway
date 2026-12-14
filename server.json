@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ijgc1020/ultrathink-api-gateway",
   "title": "EuroCompliance Studio & Ultrathink Edge MCP (40 Tools)",
-  "description": "40 tools for EU compliance, x402 v2 Agent Decision Desk (SEC DD, Polymarket CLOB, Token Verdict, Safe Web Extract), recalls and commerce discovery.",
-  "version": "3.3.0",
+  "description": "40 MCP tools: EU compliance, Google UCP, recalls, SEC DD, Polymarket CLOB & Solana/Base x402 APIs.",
+  "version": "3.3.1",
   "websiteUrl": "https://eurocompliancestudio.com",
   "repository": {
     "url": "https://github.com/ijgc1020/ultrathink-api-gateway",
