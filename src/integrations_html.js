@@ -10,6 +10,7 @@ const styles = `
 .connect nav a{padding:9px 0}
 .connect section{scroll-margin-top:95px;display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
 .connect p{margin:0 0 12px;line-height:1.6}
+.connect code{overflow-wrap:anywhere;white-space:normal;user-select:all}
 .connect .label{font:600 12px/1.5 var(--f-mono);color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
 .connect .install{display:inline-block;color:var(--acc-fg);background:var(--acc);text-decoration:none;border-radius:7px;padding:12px 17px;font-weight:600}
 .connect .install:hover{filter:brightness(.92)}
@@ -43,8 +44,10 @@ export function renderIntegrationsHtml(origin) {
       </div></section>
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>
-        <p>Use 18 operations for store comparisons, procurement notices, product recalls and other public records. The release includes an installable archive and a SHA-256 checksum. Use a direct gateway credential for the node. Keep it outside your workflow JSON.</p>
-        <a class="install" href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.1.0">Get n8n version 2.1.0</a>
+        <p>Use 18 operations to compare stores, find procurement notices and check product recalls.</p>
+        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.1.1</code>. In the node picker, search for <strong>Ultrathink Data Intelligence</strong>. Save your direct gateway key in an n8n credential.</p>
+        <p><a class="install" href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data">View the node on npm</a></p>
+        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#try-a-store-comparison">Try a store comparison</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.1.1">Download archive and checksum</a>
       </div></section>
       <section id="apify"><div class="label">Apify Store</div><div>
         <h2>Schedule a dataset delivery</h2>
