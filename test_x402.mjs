@@ -1,6 +1,7 @@
 /** Comprehensive unit, security, hostile-QA regression & live-data test suite for x402 v2 Agent Decision Desk. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { clearL1EdgeCache, runEdgeCached } from './src/edge_cache.js';
 import { htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
 import worker from './src/index.js';
 import {
@@ -34,22 +35,36 @@ test('CORS preflight explicitly allows PAYMENT-SIGNATURE/X-PAYMENT and exposes P
   assert(expose.includes('PAYMENT-REQUIRED') && expose.includes('PAYMENT-RESPONSE'), 'CORS must expose x402 response headers');
 });
 
-test('MCP paid decision tools are gated when unauthenticated (closes open-mode bypass) and work with Pro key', async () => {
-  const mcpCall = (headers = {}, env = OPEN_ENV) => call('/mcp', {
+test('MCP paid decision tools allow 5-asset free sandbox preview, gate all custom targets when unauthenticated, and unlock with Pro key', async () => {
+  const mcpCall = (name, args, headers = {}, env = OPEN_ENV) => call('/mcp', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'safe_web_extract', arguments: { url: 'https://eurocompliancestudio.com' } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } }),
   }, env);
 
-  const unauth = await (await mcpCall({}, OPEN_ENV)).json();
-  assert.equal(unauth.result.isError, true, 'Unauthenticated MCP call to paid tool must be gated');
-  const msg = JSON.parse(unauth.result.content[0].text);
+  // Custom non-demo target MUST be gated when unauthenticated
+  const unauthCustom = await (await mcpCall('safe_web_extract', { url: 'https://cloudflare.com' }, {}, OPEN_ENV)).json();
+  assert.equal(unauthCustom.result.isError, true, 'Unauthenticated MCP call to custom URL must be gated');
+  const msg = JSON.parse(unauthCustom.result.content[0].text);
   assert.equal(msg.payment_required, true);
   assert(msg.x402_endpoint.endsWith('/v1/x402/web-extract'));
 
-  const authed = await (await mcpCall({ 'x-api-key': 'qa-test-pro-key' }, PRO_ENV)).json();
+  const unauthTicker = await (await mcpCall('equity_dd_verdict', { ticker: 'PLTR' }, {}, OPEN_ENV)).json();
+  assert.equal(unauthTicker.result.isError, true, 'Unauthenticated MCP call to non-sandbox ticker PLTR must be gated');
+  assert.equal(JSON.parse(unauthTicker.result.content[0].text).payment_required, true);
+
+  // Free sandbox demo target succeeds unauthenticated with tier stamp
+  const sandboxDemo = await (await mcpCall('safe_web_extract', { url: 'https://eurocompliancestudio.com' }, {}, OPEN_ENV)).json();
+  assert.equal(sandboxDemo.result.isError, undefined, 'Free sandbox demo MCP call must succeed');
+  const demoPayload = JSON.parse(sandboxDemo.result.content[0].text);
+  assert.equal(demoPayload.tier, 'free_sandbox_demo');
+  assert(demoPayload.data[0].title.includes('EuroCompliance'));
+
+  // Pro-entitled MCP call unlocks custom targets
+  const authed = await (await mcpCall('safe_web_extract', { url: 'https://eurocompliancestudio.com' }, { 'x-api-key': 'qa-test-pro-key' }, PRO_ENV)).json();
   assert.equal(authed.result.isError, undefined, 'Pro-entitled MCP call must succeed');
   const payload = JSON.parse(authed.result.content[0].text);
+  assert.equal(payload.tier, undefined, 'Pro-entitled call must not be tagged as free sandbox');
   assert(payload.data[0].title.includes('EuroCompliance'), 'Self-fetch fallback must render EuroCompliance homepage');
 });
 
@@ -74,9 +89,11 @@ test('all 6 x402 endpoints enforce HTTP 402 even when GATEWAY_AUTH_MODE=open and
   }
 });
 
-test('discovery surfaces (/.well-known/x402, /v1/x402/catalog, /benchmarks HTML/JSON/MD, /skill.md) return HTTP 200', async () => {
+test('discovery surfaces (/.well-known/x402, /.well-known/x402.json, /v1/x402/catalog, /benchmarks HTML/JSON/MD, /skill.md) return HTTP 200', async () => {
   const wk = await (await call('/.well-known/x402')).json();
+  const wkJson = await (await call('/.well-known/x402.json')).json();
   assert.equal(wk.x402Version, 2);
+  assert.equal(wkJson.endpoints.length, 6);
   assert.equal(wk.endpoints.length, 6);
   assert.equal(wk.guarantees.zero_charge_on_error, true);
   assert.equal(wk.networks[0].payTo, DEFAULT_PAY_TO_BASE);
@@ -93,7 +110,52 @@ test('discovery surfaces (/.well-known/x402, /v1/x402/catalog, /benchmarks HTML/
   assert(bMd.includes('# Ultrathink Agent Decision Desk'));
 
   const skill = await (await call('/skill.md')).text();
-  assert(skill.includes('name: ultrathink-agent-decision-desk') && skill.includes(DEFAULT_PAY_TO_SOLANA));
+  assert(skill.includes('name: ultrathink-agent-decision-desk') && skill.includes(DEFAULT_PAY_TO_SOLANA) && skill.includes('/v1/demo/equity-dd'));
+});
+
+test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) and /v1/demo/* sandbox gating work strictly', async () => {
+  clearL1EdgeCache();
+  let calls = 0;
+  const r1 = await runEdgeCached('unit:test:1', 60, async () => { calls += 1; return { ok: true, nested: { v: 1 } }; });
+  assert.equal(r1.cacheStatus, 'MISS');
+  r1.data.nested.v = 999; // Mutate caller copy
+  const r2 = await runEdgeCached('unit:test:1', 60, async () => { calls += 1; return { ok: true, nested: { v: 2 } }; });
+  assert.equal(r2.cacheStatus, 'L1_HIT');
+  assert.equal(r2.data.nested.v, 1, 'L1 cache must isolate caller mutations');
+  assert.equal(calls, 1);
+
+  // Never cache __httpError
+  const rErr1 = await runEdgeCached('unit:test:err', 60, async () => ({ __httpError: true, status: 400, error: 'bad' }));
+  assert.equal(rErr1.cacheStatus, 'MISS');
+  let errCalls = 0;
+  const rErr2 = await runEdgeCached('unit:test:err', 60, async () => { errCalls += 1; return { ok: true }; });
+  assert.equal(rErr2.cacheStatus, 'MISS');
+  assert.equal(errCalls, 1);
+
+  // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
+  const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
+  assert.equal(demoOk.status, 200);
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.0.0');
+  assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
+  assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
+  const demoJson = await demoOk.json();
+  assert.equal(demoJson.tier, 'free_sandbox_demo');
+  assert(demoJson.estimated_tokens > 20 && Array.isArray(demoJson.headings));
+
+  const demoHit = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
+  assert.equal(demoHit.status, 200);
+  assert.equal(demoHit.headers.get('x-ultrathink-cache'), 'L1_HIT');
+
+  for (const gated of [
+    '/v1/demo/equity-dd?ticker=PLTR',
+    '/v1/demo/prediction-edge?slug=custom-market',
+    '/v1/demo/token-verdict?chain=base&address=0x1111111111111111111111111111111111111111',
+    '/v1/demo/company-compliance-dd?q=acme-corp&country=FR',
+    '/v1/demo/web-extract?url=https://cloudflare.com',
+  ]) {
+    const r = await call(gated);
+    assert.equal(r.status, 402, `Expected 402 on non-sandbox target ${gated}, got ${r.status}`);
+  }
 });
 
 test('x402 v2 payment parser rejects v1, omitted fields, hex/whitespace amounts, empty auth.to, and Solana feePayer spoofs', () => {
@@ -246,9 +308,10 @@ test('SSRF (incl. lvh.me/vcap.me) and strict parameter validation guards reject 
 test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', async () => {
   const proHdr = { 'x-api-key': 'qa-test-pro-key' };
 
-  // 1. Equity DD (NVDA) + transaction_type underscore filter
+  // 1. Equity DD (NVDA) + transaction_type underscore filter + SEC XBRL fundamentals
   const eq = await (await call('/v1/x402/equity-dd?ticker=NVDA&limit=3&transaction_type=open_market_sale', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[0].requiredOutputKeys) assert(k in eq, `Missing ${k}`);
+  assert(eq.fundamentals && typeof eq.fundamentals === 'object' && 'revenue_latest_usd' in eq.fundamentals, 'SEC XBRL fundamentals required');
   assert.notEqual(eq.verdict, 'AVOID', 'Blue-chip NVDA without accounting risk must not be AVOID');
   if (eq.cluster_summary.open_market_sell_count > 0) {
     assert(eq.insider_trades.length > 0, 'transaction_type=open_market_sale must match Code S trades');
@@ -258,17 +321,20 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
   const ins = await (await call('/v1/x402/insider-trades?ticker=AAPL&limit=3', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[1].requiredOutputKeys) assert(k in ins, `Missing ${k}`);
 
-  // 3. Prediction Edge (Polymarket CLOB + real fee + event_slug URL + Kalshi status ok!)
+  // 3. Prediction Edge (Polymarket CLOB 5-size curve + imbalance + real fee + event_slug URL + Kalshi status ok!)
   const pm = await (await call('/v1/x402/prediction-edge', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[2].requiredOutputKeys) assert(k in pm, `Missing ${k}`);
   assert(pm.orderbooks.yes.midpoint >= 0 && pm.orderbooks.yes.midpoint <= 1);
+  assert.equal(pm.orderbooks.yes.buy_slippage.length, 5, '5 institutional clip sizes ($100-$10k) required');
+  assert(typeof pm.orderbooks.yes.orderbook_imbalance === 'number');
   assert(pm.orderbooks.yes.dynamic_taker_fee_bps <= 500);
   assert.equal(pm.kalshi_cross_venue.status, 'ok', 'Kalshi events fetch must succeed without hitting stream byte cap');
 
-  // 4. Token Verdict: Solana WSOL (CLEAR), Solana USDC (NOT AVOID), Base USDC (~$1.00, NOT $127), Cross-chain ETH USDC on Base (400!)
+  // 4. Token Verdict: Solana WSOL (CLEAR + risk_breakdown), Solana USDC (NOT AVOID), Base USDC (~$1.00, NOT $127), Cross-chain ETH USDC on Base (400!)
   const wsol = await (await call('/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[3].requiredOutputKeys) assert(k in wsol, `Missing ${k}`);
   assert.equal(wsol.verdict, 'CLEAR');
+  assert(wsol.risk_breakdown && typeof wsol.risk_breakdown.contract_score === 'number');
 
   const solUsdc = await (await call('/v1/x402/token-verdict?chain=solana&address=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', { headers: proHdr }, PRO_ENV)).json();
   assert.notEqual(solUsdc.verdict, 'AVOID', 'Regulated Solana USDC must not be AVOID');

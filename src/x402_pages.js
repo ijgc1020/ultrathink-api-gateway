@@ -17,7 +17,7 @@ export const BENCHMARK_ROWS = [
     incumbent: 'api.financialdatasets.ai/insider-trades',
     incumbentPriceUsd: 0.02,
     incumbentChains: 'Base only',
-    measuredAdvantage: '1 call ($0.02) replaces 4 separate $0.02 calls ($0.08): returns identical insider_trades PLUS open-market cluster filter, 8-K Item 4.02 risk, 13D/13G activist filings, USAspending 12m contracts, deterministic verdict & commercial use allowed.',
+    measuredAdvantage: '1 call ($0.02) replaces 6 separate $0.02 calls ($0.12): identical insider_trades PLUS open-market cluster filter, SEC XBRL revenue/margin/cash/debt fundamentals, 8-K Item 4.02 risk, 13D/13G, USAspending 12m contracts, deterministic verdict, commercial use allowed & FREE sandbox on NVDA/AAPL/MSFT/GOOGL/TSLA.',
   },
   {
     vertical: 'Prediction-Market Execution Edge',
@@ -27,7 +27,7 @@ export const BENCHMARK_ROWS = [
     incumbent: 'blockrun.ai/api/v1/pm/polymarket/markets',
     incumbentPriceUsd: 0.0085,
     incumbentChains: 'Base only',
-    measuredAdvantage: 'Live CLOB orderbook walk with exact VWAP slippage at $100/$1k/$10k, exact dynamic taker fee p*(1-p), live Kalshi cross-venue spread match & EXECUTABLE/THIN_BOOK/ARB_SIGNAL verdict instead of raw listings.',
+    measuredAdvantage: 'Live CLOB orderbook walk with 5-size VWAP slippage ($100/$500/$1k/$5k/$10k), orderbook imbalance, exact dynamic taker fee p*(1-p), live Kalshi cross-venue net arb spread & EXECUTABLE/THIN_BOOK/ARB_SIGNAL verdict (FREE sandbox on bitcoin/eth/fed/ai).',
   },
   {
     vertical: 'Pre-Trade Token Safety Verdict',
@@ -37,7 +37,7 @@ export const BENCHMARK_ROWS = [
     incumbent: 'console.ax1.vc',
     incumbentPriceUsd: 0.02,
     incumbentChains: 'Base only',
-    measuredAdvantage: 'Dual-chain Solana + Base + EVM fusion (GoPlus + DexScreener + RugCheck) in 1 call: honeypot, mint/freeze authority, top-10 concentration, pool age & deterministic CLEAR/WARN/AVOID gate.',
+    measuredAdvantage: 'Dual-chain Solana + Base + EVM fusion (GoPlus + DexScreener + RugCheck) in 1 call: honeypot, Token-2022 transfer fee, mint/freeze authority, 4-pillar risk breakdown, liquidity-to-FDV & deterministic CLEAR/WARN/AVOID gate (FREE sandbox on SOL/USDC/WETH).',
   },
   {
     vertical: 'Company KYB & Compliance DD',
@@ -87,6 +87,13 @@ export function buildX402Catalog(origin, env) {
       skill_md: `${o}/skill.md`,
       mcp_endpoint: `${o}/mcp`,
       openapi_json: `${o}/openapi.json`,
+      npm_cli: 'npx -y ultrathink-decision-desk',
+      agent_skill_install: 'npx skills add ijgc1020/ultrathink-api-gateway',
+      free_sandbox_equity: `${o}/v1/demo/equity-dd?ticker=NVDA`,
+      free_sandbox_prediction: `${o}/v1/demo/prediction-edge?query=bitcoin`,
+      free_sandbox_token: `${o}/v1/demo/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112`,
+      free_sandbox_compliance: `${o}/v1/demo/company-compliance-dd?q=mistral&country=FR`,
+      free_sandbox_web: `${o}/v1/demo/web-extract?url=https://eurocompliancestudio.com`,
     },
     endpoints: X402_ENDPOINTS.map((spec) => ({
       id: spec.id,
@@ -190,18 +197,19 @@ a{color:var(--acc2)}
 <p class="lead">One Cloudflare Edge gateway built specifically for autonomous AI agents: <strong>Base + Solana USDC x402 v2</strong>, <strong>zero charge on errors</strong>, <strong>0% dropped schema fields</strong>, and <strong>3x–5x more verified data per call</strong> than single-chain incumbents.</p>
 <div class="pills">
   <span class="pill">x402 v2 · Base + Solana USDC</span>
+  <span class="pill">Free 5-Asset Live Sandbox</span>
+  <span class="pill">L1+L2 Edge Cached (&lt;40ms warm)</span>
   <span class="pill">Zero Charge on 4xx/5xx</span>
-  <span class="pill">SHA-256 Receipt on Every Call</span>
-  <span class="pill">40 Remote MCP Tools</span>
+  <span class="pill">41 Remote MCP Tools</span>
 </div>
 <div class="table-wrap"><table>
   <thead><tr><th>Vertical</th><th>Ultrathink Endpoint</th><th>Incumbent Baseline</th><th>Verified Value Advantage</th></tr></thead>
   <tbody>${tableRows}</tbody>
 </table></div>
 <div class="grid">
+  <div class="card"><h2>60-Second Zero-Signup Install</h2><p><strong>CLI &amp; Stdio MCP Bridge:</strong><br><code>npx -y ultrathink-decision-desk equity NVDA</code><br><strong>Claude Code / Cursor / Codex Skill:</strong><br><code>npx skills add ijgc1020/ultrathink-api-gateway</code><br><strong>Live Free Sandbox:</strong> <a href="${escHtml(apiOrigin)}/v1/demo/equity-dd?ticker=NVDA">NVDA SEC+XBRL</a> · <a href="${escHtml(apiOrigin)}/v1/demo/prediction-edge?query=bitcoin">BTC CLOB</a></p></div>
   <div class="card"><h2>Machine Discovery</h2><p>x402 Catalog: <a href="${escHtml(apiOrigin)}/.well-known/x402">/.well-known/x402</a><br>Installable Skill: <a href="${escHtml(apiOrigin)}/skill.md">/skill.md</a><br>Benchmark JSON: <a href="${escHtml(apiOrigin)}/benchmarks?format=json">/benchmarks?format=json</a><br>Remote MCP: <code>POST ${escHtml(apiOrigin)}/mcp</code></p></div>
   <div class="card"><h2>Public Settlement Wallets</h2><p>Base USDC (<code>eip155:8453</code>):<br><code>${escHtml(payTo.base)}</code></p><p>Solana USDC (<code>solana:5eykt4...</code>):<br><code>${escHtml(payTo.solana)}</code></p></div>
-  <div class="card"><h2>1-Line Drop-In Migration</h2><p>Switching from <code>api.financialdatasets.ai/insider-trades</code> takes one URL swap to <code>${escHtml(apiOrigin)}/v1/x402/insider-trades?ticker=NVDA</code> — same $0.02, commercial use allowed, plus cluster + 8-K + USAspending + verdict.</p></div>
 </div>
 </main></body></html>`;
 }
@@ -218,11 +226,22 @@ description: Dual-chain (Base + Solana USDC) x402 v2 & Remote MCP decision APIs 
 
 Use \`${o}\` when an agent needs verified, multi-source decision verdicts in **one call** with **zero signup, zero API key, Base + Solana USDC x402 v2 payment, and zero charge on errors**.
 
+## Instant Zero-Signup Sandbox (FREE — Try Right Now)
+- **SEC Equity + XBRL + Insider DD (NVDA/AAPL/MSFT/GOOGL/TSLA):** \`GET ${o}/v1/demo/equity-dd?ticker=NVDA\`
+- **Polymarket CLOB 5-Size Slippage + Kalshi (bitcoin/eth/fed/ai):** \`GET ${o}/v1/demo/prediction-edge?query=bitcoin\`
+- **Solana + Base Token Safety Verdict (SOL/USDC/WETH):** \`GET ${o}/v1/demo/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112\`
+- **Pan-EU KYB + BODACC Compliance (mistral/sap/spotify):** \`GET ${o}/v1/demo/company-compliance-dd?q=mistral&country=FR\`
+- **Prompt-Injection-Safe Web Extract (eurocompliancestudio.com/example.com):** \`GET ${o}/v1/demo/web-extract?url=https://eurocompliancestudio.com\`
+
+## 1-Command CLI, MCP Bridge & Agent Skill Install
+- **CLI + Local Stdio MCP Server:** \`npx -y ultrathink-decision-desk\`
+- **Claude Code / Cursor / Codex / OpenClaw Skill:** \`npx skills add ijgc1020/ultrathink-api-gateway\`
+
 ## Discovery Endpoints (Free)
-- x402 v2 Catalog & Bazaar Schemas: \`GET ${o}/.well-known/x402\`
+- x402 v2 Catalog & Bazaar Schemas: \`GET ${o}/.well-known/x402\` (also \`/.well-known/x402.json\`)
 - Head-to-Head Benchmarks (JSON): \`GET ${o}/benchmarks?format=json\`
 - OpenAPI 3.1 Spec: \`GET ${o}/openapi.json\`
-- Remote Streamable HTTP MCP (40 tools): \`POST ${o}/mcp\`
+- Remote Streamable HTTP MCP (41 tools): \`POST ${o}/mcp\`
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
 - **SEC Equity DD & Insider Clusters (\`$0.02\`):** \`GET ${o}/v1/x402/equity-dd?ticker=NVDA&limit=5\`

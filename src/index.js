@@ -23,8 +23,9 @@ import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBun
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
 import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderWooCommercePluginPhp } from './wave3_tier2_tools.js';
 
+import { isFreeDemoAllowed, runEdgeCached } from './edge_cache.js';
 import { incompleteReport } from './incomplete.js';
-import { handleX402Request, X402_ROUTE_MAP } from './x402.js';
+import { handleX402Request, stampReceipt, X402_ROUTE_MAP } from './x402.js';
 import { buildX402Catalog, renderAgentSkillMd, renderBenchmarksHtml, renderBenchmarksJson, renderBenchmarksMarkdown } from './x402_pages.js';
 
 function pendingReport(origin, sites, markdown, slug = '') {
@@ -42,7 +43,7 @@ const SITE_PAGES = new Set(['/integrations', '/privacy', '/terms', '/ucp-leaderb
 const SITE_ORIGIN = 'https://eurocompliancestudio.com';
 const MAX_BATCH_ITEMS = 25;
 const SUPPORTED_MCP_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
-const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP provides 40 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931 validation & generation, DATEV EXTF CSV, EUDR TRACES CSV/KML/GeoJSON repair & live Copernicus Sentinel-2 deforestation pre-screen, EU CBAM XML, EU ESPR Digital Product Passport GS1 JSON-LD, BFSG/DSGVO/DMARC scans & Accessibility Statements, EU GPSR storefront safety blocks, US CPSC CPC certificates, EU Packaging EPR LUCID/Triman), Google Universal Commerce Protocol (UCP /.well-known/ucp), WooCommerce UCP packs & AI attribution kits, Google A2A agent card & GEO audits, brand comparisons, global GTIN recalls, US/UK HTS tariffs, sovereign EU/Asia/US registries, plus Agent Decision Desk verdicts (SEC Equity/Insider DD, Polymarket CLOB slippage & Kalshi edge, Solana+Base token safety verdict, and prompt-injection-safe web extraction; also available over dual-chain Base+Solana x402 v2 at /.well-known/x402). All tools are non-destructive and store zero user data.';
+const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP v4.0 provides 41 read-only stateless tools for European & global statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR Sentinel-2, EU CBAM, EU DPP, BFSG/DSGVO/DMARC, EU GPSR, US CPSC CPC, EU EPR LUCID), Google UCP/A2A/GEO audits, global GTIN recalls, US/UK HTS tariffs, sovereign EU/Asia/US registries, plus 5 Agent Decision Desk verdicts (SEC Equity/XBRL/Insider DD, Polymarket CLOB slippage & Kalshi edge, Solana+Base token safety, Pan-EU/LATAM KYB + compliance dossier, and prompt-injection-safe web extraction — FREE sandbox on flagship tickers/markets/tokens like NVDA, AAPL, MSFT, GOOGL, TSLA, bitcoin, SOL, USDC, mistral; full universe via dual-chain Base+Solana x402 v2 at /.well-known/x402 or Pro X-API-Key). All tools are non-destructive and store zero user data.';
 
 /** [name, desc, handler, properties, openWorldHint] */
 const MCP_TOOL_DEFS = [
@@ -82,17 +83,19 @@ const MCP_TOOL_DEFS = [
   ['get_ai_attribution_kit', 'Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string' } }, false],
   ['generate_cpsc_cpc', "Generate a 7-element US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 tracking label.", async (a) => [buildCpscCpc(a)], { productName: { type: 'string' }, sku: { type: 'string' }, importerName: { type: 'string' }, mfgDateLocation: { type: 'string' }, testDateLocation: { type: 'string' } }, false],
   ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer' }, paperCardboardGrams: { type: 'number' }, plasticGrams: { type: 'number' }, glassGrams: { type: 'number' } }, false],
-  ['equity_dd_verdict', 'Paid Pro/x402 ($0.02): Fused SEC EDGAR Form 4 open-market insider clusters, 8-K Item 4.02 risk, 13D/13G filings, USAspending 12m contracts & deterministic verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK' }, limit: { type: 'integer' }, transaction_type: { type: 'string' } }, true],
-  ['prediction_market_edge', 'Paid Pro/x402 ($0.015): Live Polymarket CLOB orderbook depth, VWAP slippage at $100/$1k/$10k, dynamic taker fee & Kalshi cross-venue match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market search keyword' }, slug: { type: 'string' }, market_id: { type: 'string' } }, true],
-  ['token_safety_verdict', 'Paid Pro/x402 ($0.02): Dual-chain Solana + Base/EVM pre-trade token safety & liquidity verdict fusing GoPlus, DexScreener & RugCheck.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'] } }, true],
-  ['safe_web_extract', 'Paid Pro/x402 ($0.015): SSRF-hardened URL-to-Markdown extractor with JSON-LD, contact/tech stack, and deterministic prompt-injection scanner.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract' }, max_chars: { type: 'integer' } }, true],
+  ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 open-market clusters, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox)' }, limit: { type: 'integer' }, transaction_type: { type: 'string' } }, true],
+  ['prediction_market_edge', 'Polymarket CLOB Slippage & Kalshi Edge (FREE sandbox for bitcoin/eth/fed/ai; any market $0.015 x402 Base/Solana or Pro): 5-size VWAP curve ($100-$10k), orderbook imbalance, dynamic taker fee & Kalshi match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market keyword (bitcoin/eth/fed/ai free in sandbox)' }, slug: { type: 'string' }, market_id: { type: 'string' } }, true],
+  ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'] } }, true],
+  ['company_compliance_dd', 'Pan-EU / LATAM / Global KYB + Site Regulatory Dossier (FREE sandbox for mistral/sap/spotify; any company $0.05 x402 Base/Solana or Pro): FR INSEE/BODACC insolvency, GLEIF LEI, VIES VAT, BFSG/DSGVO & UCP.', async (a) => [await engineCompanyComplianceDd({ q: a.q || a.query || 'mistral', country: a.country || 'FR', url: a.url || '', vatCountry: a.vat_country || '', vatNumber: a.vat_number || '' })], { q: { type: 'string', description: 'Company name, SIREN, or LEI (mistral/sap/spotify free in sandbox)' }, country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'] }, url: { type: 'string' }, vat_country: { type: 'string' }, vat_number: { type: 'string' } }, true],
+  ['safe_web_extract', 'Prompt-Injection-Safe URL to Clean Markdown (FREE sandbox for eurocompliancestudio.com/example.com; any URL $0.015 x402 Base/Solana or Pro): SSRF-hardened Markdown, headings, OpenGraph, JSON-LD, tokens & injection scan.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract' }, max_chars: { type: 'integer' } }, true],
 ];
 
 const PAID_MCP_TOOLS = new Map([
-  ['equity_dd_verdict', '/v1/x402/equity-dd'],
-  ['prediction_market_edge', '/v1/x402/prediction-edge'],
-  ['token_safety_verdict', '/v1/x402/token-verdict'],
-  ['safe_web_extract', '/v1/x402/web-extract'],
+  ['equity_dd_verdict', { path: '/v1/x402/equity-dd', demoKind: 'equity', demoExamples: 'NVDA, AAPL, MSFT, GOOGL, TSLA' }],
+  ['prediction_market_edge', { path: '/v1/x402/prediction-edge', demoKind: 'prediction', demoExamples: 'bitcoin, eth, fed, ai' }],
+  ['token_safety_verdict', { path: '/v1/x402/token-verdict', demoKind: 'token', demoExamples: 'SOL (So111...1112), Solana USDC, Base USDC, Base WETH' }],
+  ['company_compliance_dd', { path: '/v1/x402/company-compliance-dd', demoKind: 'compliance', demoExamples: 'mistral, sap, spotify' }],
+  ['safe_web_extract', { path: '/v1/x402/web-extract', demoKind: 'web', demoExamples: 'https://eurocompliancestudio.com, https://example.com' }],
 ]);
 
 const MCP_TOOL_MAP = new Map(MCP_TOOL_DEFS.map((d) => [d[0], d]));
@@ -171,40 +174,54 @@ async function handleMcp(request, env, origin) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '3.3.1' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.0.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
     const entry = MCP_TOOL_MAP.get(params?.name);
     if (!entry) return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: `Unknown tool: ${String(params?.name || '')}` } });
-    const paidPath = PAID_MCP_TOOLS.get(params?.name);
-    if (paidPath && !hasProEntitlement(request, env)) {
-      const spec = X402_ROUTE_MAP.get(paidPath);
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: rpcId,
-        result: {
-          isError: true,
-          content: [{
-            type: 'text',
-            text: JSON.stringify({
-              payment_required: true,
-              message: `Tool "${params.name}" requires either a Pro X-API-Key header or direct x402 v2 payment ($${spec?.priceUsd} USDC on Base or Solana).`,
-              x402_endpoint: `${origin}${paidPath}`,
-              x402_catalog: `${origin}/.well-known/x402`,
-              price_usdc: spec?.priceUsd,
-              skill_md: `${origin}/skill.md`,
-            }),
-          }],
-        },
-      });
-    }
     const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+    const paidMeta = PAID_MCP_TOOLS.get(params?.name);
+    let freeSandbox = false;
+    if (paidMeta && !hasProEntitlement(request, env)) {
+      if (isFreeDemoAllowed(paidMeta.demoKind, args)) {
+        freeSandbox = true;
+      } else {
+        const spec = X402_ROUTE_MAP.get(paidMeta.path);
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                payment_required: true,
+                message: `Tool "${params.name}" requires either a Pro X-API-Key header or direct keyless x402 v2 payment ($${spec?.priceUsd} USDC on Base or Solana). Free sandbox preview is unlocked for: ${paidMeta.demoExamples}.`,
+                x402_endpoint: `${origin}${paidMeta.path}`,
+                x402_catalog: `${origin}/.well-known/x402`,
+                free_sandbox_examples: paidMeta.demoExamples,
+                price_usdc: spec?.priceUsd,
+                checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL,
+                skill_md: `${origin}/skill.md`,
+              }),
+            }],
+          },
+        });
+      }
+    }
     try {
       const t0 = Date.now();
       const rows = await entry[2](args);
       if (rows.coverage && !rows.coverage.checked.length) throw new Error(rows.coverage.error || 'Recall data unavailable.');
-      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify({ coverage: rows.coverage, count: rows.length, latency_ms: Date.now() - t0, data: rows.slice(0, 25) }) }] } });
+      const payload = {
+        coverage: rows.coverage,
+        count: rows.length,
+        latency_ms: Date.now() - t0,
+        ...(freeSandbox ? { tier: 'free_sandbox_demo', upgrade_x402_endpoint: `${origin}${paidMeta.path}`, upgrade_hint: `Free sandbox covers ${paidMeta.demoExamples}. Query any symbol/market/token/URL keyless via x402 Base/Solana USDC or Pro X-API-Key.` } : {}),
+        data: rows.slice(0, 25),
+      };
+      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
     } catch (err) {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { isError: true, content: [{ type: 'text', text: `Tool execution error: ${err?.message || 'Invalid arguments'}` }] } });
     }
@@ -237,10 +254,17 @@ async function handleComplianceBatch(request, env) {
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '3.3.1', runtime: 'cloudflare-workers-edge',
-    engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, pseo_pages: Object.keys(PSEO_PAGES).length,
+    status: 'ok', provider: 'ultrathink-labs', version: '4.0.0', runtime: 'cloudflare-workers-edge',
+    engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, demo_endpoints: 5, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
+    demo_sandbox: {
+      equity_dd: `${origin}/v1/demo/equity-dd?ticker=NVDA`,
+      prediction_edge: `${origin}/v1/demo/prediction-edge?query=bitcoin`,
+      token_verdict: `${origin}/v1/demo/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112`,
+      company_compliance_dd: `${origin}/v1/demo/company-compliance-dd?q=mistral&country=FR`,
+      web_extract: `${origin}/v1/demo/web-extract?url=https://eurocompliancestudio.com`,
+    },
     compare_url: `${origin}/compare`, widget_js_url: `${origin}/widget.js`, feed_url: `${origin}/feed.xml`,
     ucp_url: `${origin}/.well-known/ucp`, a2a_agent_card_url: `${origin}/.well-known/agent-card.json`,
     mcp_discovery_url: `${origin}/.well-known/mcp.json`, privacy_url: `${origin}/privacy`, endpoints: OPENAPI_PATHS,
@@ -296,14 +320,128 @@ export default {
       if (x402Spec) {
         const sp = url.searchParams;
         const execMap = {
-          '/v1/x402/equity-dd': () => engineEquityDd({ ticker: sp.get('ticker') || 'NVDA', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-equity-dd' }),
-          '/v1/x402/insider-trades': () => engineEquityDd({ ticker: sp.get('ticker') || 'AAPL', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-insider-trades' }),
-          '/v1/x402/prediction-edge': () => enginePredictionEdge({ query: sp.get('query') || sp.get('q') || '', slug: sp.get('slug') || '', marketId: sp.get('market_id') || '' }),
-          '/v1/x402/token-verdict': () => engineTokenVerdict({ chain: sp.get('chain') || '', address: sp.get('address') || sp.get('mint') || '' }),
-          '/v1/x402/company-compliance-dd': () => engineCompanyComplianceDd({ q: sp.get('q') || sp.get('query') || '', country: sp.get('country') || 'FR', url: sp.get('url') || '', vatCountry: sp.get('vat_country') || '', vatNumber: sp.get('vat_number') || '' }),
-          '/v1/x402/web-extract': () => engineWebExtract({ url: sp.get('url') || '', maxChars: clampInt(sp.get('max_chars'), 12000, 500, 50000), renderOwnHomepage }),
+          '/v1/x402/equity-dd': {
+            ttl: 180,
+            key: `eq:${(sp.get('ticker') || 'NVDA').toUpperCase()}:${clampInt(sp.get('limit'), 5, 1, 8)}:${(sp.get('transaction_type') || '').toLowerCase()}:${(sp.get('form_type') || '').toUpperCase()}`,
+            fn: () => engineEquityDd({ ticker: sp.get('ticker') || 'NVDA', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-equity-dd' }),
+          },
+          '/v1/x402/insider-trades': {
+            ttl: 180,
+            key: `ins:${(sp.get('ticker') || 'AAPL').toUpperCase()}:${clampInt(sp.get('limit'), 5, 1, 8)}:${(sp.get('transaction_type') || '').toLowerCase()}:${(sp.get('form_type') || '').toUpperCase()}`,
+            fn: () => engineEquityDd({ ticker: sp.get('ticker') || 'AAPL', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-insider-trades' }),
+          },
+          '/v1/x402/prediction-edge': {
+            ttl: 12,
+            key: `pm:${(sp.get('query') || sp.get('q') || '').toLowerCase()}:${sp.get('slug') || ''}:${sp.get('market_id') || ''}`,
+            fn: () => enginePredictionEdge({ query: sp.get('query') || sp.get('q') || '', slug: sp.get('slug') || '', marketId: sp.get('market_id') || '' }),
+          },
+          '/v1/x402/token-verdict': {
+            ttl: 30,
+            key: `tok:${(sp.get('chain') || '').toLowerCase()}:${(sp.get('address') || sp.get('mint') || '').trim()}`,
+            fn: () => engineTokenVerdict({ chain: sp.get('chain') || '', address: sp.get('address') || sp.get('mint') || '' }),
+          },
+          '/v1/x402/company-compliance-dd': {
+            ttl: 300,
+            key: (sp.get('vat_number') || sp.get('vat')) ? '' : `cmp:${(sp.get('country') || 'FR').toUpperCase()}:${(sp.get('q') || sp.get('query') || sp.get('company') || '').toLowerCase()}:${sp.get('url') || sp.get('domain') || ''}`,
+            fn: () => engineCompanyComplianceDd({ q: sp.get('q') || sp.get('query') || sp.get('company') || '', country: sp.get('country') || 'FR', url: sp.get('url') || sp.get('domain') || '', vatCountry: sp.get('vat_country') || '', vatNumber: sp.get('vat_number') || sp.get('vat') || '' }),
+          },
+          '/v1/x402/web-extract': {
+            ttl: 60,
+            key: `web:${(sp.get('url') || '').trim()}:${clampInt(sp.get('max_chars'), 12000, 500, 50000)}`,
+            fn: () => engineWebExtract({ url: sp.get('url') || '', maxChars: clampInt(sp.get('max_chars'), 12000, 500, 50000), renderOwnHomepage }),
+          },
         };
-        return handleX402Request(request, env, url.origin, x402Spec, execMap[path]);
+        const cfg = execMap[path];
+        return handleX402Request(request, env, url.origin, x402Spec, cfg.fn, { cacheKey: cfg.key, cacheTtlSec: cfg.ttl, ctx });
+      }
+      if (path.startsWith('/v1/demo/')) {
+        if (request.method !== 'GET') return methodNotAllowed('GET');
+        const sp = url.searchParams;
+        const demoRoutes = {
+          '/v1/demo/equity-dd': {
+            kind: 'equity',
+            x402Path: '/v1/x402/equity-dd',
+            examples: 'NVDA, AAPL, MSFT, GOOGL, TSLA',
+            params: { ticker: sp.get('ticker') || 'NVDA' },
+            ttl: 180,
+            key: `demo:eq:${(sp.get('ticker') || 'NVDA').toUpperCase()}:${clampInt(sp.get('limit'), 5, 1, 8)}`,
+            fn: () => engineEquityDd({ ticker: sp.get('ticker') || 'NVDA', limit: clampInt(sp.get('limit'), 5, 1, 8), engineName: 'demo-equity-dd' }),
+          },
+          '/v1/demo/prediction-edge': {
+            kind: 'prediction',
+            x402Path: '/v1/x402/prediction-edge',
+            examples: 'bitcoin, eth, fed, ai',
+            params: { query: sp.get('query') || sp.get('q') || 'bitcoin', slug: sp.get('slug') || '', marketId: sp.get('market_id') || '' },
+            ttl: 15,
+            key: `demo:pm:${(sp.get('query') || sp.get('q') || 'bitcoin').toLowerCase()}`,
+            fn: () => enginePredictionEdge({ query: sp.get('query') || sp.get('q') || 'bitcoin' }),
+          },
+          '/v1/demo/token-verdict': {
+            kind: 'token',
+            x402Path: '/v1/x402/token-verdict',
+            examples: 'SOL (So11111111111111111111111111111111111111112), Solana USDC, Base USDC, Base WETH',
+            params: { address: sp.get('address') || sp.get('mint') || 'So11111111111111111111111111111111111111112', chain: sp.get('chain') || '' },
+            ttl: 45,
+            key: `demo:tok:${(sp.get('chain') || '').toLowerCase()}:${(sp.get('address') || sp.get('mint') || 'So11111111111111111111111111111111111111112').trim()}`,
+            fn: () => engineTokenVerdict({ chain: sp.get('chain') || '', address: sp.get('address') || sp.get('mint') || 'So11111111111111111111111111111111111111112' }),
+          },
+          '/v1/demo/company-compliance-dd': {
+            kind: 'compliance',
+            x402Path: '/v1/x402/company-compliance-dd',
+            examples: 'mistral, sap, spotify',
+            params: { q: sp.get('q') || sp.get('query') || sp.get('company') || 'mistral', country: sp.get('country') || 'FR', url: sp.get('url') || sp.get('domain') || '', vatNumber: sp.get('vat_number') || sp.get('vat') || '' },
+            ttl: 300,
+            key: `demo:cmp:${(sp.get('country') || 'FR').toUpperCase()}:${(sp.get('q') || sp.get('query') || sp.get('company') || 'mistral').toLowerCase()}:${sp.get('url') || sp.get('domain') || ''}`,
+            fn: () => engineCompanyComplianceDd({ q: sp.get('q') || sp.get('query') || sp.get('company') || 'mistral', country: sp.get('country') || 'FR', url: sp.get('url') || sp.get('domain') || '' }),
+          },
+          '/v1/demo/web-extract': {
+            kind: 'web',
+            x402Path: '/v1/x402/web-extract',
+            examples: 'https://eurocompliancestudio.com, https://example.com',
+            params: { url: sp.get('url') || 'https://eurocompliancestudio.com' },
+            ttl: 120,
+            key: `demo:web:${(sp.get('url') || 'https://eurocompliancestudio.com').trim()}:${clampInt(sp.get('max_chars'), 6000, 500, 12000)}`,
+            fn: () => engineWebExtract({ url: sp.get('url') || 'https://eurocompliancestudio.com', maxChars: clampInt(sp.get('max_chars'), 6000, 500, 12000), renderOwnHomepage }),
+          },
+        };
+        const dCfg = demoRoutes[path];
+        if (!dCfg) return jsonResponse({ error: 'Unknown demo endpoint.', available_demos: Object.keys(demoRoutes) }, 404);
+        if (!isFreeDemoAllowed(dCfg.kind, dCfg.params)) {
+          const paidSpec = X402_ROUTE_MAP.get(dCfg.x402Path);
+          return jsonResponse({
+            provider: 'ultrathink-labs',
+            tier: 'free_sandbox_limit',
+            payment_required: true,
+            error: `Free sandbox only covers: ${dCfg.examples}. Query any symbol/market/token/company/URL keyless via x402 v2 ($${paidSpec?.priceUsd} USDC on Base or Solana) or Pro X-API-Key.`,
+            x402_endpoint: `${url.origin}${dCfg.x402Path}${url.search}`,
+            x402_catalog: `${url.origin}/.well-known/x402`,
+            price_usdc: paidSpec?.priceUsd,
+            checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL,
+          }, 402, { 'cache-control': 'no-store' });
+        }
+        try {
+          const cached = await runEdgeCached(dCfg.key, dCfg.ttl, dCfg.fn, ctx);
+          if (cached.data?.__httpError) {
+            return jsonResponse({ provider: 'ultrathink-labs', error: cached.data.error }, cached.data.status || 400, { 'cache-control': 'no-store' });
+          }
+          const stamped = await stampReceipt({
+            ...cached.data,
+            tier: 'free_sandbox_demo',
+            cache_status: cached.cacheStatus,
+            latency_ms: cached.computeMs,
+            upgrade_x402_endpoint: `${url.origin}${dCfg.x402Path}`,
+            upgrade_hint: `Free sandbox covers ${dCfg.examples}. Call ${url.origin}${dCfg.x402Path} for any custom query with Base or Solana USDC x402 v2.`,
+          });
+          return jsonResponse(stamped, 200, {
+            'cache-control': `public, max-age=${dCfg.ttl}, stale-while-revalidate=${dCfg.ttl * 2}`,
+            'server-timing': `engine;dur=${cached.computeMs}, cache;desc="${cached.cacheStatus}"`,
+            'x-ultrathink-cache': cached.cacheStatus,
+            'x-ultrathink-version': '4.0.0',
+            'x-feedback-code': `ut-${stamped.receipt_sha256.slice(0, 12)}`,
+          });
+        } catch (err) {
+          return jsonResponse({ provider: 'ultrathink-labs', error: err?.message || 'Demo upstream temporarily unavailable.' }, 503, { 'cache-control': 'no-store' });
+        }
       }
       if (path === '/mcp' || path.startsWith('/v1/')) {
         const authErr = checkAuth(request, env);
@@ -403,7 +541,7 @@ export default {
       if (path === '/llms-full.txt') return cachedStatic(request, `llmsf:${origin}`, () => buildLlmsFullTxt(origin), 'text/plain', CC_HTML);
       if (path === '/agents.md' || path === '/AGENTS.md') return cachedStatic(request, `agents:${origin}`, () => buildLlmsFullTxt(origin), 'text/markdown', CC_HTML);
       if (path === `/${INDEXNOW_KEY}.txt`) return cachedStatic(request, 'idxnow', () => INDEXNOW_KEY, 'text/plain', CC_ASSET);
-      if (path === '/.well-known/x402' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, `wkx402:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, `wkx402:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/skill.md' || path === '/SKILL.md') return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
       if (path === '/benchmarks') {
         const payKey = `${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`;

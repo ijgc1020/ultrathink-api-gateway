@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "ultrathink-decision-desk": {
+      "url": "https://api.eurocompliancestudio.com/mcp"
+    }
+  }
+}

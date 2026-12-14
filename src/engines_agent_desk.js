@@ -1,5 +1,5 @@
 /**
- * Ultrathink Agent Decision Desk — 4 Flagship "Jump-Ship" Engines (v3.3.0 Hardened).
+ * Ultrathink Agent Decision Desk — Flagship "Jump-Ship" Engines (v4.0.0 Hardened).
  * 100% deterministic schema guarantees (0% dropped fields), O(n) ReDoS-safe HTML parsing,
  * fail-closed security verdicts, exact Polymarket dynamic fee & CLOB math, SSRF-hardened.
  */
@@ -9,11 +9,11 @@ import { engineEuLatamKyb, engineFranceBodacc } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { clampInt, fetchJson, fetchText, mapConcurrent, round, safeFetchText } from './utils.js';
 
-const SEC_UA = 'UltrathinkLabs/3.3 (contact@eurocompliancestudio.com)';
+const SEC_UA = 'UltrathinkLabs/4.0 (contact@eurocompliancestudio.com)';
 const TICKER_CACHE_TTL_MS = 3_600_000;
 const KALSHI_CACHE_TTL_MS = 120_000;
 const MAX_FORM4_FILINGS = 8;
-const ORDER_SIZES_USD = [100, 1000, 10000];
+const ORDER_SIZES_USD = [100, 500, 1000, 5000, 10000];
 const VALID_FORM_TYPES = new Set(['4', '4/A', '5', '5/A']);
 
 const TX_CODE_LABELS = {
@@ -183,6 +183,135 @@ function parseForm4Xml(xml, fallbackTicker, filingDate, filingUrl) {
   return trades;
 }
 
+function durationDays(start, end) {
+  if (!start || !end) return null;
+  const ms = Date.parse(end) - Date.parse(start);
+  return Number.isFinite(ms) ? ms / 86_400_000 : null;
+}
+
+function collectFactEntries(factMaps, tagNames, unit) {
+  const out = [];
+  for (let p = 0; p < factMaps.length; p++) {
+    const fm = factMaps[p];
+    if (!fm || typeof fm !== 'object') continue;
+    for (let t = 0; t < tagNames.length; t++) {
+      const arr = fm[tagNames[t]]?.units?.[unit];
+      if (!Array.isArray(arr) || !arr.length) continue;
+      for (const row of arr) {
+        const val = Number(row?.val);
+        if (!Number.isFinite(val) || !row?.end) continue;
+        out.push({
+          val,
+          start: row.start ? String(row.start) : '',
+          end: String(row.end),
+          filed: String(row.filed || ''),
+          form: String(row.form || ''),
+          fp: String(row.fp || ''),
+          priority: p * 100 + t,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlow = false) {
+  const all = collectFactEntries(factMaps, tagNames, unit);
+  if (!all.length) return null;
+
+  const isAnnualForm = (x) => x.form === '10-K' || x.form === '20-F' || x.form === '40-F' || x.fp === 'FY';
+  const isQuarterlyOrAnnual = (x) => isAnnualForm(x) || x.form === '10-Q' || x.form === '6-K';
+
+  if (requireAnnualFlow) {
+    // Filter strictly to full-year (~12-month) annual rows so Q4 3-month rows inside 10-Ks never masquerade as FY
+    const annuals = all.filter((x) => {
+      if (!isAnnualForm(x)) return false;
+      const days = durationDays(x.start, x.end);
+      return days === null || (days >= 330 && days <= 385);
+    });
+    if (annuals.length) {
+      // Deduplicate by fiscal period end date (prefer newest filing, then higher-priority tag)
+      const byEnd = new Map();
+      for (const row of annuals) {
+        const prev = byEnd.get(row.end);
+        if (!prev || row.filed > prev.filed || (row.filed === prev.filed && row.priority < prev.priority)) {
+          byEnd.set(row.end, row);
+        }
+      }
+      const sorted = [...byEnd.values()].sort((a, b) => b.end.localeCompare(a.end));
+      const latest = sorted[0];
+      const latestYr = Number(latest.end.slice(0, 4));
+      const prev = sorted.find((x) => x.end < latest.end && latestYr - Number(x.end.slice(0, 4)) === 1);
+      return { latest: latest.val, prev: prev ? prev.val : null, end: latest.end, form: latest.form };
+    }
+  }
+
+  const eligible = all.filter((x) => isQuarterlyOrAnnual(x) || !x.form);
+  const pool = eligible.length ? eligible : all;
+  pool.sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed) || a.priority - b.priority);
+  const latest = pool[0];
+  return { latest: latest.val, prev: null, end: latest.end, form: latest.form };
+}
+
+async function fetchSecXbrlFundamentals(cik) {
+  const r = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
+    headers: { 'user-agent': SEC_UA },
+    timeoutMs: 7000,
+    maxBytes: 10_000_000,
+    retries: 0,
+    cfCacheTtl: 21600,
+  }).catch(() => ({ ok: false, data: null }));
+  const facts = r?.ok ? r.data?.facts : null;
+  const gaap = facts?.['us-gaap'] || null;
+  const ifrs = facts?.['ifrs-full'] || null;
+  const dei = facts?.dei || null;
+  const primaryMaps = [gaap, ifrs].filter((m) => m && typeof m === 'object');
+  if (!primaryMaps.length) {
+    return { status: 'unavailable', revenue_latest_usd: null, revenue_yoy_pct: null, net_income_latest_usd: null, operating_margin_pct: null, cash_and_equivalents_usd: null, long_term_debt_usd: null, shares_outstanding: null, period_end: null };
+  }
+  const rev = pickLatestXbrlMetric(primaryMaps, [
+    'RevenueFromContractWithCustomerExcludingAssessedTax',
+    'Revenues',
+    'SalesRevenueNet',
+    'RevenueFromContractWithCustomerIncludingAssessedTax',
+    'Revenue',
+  ], 'USD', true);
+  const netInc = pickLatestXbrlMetric(primaryMaps, ['NetIncomeLoss', 'ProfitLoss', 'ProfitLossAttributableToOwnersOfParent'], 'USD', true);
+  const opInc = pickLatestXbrlMetric(primaryMaps, ['OperatingIncomeLoss', 'ProfitLossFromOperatingActivities'], 'USD', true);
+  const cash = pickLatestXbrlMetric(primaryMaps, [
+    'CashAndCashEquivalentsAtCarryingValue',
+    'CashCashEquivalentsAndShortTermInvestments',
+    'CashAndCashEquivalents',
+  ], 'USD', false);
+  const debt = pickLatestXbrlMetric(primaryMaps, [
+    'LongTermDebtNoncurrent',
+    'LongTermDebt',
+    'NoncurrentFinancialLiabilities',
+    'DebtCurrent',
+  ], 'USD', false);
+  const shares = pickLatestXbrlMetric([dei, gaap, ifrs].filter(Boolean), [
+    'EntityCommonStockSharesOutstanding',
+    'CommonStockSharesOutstanding',
+    'WeightedAverageNumberOfDilutedSharesOutstanding',
+    'NumberOfSharesIssued',
+  ], 'shares', false);
+  const revYoy = rev && rev.prev !== null && rev.prev > 0 ? round(((rev.latest - rev.prev) / rev.prev) * 100, 2) : null;
+  const periodsAligned = rev && opInc && Math.abs(Date.parse(opInc.end) - Date.parse(rev.end)) <= 10 * 86_400_000;
+  const opMargin = periodsAligned && rev.latest > 0 ? round((opInc.latest / rev.latest) * 100, 2) : null;
+  return {
+    status: 'ok',
+    accounting_standard: gaap ? 'US-GAAP' : 'IFRS',
+    revenue_latest_usd: rev ? round(rev.latest, 2) : null,
+    revenue_yoy_pct: revYoy,
+    net_income_latest_usd: netInc ? round(netInc.latest, 2) : null,
+    operating_margin_pct: opMargin,
+    cash_and_equivalents_usd: cash ? round(cash.latest, 2) : null,
+    long_term_debt_usd: debt ? round(debt.latest, 2) : null,
+    shares_outstanding: shares ? Math.round(shares.latest) : null,
+    period_end: rev?.end || netInc?.end || cash?.end || null,
+  };
+}
+
 /**
  * FLAGSHIP 1: /v1/x402/equity-dd & drop-in /v1/x402/insider-trades
  */
@@ -271,8 +400,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const todayIso = nowDate.toISOString().slice(0, 10);
   const cleanRecipient = company.name.replace(/\b(INC\.?|CORP\.?|CORPORATION|LTD\.?|LLC|PLC|CO\.?|HOLDINGS?)\b/gi, '').replace(/[^A-Za-z0-9 &'-]/g, ' ').replace(/\s+/g, ' ').trim();
 
-  const [parsedBatches, usaRes] = await Promise.all([
-    mapConcurrent(form4Jobs, 3, async (job) => {
+  const [parsedBatches, usaRes, fundamentals] = await Promise.all([
+    mapConcurrent(form4Jobs, 5, async (job) => {
       const r = await fetchText(job.xmlUrl, { headers: { 'user-agent': SEC_UA }, timeoutMs: 7000, maxBytes: 400_000, cfCacheTtl: 600, retries: 0 });
       if (!r.ok || !r.text) return [];
       return parseForm4Xml(r.text, company.ticker, job.filingDate, job.filingUrl);
@@ -296,6 +425,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           },
         })
       : Promise.resolve({ ok: false, data: null }),
+    fetchSecXbrlFundamentals(resolved.cik),
   ]);
 
   const allTrades = parsedBatches.flat();
@@ -365,6 +495,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     verdict,
     signal_score: signalScore,
     company,
+    fundamentals,
     cluster_summary: {
       filings_parsed: form4Jobs.length,
       open_market_buy_count: buys.length,
@@ -372,6 +503,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       open_market_buy_usd: buyUsd,
       open_market_sell_usd: sellUsd,
       net_insider_usd: round(buyUsd - sellUsd, 2),
+      insider_buy_sell_ratio: (buyUsd + sellUsd) > 0 ? round(buyUsd / (buyUsd + sellUsd), 4) : null,
       unique_buyers: uniqueBuyers,
       unique_sellers: uniqueSellers,
       cluster_buy_signal: clusterBuySignal,
@@ -385,7 +517,12 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     federal_contracts_12m: federalContracts,
     bull_flags: bullFlags,
     risk_flags: riskFlags,
-    sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', usaRes?.ok ? 'usaspending_awards' : 'usaspending_unavailable'],
+    sources_checked: [
+      'sec_edgar_submissions',
+      'sec_edgar_form4_xml',
+      fundamentals.status === 'ok' ? 'sec_xbrl_companyfacts' : 'sec_xbrl_unavailable',
+      usaRes?.ok ? 'usaspending_awards' : 'usaspending_unavailable',
+    ],
   };
 }
 
@@ -428,6 +565,11 @@ function summarizeClobBook(tokenId, rawBook, baseFeeBps = 0) {
   const dynamicTakerFeeBps = baseFeeBps > 0 && midpoint > 0 && midpoint < 1 ? Math.round(baseFeeBps * midpoint * (1 - midpoint)) : 0;
   const totalBidDepthUsd = round(bids.reduce((s, b) => s + b.price * b.size, 0), 2);
   const totalAskDepthUsd = round(asks.reduce((s, a) => s + a.price * a.size, 0), 2);
+  const top5BidDepthUsd = round(bids.slice(0, 5).reduce((s, b) => s + b.price * b.size, 0), 2);
+  const top5AskDepthUsd = round(asks.slice(0, 5).reduce((s, a) => s + a.price * a.size, 0), 2);
+  const orderbookImbalance = (totalBidDepthUsd + totalAskDepthUsd) > 0
+    ? round((totalBidDepthUsd - totalAskDepthUsd) / (totalBidDepthUsd + totalAskDepthUsd), 4)
+    : 0;
   const buySlippage = ORDER_SIZES_USD.map((sz) => walkOrderbookBuy(asks, midpoint, sz));
 
   return {
@@ -441,6 +583,9 @@ function summarizeClobBook(tokenId, rawBook, baseFeeBps = 0) {
     dynamic_taker_fee_bps: dynamicTakerFeeBps,
     total_bid_depth_usd: totalBidDepthUsd,
     total_ask_depth_usd: totalAskDepthUsd,
+    top5_bid_depth_usd: top5BidDepthUsd,
+    top5_ask_depth_usd: top5AskDepthUsd,
+    orderbook_imbalance: orderbookImbalance,
     buy_slippage: buySlippage,
   };
 }
@@ -587,6 +732,20 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
       : riskFlags.some((f) => f.startsWith('THIN_') || f.startsWith('WIDE_')) ? 'THIN_BOOK'
         : 'EXECUTABLE';
 
+  const kp = kalshiMatch.yes_ask !== null && kalshiMatch.yes_bid !== null && Number.isFinite(Number(kalshiMatch.yes_ask)) && Number.isFinite(Number(kalshiMatch.yes_bid))
+    ? (Number(kalshiMatch.yes_ask) + Number(kalshiMatch.yes_bid)) / 2
+    : Number(kalshiMatch.yes_ask ?? kalshiMatch.yes_bid);
+  const kalshiTakerFeeBps = Number.isFinite(kp) && kp > 0 && kp < 1
+    ? Math.round(700 * kp * (1 - kp))
+    : 175;
+  const kalshiEnriched = {
+    ...kalshiMatch,
+    kalshi_est_taker_fee_bps: kalshiMatch.matched ? kalshiTakerFeeBps : null,
+    net_arb_edge_after_fees_bps: kalshiMatch.matched && kalshiMatch.prob_diff_bps !== null
+      ? Math.max(0, Math.abs(kalshiMatch.prob_diff_bps) - yesBook.dynamic_taker_fee_bps - kalshiTakerFeeBps)
+      : null,
+  };
+
   return {
     provider: 'ultrathink-labs',
     engine: 'x402-prediction-edge',
@@ -607,7 +766,7 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
       url: `https://polymarket.com/event/${eventSlug}`,
     },
     orderbooks: { yes: yesBook, no: noBook },
-    kalshi_cross_venue: kalshiMatch,
+    kalshi_cross_venue: kalshiEnriched,
     risk_flags: riskFlags,
     sources_checked: ['polymarket_gamma', 'polymarket_clob_book', feeRes?.ok ? 'polymarket_clob_fee_rate' : 'gamma_fee_fallback', kalshiMatch.status === 'ok' ? 'kalshi_events_v2' : 'kalshi_unavailable'],
   };
@@ -747,11 +906,22 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     : (!gpHasData && !rcHasData) || warnings.length > 0 || safetyScore < 75 ? 'WARN'
       : 'CLEAR';
 
+  const liqToFdvPct = resolvedFdvUsd && resolvedFdvUsd > 0 ? round((totalLiq / resolvedFdvUsd) * 100, 3) : null;
+  const volToLiqRatio = totalLiq > 0 ? round(vol24h / totalLiq, 3) : null;
+  const buySellRatio24h = (buys24h + sells24h) > 0 ? round(buys24h / (buys24h + sells24h), 4) : null;
+  const riskBreakdown = {
+    contract_score: clampInt(100 - (isHoneypot ? 80 : 0) - (hiddenOwner ? 30 : 0) - (freezeActive ? (isEstablishedInstitutional ? 10 : 35) : 0) - (mintActive ? (isEstablishedInstitutional ? 5 : 18) : 0) - (isProxy ? (isEstablishedInstitutional ? 5 : 10) : 0), 50, 0, 100),
+    liquidity_score: clampInt(totalLiq >= 1_000_000 ? 100 : totalLiq >= 100_000 ? 80 : totalLiq >= 10_000 ? 55 : 15, 50, 0, 100),
+    holder_score: clampInt(top10Pct === null ? 65 : isEstablishedInstitutional ? 90 : top10Pct > 60 ? 35 : top10Pct > 35 ? 70 : 95, 65, 0, 100),
+    tax_score: clampInt(sellTaxPct >= 15 || buyTaxPct >= 15 ? 10 : sellTaxPct > 2 || buyTaxPct > 2 ? 65 : 100, 100, 0, 100),
+  };
+
   return {
     provider: 'ultrathink-labs',
     engine: 'x402-token-verdict',
     verdict,
     safety_score: safetyScore,
+    risk_breakdown: riskBreakdown,
     chain: chainCfg.canonical,
     address: addr,
     token: {
@@ -776,11 +946,14 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     liquidity: {
       total_liquidity_usd: totalLiq,
       volume_24h_usd: vol24h,
+      liquidity_to_fdv_pct: liqToFdvPct,
+      volume_to_liquidity_ratio: volToLiqRatio,
       pair_count: pairs.length,
       primary_dex: String(topPair.dexId || ''),
       oldest_pair_age_hours: oldestAgeHours,
       txns_24h_buys: buys24h,
       txns_24h_sells: sells24h,
+      buy_sell_ratio_24h: buySellRatio24h,
     },
     hard_vetoes: hardVetoes,
     warnings,
@@ -1076,6 +1249,7 @@ function extractHeadMetadataLinear(html, fallbackUrl) {
   }
   let metaDesc = '';
   let canonical = fallbackUrl;
+  const openGraph = { og_title: '', og_description: '', og_image: '', og_type: '' };
   let pos = 0;
   while (pos < head.length) {
     const lt = head.indexOf('<', pos);
@@ -1085,10 +1259,15 @@ function extractHeadMetadataLinear(html, fallbackUrl) {
     if (gt - lt <= 800) {
       const tagBody = head.slice(lt + 1, gt);
       const tLow = tagBody.trimStart().toLowerCase();
-      if (!metaDesc && tLow.startsWith('meta') && isTagBoundaryChar(tLow[4])) {
-        if (extractAttrLinear(tagBody, 'name').toLowerCase() === 'description') {
-          metaDesc = decodeHtmlEntities(extractAttrLinear(tagBody, 'content'));
-        }
+      if (tLow.startsWith('meta') && isTagBoundaryChar(tLow[4])) {
+        const mName = extractAttrLinear(tagBody, 'name').toLowerCase();
+        const mProp = extractAttrLinear(tagBody, 'property').toLowerCase();
+        const mContent = decodeHtmlEntities(extractAttrLinear(tagBody, 'content'));
+        if (!metaDesc && mName === 'description') metaDesc = mContent;
+        else if (mProp === 'og:title' && !openGraph.og_title) openGraph.og_title = mContent;
+        else if (mProp === 'og:description' && !openGraph.og_description) openGraph.og_description = mContent;
+        else if (mProp === 'og:image' && !openGraph.og_image) openGraph.og_image = mContent;
+        else if (mProp === 'og:type' && !openGraph.og_type) openGraph.og_type = mContent;
       } else if (canonical === fallbackUrl && tLow.startsWith('link') && isTagBoundaryChar(tLow[4])) {
         if (extractAttrLinear(tagBody, 'rel').toLowerCase() === 'canonical') {
           const href = extractAttrLinear(tagBody, 'href');
@@ -1098,7 +1277,19 @@ function extractHeadMetadataLinear(html, fallbackUrl) {
     }
     pos = gt + 1;
   }
-  return { title, metaDesc, canonical };
+  return { title, metaDesc, canonical, openGraph };
+}
+
+function extractHeadingsLinear(markdown) {
+  const out = [];
+  for (const line of String(markdown || '').split('\n')) {
+    if (out.length >= 20) break;
+    if (line.startsWith('# ') || line.startsWith('## ') || line.startsWith('### ')) {
+      const text = line.replace(/^#{1,3}\s+/, '').trim();
+      if (text) out.push(text.slice(0, 160));
+    }
+  }
+  return out;
 }
 
 function countLinksLinear(html) {
@@ -1141,7 +1332,7 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
   }
 
   const html = res.text || '';
-  const { title, metaDesc, canonical } = extractHeadMetadataLinear(html, res.url);
+  const { title, metaDesc, canonical, openGraph } = extractHeadMetadataLinear(html, res.url);
 
   const jsonLd = [];
   const lowHtml = html.toLowerCase();
@@ -1170,6 +1361,8 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
 
   const markdown = htmlToCleanMarkdown(html, safeMax);
   const wordCount = markdown ? markdown.split(/\s+/).filter(Boolean).length : 0;
+  const estimatedTokens = Math.ceil(markdown.length / 4);
+  const headings = extractHeadingsLinear(markdown);
   const inj = scanPromptInjection(html, markdown);
 
   return {
@@ -1180,8 +1373,11 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
     title,
     meta_description: metaDesc,
     canonical_url: canonical,
+    open_graph: openGraph,
+    headings,
     markdown,
     word_count: wordCount,
+    estimated_tokens: estimatedTokens,
     json_ld: jsonLd,
     emails,
     tech_stack: tech,

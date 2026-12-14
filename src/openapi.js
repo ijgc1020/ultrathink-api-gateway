@@ -1,4 +1,4 @@
-/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v3.3 (45 live endpoints, memoized). */
+/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v4.0 (50 live endpoints, memoized). */
 
 import { memoSet } from './utils.js';
 
@@ -56,10 +56,15 @@ const ENDPOINTS = [
   ['/v1/x402/catalog', 'get', 'getX402Catalog', 'Machine-Readable Dual-Chain (Base + Solana USDC) x402 v2 Discovery Catalog & Bazaar Schemas'],
   ['/v1/x402/equity-dd', 'get', 'getX402EquityDd', 'x402 v2 ($0.02 Base+Solana USDC): Fused SEC EDGAR Form 4 Insider Clusters, 8-K Item 4.02 Risk, 13D/13G, USAspending Contracts & Verdict', [p('ticker', 'string', 'NVDA'), p('limit', 'integer', 5), p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
   ['/v1/x402/insider-trades', 'get', 'getX402InsiderTrades', 'x402 v2 ($0.02 Base+Solana USDC): Drop-In SEC Insider Trades + Cluster Scoring, 8-K Risk & Verdict (Commercial Use Allowed)', [p('ticker', 'string', 'AAPL'), p('limit', 'integer', 5), p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
-  ['/v1/x402/prediction-edge', 'get', 'getX402PredictionEdge', 'x402 v2 ($0.015 Base+Solana USDC): Polymarket CLOB Orderbook Depth, VWAP Slippage ($100/$1k/$10k), Dynamic Taker Fee p*(1-p) & Kalshi Match', [p('query', 'string', 'bitcoin'), p('slug'), p('market_id')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
+  ['/v1/x402/prediction-edge', 'get', 'getX402PredictionEdge', 'x402 v2 ($0.015 Base+Solana USDC): Polymarket CLOB Orderbook Depth, 5-Size VWAP Slippage ($100-$10k), Dynamic Taker Fee & Kalshi Net Arb', [p('query', 'string', 'bitcoin'), p('slug'), p('market_id')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
   ['/v1/x402/token-verdict', 'get', 'getX402TokenVerdict', 'x402 v2 ($0.02 Base+Solana USDC): Dual-Chain Solana + Base/EVM Pre-Trade Token Safety & Liquidity Verdict (GoPlus + DexScreener + RugCheck)', [p('address', 'string', 'So11111111111111111111111111111111111111112'), p('chain', 'string', 'solana', ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
   ['/v1/x402/company-compliance-dd', 'get', 'getX402CompanyComplianceDd', 'x402 v2 ($0.05 Base+Solana USDC): Pan-EU / LATAM / Global KYB + France BODACC Insolvency + Live EU Site Compliance & Google UCP Dossier', [p('q', 'string', 'mistral'), p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('url'), p('vat_country'), p('vat_number')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.05 USDC on Base or Solana)' } }],
-  ['/v1/x402/web-extract', 'get', 'getX402WebExtract', 'x402 v2 ($0.015 Base+Solana USDC): SSRF-Hardened URL to Clean Markdown, JSON-LD, Contacts, Tech Stack & Prompt-Injection Scanner', [p('url', 'string', 'https://eurocompliancestudio.com'), p('max_chars', 'integer', 12000)], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
+  ['/v1/x402/web-extract', 'get', 'getX402WebExtract', 'x402 v2 ($0.015 Base+Solana USDC): SSRF-Hardened URL to Clean Markdown, Headings, OpenGraph, JSON-LD, Contacts, Tech Stack & Prompt-Injection Scanner', [p('url', 'string', 'https://eurocompliancestudio.com'), p('max_chars', 'integer', 12000)], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
+  ['/v1/demo/equity-dd', 'get', 'getDemoEquityDd', 'FREE Sandbox Preview (NVDA/AAPL/MSFT/GOOGL/TSLA): Live SEC Form 4 Clusters, SEC XBRL Fundamentals, 8-K Risk & Verdict', [p('ticker', 'string', 'NVDA', ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'TSLA'])]],
+  ['/v1/demo/prediction-edge', 'get', 'getDemoPredictionEdge', 'FREE Sandbox Preview (bitcoin/eth/fed/ai): Live Polymarket CLOB 5-Size Slippage, Dynamic Taker Fee & Kalshi Cross-Venue Match', [p('query', 'string', 'bitcoin', ['bitcoin', 'eth', 'fed', 'ai'])]],
+  ['/v1/demo/token-verdict', 'get', 'getDemoTokenVerdict', 'FREE Sandbox Preview (SOL/USDC/WETH): Live Dual-Chain Solana + Base Token Safety & Liquidity Verdict', [p('address', 'string', 'So11111111111111111111111111111111111111112'), p('chain', 'string', 'solana', ['solana', 'base'])]],
+  ['/v1/demo/company-compliance-dd', 'get', 'getDemoCompanyComplianceDd', 'FREE Sandbox Preview (mistral/sap/spotify): Live Pan-EU KYB + BODACC Insolvency + Site Compliance Dossier', [p('q', 'string', 'mistral', ['mistral', 'sap', 'spotify']), p('country', 'string', 'FR')]],
+  ['/v1/demo/web-extract', 'get', 'getDemoWebExtract', 'FREE Sandbox Preview (eurocompliancestudio.com/example.com): Live Prompt-Injection-Safe URL to Clean Markdown', [p('url', 'string', 'https://eurocompliancestudio.com')]],
 ];
 
 export const OPENAPI_PATHS = ENDPOINTS.map(([path]) => path);
@@ -72,7 +77,7 @@ export function buildOpenApi(origin) {
   const paths = {};
   for (const [path, method, operationId, summary, parameters, requestBody, extraRes] of ENDPOINTS) {
     const op = { operationId, summary, responses: { ...STD_RES, ...(extraRes || {}) } };
-    if (!path.startsWith('/v1/x402/') || path === '/v1/x402/catalog') op.security = [];
+    if ((!path.startsWith('/v1/x402/') && path !== '/v1/compliance-batch') || path === '/v1/x402/catalog') op.security = [];
     if (parameters?.length) op.parameters = parameters;
     if (requestBody) op.requestBody = requestBody;
     paths[path] = { [method]: op };
@@ -81,13 +86,13 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '3.3.1',
+      version: '4.0.0',
       contact: {
         name: 'Ultrathink Labs',
         email: 'ijgc1020pr@gmail.com',
         url: 'https://eurocompliancestudio.com',
       },
-      description: '45 sub-second Cloudflare Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs) & 40 Remote MCP tools covering EU EN 16931 e-invoicing, EUDR TRACES & Sentinel-2, CBAM, DPP, GPSR, EPR, BFSG/DSGVO, Google UCP/A2A/llms.txt benchmarks, SEC Equity DD, Polymarket CLOB slippage, Solana+Base token safety, and prompt-injection-safe web extraction.',
+      description: '50 sub-second Cloudflare Edge API endpoints (6 dual-chain Base+Solana x402 v2 APIs + 5 keyless Free Sandbox Demo routes + 39 compliance/data APIs) & 41 Remote MCP tools covering SEC XBRL + Form 4 Insider DD, Polymarket CLOB 5-size slippage + Kalshi arb, Solana+Base token safety, EU EN 16931/EUDR/CBAM/DPP/KYB, and prompt-injection-safe web extraction.',
     },
     servers: [{ url: o }],
     components: {

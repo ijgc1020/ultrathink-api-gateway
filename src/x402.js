@@ -4,6 +4,7 @@
  * Zero private keys ever live in this Worker — only public payTo receive addresses.
  */
 
+import { runEdgeCached } from './edge_cache.js';
 import { hasProEntitlement, jsonResponse } from './utils.js';
 
 export const X402_VERSION = 2;
@@ -32,7 +33,7 @@ export const FACILITATORS = [
 const MAX_PAYMENT_HEADER_BYTES = 32_768;
 const FACILITATOR_TIMEOUT_MS = 12_000;
 const MAX_TIMEOUT_SECONDS = 300;
-const PAYMENT_HEADERS_ALLOW = 'PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE';
+const PAYMENT_HEADERS_ALLOW = 'PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
 
 const RECEIPT_SCHEMA_PROPS = {
   receipt_sha256: { type: 'string' },
@@ -591,8 +592,15 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   // Execute data engine BEFORE settling so agents NEVER pay for bad input or upstream failure!
   const t0 = Date.now();
   let result;
+  let cacheStatus = 'BYPASS';
   try {
-    result = await executor();
+    if (opts.cacheKey && opts.cacheTtlSec > 0) {
+      const cached = await runEdgeCached(opts.cacheKey, opts.cacheTtlSec, executor, opts.ctx || null);
+      result = cached.data;
+      cacheStatus = cached.cacheStatus;
+    } else {
+      result = await executor();
+    }
   } catch (err) {
     const status = err?.statusCode === 400 ? 400 : 503;
     return jsonResponse({
@@ -614,11 +622,17 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }, result.status || 400, { 'cache-control': 'no-store' });
   }
 
-  const stamped = await stampReceipt({ ...result, latency_ms: Date.now() - t0 });
+  const engineMs = Date.now() - t0;
+  const stamped = await stampReceipt({ ...result, cache_status: cacheStatus, latency_ms: engineMs });
+  const feedbackCode = `ut-${stamped.receipt_sha256.slice(0, 12)}`;
 
   const extraHeaders = {
     'cache-control': 'private, no-store',
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
+    'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
+    'x-ultrathink-cache': cacheStatus,
+    'x-ultrathink-version': '4.0.0',
+    'x-feedback-code': feedbackCode,
   };
 
   if (!proEntitled && matched) {

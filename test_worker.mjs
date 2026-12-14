@@ -18,15 +18,16 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '3.3.1');
-assert.equal(health.engines, 45);
-assert.equal(health.mcp_tools, 40);
+assert.equal(health.version, '4.0.0');
+assert.equal(health.engines, 50);
+assert.equal(health.mcp_tools, 41);
 assert.equal(health.x402_endpoints, 6);
+assert.equal(health.demo_endpoints, 5);
 assert.equal(health.pseo_pages, 24);
 assert.equal(health.markdown_for_agents, true);
 const oa = await (await call('/openapi.json')).json();
 const oaPaths = Object.keys(oa.paths);
-assert.equal(oaPaths.length, 45);
+assert.equal(oaPaths.length, 50);
 assert(oa.components?.securitySchemes?.ApiKeyAuth, 'OpenAPI must declare securitySchemes');
 assert(oa.paths['/v1/cbam-validate']?.post?.requestBody, 'OpenAPI POST paths must include requestBody');
 const privacy = await (await call('/privacy')).text();
@@ -47,7 +48,7 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '3.3.1');
+assert.equal(a2aCard.version, '4.0.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -98,7 +99,7 @@ const selfUcp = await (await call('/.well-known/ucp')).json();
 assert.equal(validateUcpManifestObject(selfUcp).valid, true);
 assert.equal(validateUcpManifestObject({ ucp: { version: 'bad', services: { s: [{ endpoint: 'http://insecure.example' }] } } }).valid, false);
 const mcpDisc = await (await call('/.well-known/mcp.json')).json();
-assert.equal(mcpDisc.tool_count, 40);
+assert.equal(mcpDisc.tool_count, 41);
 assert((await (await call('/llms-full.txt')).text()).includes('Google A2A Protocol Agent Card'));
 assert.equal((await (await call(`/${INDEXNOW_KEY}.txt`)).text()).trim(), INDEXNOW_KEY);
 const smXml = await (await call('/sitemap.xml')).text();
@@ -147,7 +148,7 @@ const mcpInit = await (await call('/mcp', {
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize' }),
 }, ENFORCED_ENV)).json();
-assert(mcpInit.result.instructions.includes('40 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
+assert(mcpInit.result.instructions.includes('41 read-only stateless tools'), 'Google Connected Apps MCP instructions required');
 const mcpListResp = await call('/mcp', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -155,7 +156,7 @@ const mcpListResp = await call('/mcp', {
 }, ENFORCED_ENV);
 assert.equal(mcpListResp.status, 200);
 const mcpListJson = await mcpListResp.json();
-assert.equal(mcpListJson.result.tools.length, 40);
+assert.equal(mcpListJson.result.tools.length, 41);
 assert(mcpListJson.result.tools.every((t) => t.annotations?.readOnlyHint === true && Object.keys(t.inputSchema?.properties || {}).length > 0), 'Every MCP tool must have readOnlyHint and typed inputSchema properties');
 assert.equal((await call('/v1/ats-jobs', { method: 'POST' })).status, 405);
 assert.equal((await call('/v1/compliance-validate?mode=bogus', { method: 'POST', body: '<x/>' })).status, 400);
@@ -730,5 +731,5 @@ const { parseBlockedAiBots } = await import('./src/utils.js');
 assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
 
 console.log(
-  `PASS EuroCompliance Gateway 3.3.1 integration suite (45 endpoints, 40 MCP tools, 6 x402 v2 APIs, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 4.0.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );
