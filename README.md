@@ -16,19 +16,19 @@ Give AI agents (Claude Desktop, Cursor, Windsurf, Cline, OpenAI Agents, LangChai
 
 ```bash
 # SEC XBRL fundamentals + Form 4 insider buys/sells (Free: NVDA, AAPL, MSFT, GOOGL, TSLA)
-npx -y ultrathink-decision-desk equity NVDA
+npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA
 
 # Live Polymarket CLOB depth + 5-tier slippage ($100-$10k) + Kalshi net arb (Free: bitcoin, eth, fed, ai)
-npx -y ultrathink-decision-desk prediction bitcoin
+npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin
 
 # Solana / Base rugpull & honeypot shield (Free: SOL, Solana USDC, Base USDC, Base WETH)
-npx -y ultrathink-decision-desk token So11111111111111111111111111111111111111112 solana
+npx -y github:ijgc1020/ultrathink-decision-desk token So11111111111111111111111111111111111111112 solana
 
 # EU/US company KYB, OpenSanctions, VIES VAT & GLEIF LEI (Free: Mistral, SAP, Spotify)
-npx -y ultrathink-decision-desk compliance Mistral FR
+npx -y github:ijgc1020/ultrathink-decision-desk compliance Mistral FR
 
 # Run live COLD vs WARM Cloudflare Edge latency benchmark
-npx -y ultrathink-decision-desk bench
+npx -y github:ijgc1020/ultrathink-decision-desk bench
 ```
 
 ### 2. Install Agent Skills (`skills.sh` — Claude Code, Cursor, Codex, Windsurf, OpenClaw)
@@ -58,7 +58,7 @@ Installs 5 production skills: `ultrathink-decision-desk`, `sec-insider-due-dilig
   "mcpServers": {
     "ultrathink-decision-desk": {
       "command": "npx",
-      "args": ["-y", "ultrathink-decision-desk"]
+      "args": ["-y", "github:ijgc1020/ultrathink-decision-desk"]
     }
   }
 }
@@ -103,7 +103,7 @@ Also included:
 - [`examples/openai_agents_tools.py`](examples/openai_agents_tools.py) — Drop-in OpenAI Function Calling / Agents SDK tools
 - [`examples/langchain_tools.py`](examples/langchain_tools.py) — Drop-in LangChain `@tool` wrappers
 - [`examples/claude-desktop-config.json`](examples/claude-desktop-config.json) & [`examples/cursor-mcp.json`](examples/cursor-mcp.json)
-- npm package: [`ultrathink-decision-desk`](https://www.npmjs.com/package/ultrathink-decision-desk) (CLI + MCP stdio bridge + TypeScript SDK)
+- CLI / MCP Bridge / SDK repo: [`ijgc1020/ultrathink-decision-desk`](https://github.com/ijgc1020/ultrathink-decision-desk) (zero-dependency CLI + MCP stdio bridge + TypeScript SDK)
 - n8n community node: [`n8n-nodes-ultrathink-data`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data)
 
 ---

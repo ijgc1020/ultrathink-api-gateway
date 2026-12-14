@@ -44,7 +44,7 @@ async function scanTicker(ticker) {
   }
   const d = body.data?.[0] || body;
   const f = d.fundamentals || {};
-  const ins = d.insider_summary || {};
+  const cs = d.cluster_summary || {};
   return {
     ticker,
     status: `${res.status} ${isDemo ? 'FREE' : 'LIVE'}`,
@@ -53,8 +53,8 @@ async function scanTicker(ticker) {
     rev: fmtUsd(f.revenue_latest_usd),
     yoy: typeof f.revenue_yoy_pct === 'number' ? `${f.revenue_yoy_pct.toFixed(1)}%` : 'n/a',
     opMargin: typeof f.operating_margin_pct === 'number' ? `${f.operating_margin_pct.toFixed(1)}%` : 'n/a',
-    netInsider: fmtUsd(ins.net_insider_usd),
-    signal: ins.signal || d.verdict || 'n/a',
+    netInsider: fmtUsd(cs.net_insider_usd),
+    signal: d.verdict || 'n/a',
   };
 }
 

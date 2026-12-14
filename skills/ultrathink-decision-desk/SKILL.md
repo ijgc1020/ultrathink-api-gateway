@@ -43,10 +43,10 @@ curl -s "https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https://eu
 Or run directly via the zero-install CLI:
 
 ```bash
-npx -y ultrathink-decision-desk equity NVDA
-npx -y ultrathink-decision-desk prediction bitcoin
-npx -y ultrathink-decision-desk token So11111111111111111111111111111111111111112 solana
-npx -y ultrathink-decision-desk bench
+npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA
+npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin
+npx -y github:ijgc1020/ultrathink-decision-desk token So11111111111111111111111111111111111111112 solana
+npx -y github:ijgc1020/ultrathink-decision-desk bench
 ```
 
 ## Full Universe via x402 v2 Micropayments (Base & Solana USDC)
@@ -77,7 +77,7 @@ Or zero-config stdio bridge:
   "mcpServers": {
     "ultrathink-decision-desk": {
       "command": "npx",
-      "args": ["-y", "ultrathink-decision-desk"]
+      "args": ["-y", "github:ijgc1020/ultrathink-decision-desk"]
     }
   }
 }

@@ -87,7 +87,7 @@ export function buildX402Catalog(origin, env) {
       skill_md: `${o}/skill.md`,
       mcp_endpoint: `${o}/mcp`,
       openapi_json: `${o}/openapi.json`,
-      npm_cli: 'npx -y ultrathink-decision-desk',
+      npm_cli: 'npx -y github:ijgc1020/ultrathink-decision-desk',
       agent_skill_install: 'npx skills add ijgc1020/ultrathink-api-gateway',
       free_sandbox_equity: `${o}/v1/demo/equity-dd?ticker=NVDA`,
       free_sandbox_prediction: `${o}/v1/demo/prediction-edge?query=bitcoin`,
@@ -207,7 +207,7 @@ a{color:var(--acc2)}
   <tbody>${tableRows}</tbody>
 </table></div>
 <div class="grid">
-  <div class="card"><h2>60-Second Zero-Signup Install</h2><p><strong>CLI &amp; Stdio MCP Bridge:</strong><br><code>npx -y ultrathink-decision-desk equity NVDA</code><br><strong>Claude Code / Cursor / Codex Skill:</strong><br><code>npx skills add ijgc1020/ultrathink-api-gateway</code><br><strong>Live Free Sandbox:</strong> <a href="${escHtml(apiOrigin)}/v1/demo/equity-dd?ticker=NVDA">NVDA SEC+XBRL</a> · <a href="${escHtml(apiOrigin)}/v1/demo/prediction-edge?query=bitcoin">BTC CLOB</a></p></div>
+  <div class="card"><h2>60-Second Zero-Signup Install</h2><p><strong>CLI &amp; Stdio MCP Bridge:</strong><br><code>npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA</code><br><strong>Claude Code / Cursor / Codex Skill:</strong><br><code>npx skills add ijgc1020/ultrathink-api-gateway</code><br><strong>Live Free Sandbox:</strong> <a href="${escHtml(apiOrigin)}/v1/demo/equity-dd?ticker=NVDA">NVDA SEC+XBRL</a> · <a href="${escHtml(apiOrigin)}/v1/demo/prediction-edge?query=bitcoin">BTC CLOB</a></p></div>
   <div class="card"><h2>Machine Discovery</h2><p>x402 Catalog: <a href="${escHtml(apiOrigin)}/.well-known/x402">/.well-known/x402</a><br>Installable Skill: <a href="${escHtml(apiOrigin)}/skill.md">/skill.md</a><br>Benchmark JSON: <a href="${escHtml(apiOrigin)}/benchmarks?format=json">/benchmarks?format=json</a><br>Remote MCP: <code>POST ${escHtml(apiOrigin)}/mcp</code></p></div>
   <div class="card"><h2>Public Settlement Wallets</h2><p>Base USDC (<code>eip155:8453</code>):<br><code>${escHtml(payTo.base)}</code></p><p>Solana USDC (<code>solana:5eykt4...</code>):<br><code>${escHtml(payTo.solana)}</code></p></div>
 </div>
@@ -234,7 +234,7 @@ Use \`${o}\` when an agent needs verified, multi-source decision verdicts in **o
 - **Prompt-Injection-Safe Web Extract (eurocompliancestudio.com/example.com):** \`GET ${o}/v1/demo/web-extract?url=https://eurocompliancestudio.com\`
 
 ## 1-Command CLI, MCP Bridge & Agent Skill Install
-- **CLI + Local Stdio MCP Server:** \`npx -y ultrathink-decision-desk\`
+- **CLI + Local Stdio MCP Server:** \`npx -y github:ijgc1020/ultrathink-decision-desk\`
 - **Claude Code / Cursor / Codex / OpenClaw Skill:** \`npx skills add ijgc1020/ultrathink-api-gateway\`
 
 ## Discovery Endpoints (Free)

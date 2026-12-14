@@ -13,6 +13,7 @@ const BASE = process.env.ULTRATHINK_BASE_URL || 'https://api.eurocompliancestudi
 const DEMO_QUERIES = new Set(['bitcoin', 'btc', 'ethereum', 'eth', 'fed', 'ai']);
 const queries = process.argv.slice(2).length ? process.argv.slice(2) : ['bitcoin', 'ethereum', 'fed', 'ai'];
 
+const rows = [];
 for (const q of queries) {
   const isDemo = DEMO_QUERIES.has(q.toLowerCase()) && !process.env.ULTRATHINK_API_KEY && !process.env.X402_PAYMENT_SIGNATURE;
   const path = isDemo ? '/v1/demo/prediction-edge' : '/v1/x402/prediction-edge';
@@ -21,24 +22,28 @@ for (const q of queries) {
   if (process.env.X402_PAYMENT_SIGNATURE) headers['payment-signature'] = process.env.X402_PAYMENT_SIGNATURE;
 
   const t0 = performance.now();
-  const res = await fetch(`${BASE}${path}?q=${encodeURIComponent(q)}&limit=3`, { headers });
+  const res = await fetch(`${BASE}${path}?q=${encodeURIComponent(q)}`, { headers });
   const ms = Math.round(performance.now() - t0);
-  const json = await res.json();
+  const d = await res.json();
 
-  console.log(`\n=== Query: "${q}" (${res.status}, ${ms}ms, cache=${res.headers.get('x-ultrathink-cache') || 'n/a'}) ===`);
   if (res.status === 402) {
-    console.log('Requires x402 payment ($0.015 USDC on Base or Solana). Accepts:', json.accepts?.map((a) => a.network).join(', '));
+    rows.push({ query: q, status: '402 PAID ($0.015)', ms: `${ms}ms`, cache: '-', question: 'Requires x402 Base/Solana USDC', yes_mid: '-', spread_bps: '-', imbalance: '-', slip_1k_bps: '-', kalshi_arb_bps: '-' });
     continue;
   }
-  const markets = json.data?.[0]?.markets || json.markets || [];
-  console.table(
-    markets.slice(0, 3).map((m) => ({
-      question: String(m.question || '').slice(0, 56),
-      yes: m.yes_price ?? 'n/a',
-      spread_bps: m.orderbook?.spread_bps ?? 'n/a',
-      imbalance: m.orderbook?.orderbook_imbalance ?? 'n/a',
-      slip_1k_bps: m.execution_slippage?.['1000']?.buy_slippage_bps ?? m.slippage_matrix?.find?.((s) => s.clip_usd === 1000)?.slippage_bps ?? 'n/a',
-      kalshi_net_arb_bps: m.kalshi_cross_venue?.net_arb_edge_after_fees_bps ?? 'none',
-    })),
-  );
+  const yes = d.orderbooks?.yes || {};
+  const slip1k = yes.buy_slippage?.find((s) => s.size_usd === 1000);
+  rows.push({
+    query: q,
+    status: `${res.status} ${isDemo ? 'FREE' : 'LIVE'}`,
+    ms: `${ms}ms`,
+    cache: res.headers.get('x-ultrathink-cache') || 'n/a',
+    question: String(d.market?.question || '').slice(0, 48),
+    yes_mid: yes.midpoint ?? 'n/a',
+    spread_bps: yes.spread_bps ?? 'n/a',
+    imbalance: yes.orderbook_imbalance ?? 'n/a',
+    slip_1k_bps: slip1k ? `${slip1k.slippage_bps} (${slip1k.fillable_pct}%)` : 'n/a',
+    kalshi_arb_bps: d.kalshi_cross_venue?.net_arb_edge_after_fees_bps ?? 'no match',
+  });
 }
+console.log('\nUltrathink Agent Decision Desk — Live Polymarket CLOB + Kalshi Arb Scan');
+console.table(rows);

@@ -77,7 +77,10 @@ function isCacheablePayload(data) {
   if (Array.isArray(data.sources_checked)) {
     for (const s of data.sources_checked) {
       const str = String(s || '');
-      if (str.endsWith('_unavailable') || str === 'goplus_no_record') return false;
+      if (str.endsWith('_unavailable')) return false;
+    }
+    if (data.sources_checked.includes('goplus_no_record') && !data.sources_checked.includes('rugcheck')) {
+      return false;
     }
   }
   return true;
