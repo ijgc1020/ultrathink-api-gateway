@@ -208,7 +208,7 @@ a{color:var(--acc2)}
 </table></div>
 <div class="grid">
   <div class="card"><h2>60-Second Zero-Signup Install</h2><p><strong>CLI &amp; Stdio MCP Bridge:</strong><br><code>npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA</code><br><strong>Claude Code / Cursor / Codex Skill:</strong><br><code>npx skills add ijgc1020/ultrathink-api-gateway</code><br><strong>Live Free Sandbox:</strong> <a href="${escHtml(apiOrigin)}/v1/demo/equity-dd?ticker=NVDA">NVDA SEC+XBRL</a> · <a href="${escHtml(apiOrigin)}/v1/demo/prediction-edge?query=bitcoin">BTC CLOB</a></p></div>
-  <div class="card"><h2>Machine Discovery</h2><p>x402 Catalog: <a href="${escHtml(apiOrigin)}/.well-known/x402">/.well-known/x402</a><br>Installable Skill: <a href="${escHtml(apiOrigin)}/skill.md">/skill.md</a><br>Benchmark JSON: <a href="${escHtml(apiOrigin)}/benchmarks?format=json">/benchmarks?format=json</a><br>Remote MCP: <code>POST ${escHtml(apiOrigin)}/mcp</code></p></div>
+  <div class="card"><h2>Machine Discovery</h2><p>x402 Catalog: <a href="${escHtml(apiOrigin)}/.well-known/x402">/.well-known/x402</a><br>Installable Skill: <a href="${escHtml(apiOrigin)}/skill.md">/skill.md</a><br>Benchmark JSON: <a href="${escHtml(apiOrigin)}/benchmarks?format=json">/benchmarks?format=json</a><br>Remote MCP: <code>POST ${escHtml(apiOrigin)}/mcp</code><br>Glama MCP Connector: <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Browse 41 tools &amp; test in Glama MCP Inspector</a></p></div>
   <div class="card"><h2>Public Settlement Wallets</h2><p>Base USDC (<code>eip155:8453</code>):<br><code>${escHtml(payTo.base)}</code></p><p>Solana USDC (<code>solana:5eykt4...</code>):<br><code>${escHtml(payTo.solana)}</code></p></div>
 </div>
 </main></body></html>`;

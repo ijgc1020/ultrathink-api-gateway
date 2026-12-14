@@ -8,6 +8,8 @@ Give AI agents (Claude Desktop, Cursor, Windsurf, Cline, OpenAI Agents, LangChai
 > Live Streamable HTTP MCP: **`https://api.eurocompliancestudio.com/mcp`**  
 > x402 Discovery: [`/.well-known/x402`](https://api.eurocompliancestudio.com/.well-known/x402) · [`/.well-known/x402-bazaar.json`](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan Listing](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://api.eurocompliancestudio.com/benchmarks)
 
+[![Ultrathink Edge MCP connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) — Browse all 41 tools, check quality score, and test live online using [Glama MCP Inspector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway).
+
 ---
 
 ## 60-Second Quickstart (Zero Signup, Zero API Key)
