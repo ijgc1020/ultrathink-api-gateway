@@ -62,6 +62,21 @@ export class TariffSourceUnavailable extends Error {
   }
 }
 
+export class KybSourceUnavailable extends Error {
+  constructor(status, source = 'KYB_REGISTRY') {
+    super(`${source} lookup unavailable (HTTP ${status || 'error'})`);
+    this.name = 'KybSourceUnavailable';
+    this.source = source;
+    this.status = status || 503;
+    this.statusCode = 503;
+  }
+}
+
+const USITC_HEADERS = {
+  accept: 'application/json',
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+};
+
 /** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
 export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
@@ -80,7 +95,7 @@ export async function engineTariffLookup({ keyword = 'laptop', country = 'US', l
   }
   // Cache only successful gateway responses. An upstream denial must never
   // become a successful empty search or a zero-rate duty calculation.
-  const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`);
+  const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`, { headers: USITC_HEADERS });
   if (!r.ok || !Array.isArray(r.data) || r.data.some(row =>
     !row || (typeof row.htsno !== 'string' && typeof row.description !== 'string'))) {
     throw new TariffSourceUnavailable(r.status);
@@ -129,11 +144,29 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
 }
 
 /** 14. Pan-EU + LATAM + Global KYB Registry & Live EU VIES VAT Validator. */
+const mapGleifRows = (data) => (data?.data || []).map((rec) => {
+  const e = rec.attributes?.entity || {};
+  return {
+    registry: 'GLEIF_GLOBAL_LEI',
+    lei: rec.id,
+    legal_name: e.legalName?.name || '',
+    jurisdiction: e.jurisdiction || '',
+    status: e.status || '',
+    city: e.headquartersAddress?.city || '',
+    country: e.headquartersAddress?.country || e.legalAddress?.country || '',
+    registration_status: rec.attributes?.registration?.status || '',
+  };
+});
+
 const KYB_HANDLERS = {
   PL: async (query) => {
     const nip = query.replace(/\D/g, '');
     if (nip.length !== 10) return [{ registry: 'PL_BIALA_LISTA', error: 'Provide a 10-digit Polish NIP' }];
     const r = await fetchJson(`https://wl-api.mf.gov.pl/api/search/nip/${nip}?date=${new Date().toISOString().slice(0, 10)}`, { cfCacheTtl: 600 });
+    if (!r.ok) {
+      if (r.status === 404) return [];
+      throw new KybSourceUnavailable(r.status, 'PL_BIALA_LISTA');
+    }
     const s = r.data?.result?.subject;
     return s ? [{ registry: 'PL_BIALA_LISTA_VAT_IBAN', nip: s.nip, legal_name: s.name || '', vat_status: s.statusVat || '', regon: s.regon || '', krs: s.krs || '', address: s.workingAddress || s.residenceAddress || '', verified_bank_ibans: s.accountNumbers || [], request_id: r.data?.result?.requestId || '' }] : [];
   },
@@ -141,30 +174,46 @@ const KYB_HANDLERS = {
     const ico = query.replace(/\D/g, '');
     if (ico.length !== 8) return [{ registry: 'CZ_ARES', error: 'Provide an 8-digit Czech ICO' }];
     const r = await fetchJson(`https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/${ico}`, { cfCacheTtl: 600 });
-    const d = r.ok ? r.data : null;
+    if (!r.ok) {
+      if (r.status === 404) return [];
+      throw new KybSourceUnavailable(r.status, 'CZ_ARES');
+    }
+    const d = r.data;
     return d ? [{ registry: 'CZ_ARES', ico: d.ico || ico, dic_vat: d.dic || '', legal_name: d.obchodniJmeno || '', created_date: d.datumVzniku || '', address: d.sidlo?.textovaAdresa || '', nace_codes: (d.czNace || []).slice(0, 8) }] : [];
   },
   NO: async (query, lim) => {
     const r = await fetchJson(`https://data.brreg.no/enhetsregisteret/api/enheter?navn=${encodeURIComponent(query)}&size=${Math.min(15, lim)}`, { cfCacheTtl: 600 });
+    if (!r.ok) throw new KybSourceUnavailable(r.status, 'NO_BRREG');
     return (r.data?._embedded?.enheter || []).map((e) => ({ registry: 'NO_BRREG', org_number: e.organisasjonsnummer || '', legal_name: e.navn || '', org_form: e.organisasjonsform?.beskrivelse || '', employees: e.antallAnsatte || 0, registered_vat: Boolean(e.registrertIMvaregisteret), bankrupt: Boolean(e.konkurs), city: e.forretningsadresse?.poststed || '' }));
   },
   BR: async (query) => {
     const cnpj = query.replace(/\D/g, '');
     if (cnpj.length !== 14) return [{ registry: 'BR_CNPJ', error: 'Provide a 14-digit Brazilian CNPJ' }];
     const r = await fetchJson(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { cfCacheTtl: 600 });
-    const d = r.ok ? r.data : null;
+    if (!r.ok) {
+      if (r.status === 404) return [];
+      throw new KybSourceUnavailable(r.status, 'BR_BRASILAPI_CNPJ');
+    }
+    const d = r.data;
     return d ? [{ registry: 'BR_BRASILAPI_CNPJ', cnpj: d.cnpj, legal_name: d.razao_social || '', trade_name: d.nome_fantasia || '', status: d.descricao_situacao_cadastral || '', activity: d.cnae_fiscal_descricao || '', state: d.uf || '', city: d.municipio || '', share_capital_brl: d.capital_social || 0, partners: (d.qsa || []).map((p) => ({ name: p.nome_socio, role: p.qualificacao_socio })).slice(0, 10) }] : [];
   },
   GLOBAL: async (query, lim) => {
-    const r = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&page[size]=${lim}`, { cfCacheTtl: 600 });
-    return (r.data?.data || []).map((rec) => {
-      const e = rec.attributes?.entity || {};
-      return { registry: 'GLEIF_GLOBAL_LEI', lei: rec.id, legal_name: e.legalName?.name || '', jurisdiction: e.jurisdiction || '', status: e.status || '', city: e.headquartersAddress?.city || '', country: e.headquartersAddress?.country || '', registration_status: rec.attributes?.registration?.status || '' };
-    });
+    const r = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&page[size]=${lim}`, { cfCacheTtl: 600, headers: { accept: 'application/vnd.api+json' } });
+    if (!r.ok) throw new KybSourceUnavailable(r.status, 'GLEIF_GLOBAL_LEI');
+    return mapGleifRows(r.data);
   },
   FR: async (query, lim) => {
-    const r = await fetchJson(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(query)}&per_page=${lim}`, { cfCacheTtl: 600 });
-    return (r.data?.results || []).map((c) => ({ registry: 'FR_INSEE_DINUM', siren: c.siren || '', legal_name: c.nom_complet || c.nom_raison_sociale || '', naf_code: c.activite_principale || '', category: c.categorie_entreprise || '', created_date: c.date_creation || '', open_establishments: c.nombre_etablissements_ouverts || 0, city: c.siege?.libelle_commune || '', postal_code: c.siege?.code_postal || '', directors: (c.dirigeants || []).map((d) => `${d.prenoms || ''} ${d.nom || d.denomination || ''}`.trim()).slice(0, 6) }));
+    const qClean = String(query || '').trim();
+    const r = await fetchJson(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(qClean)}&per_page=${lim}`, { cfCacheTtl: 600, retries: 1, headers: { accept: 'application/json' } });
+    if (r.ok && Array.isArray(r.data?.results)) {
+      return r.data.results.map((c) => ({ registry: 'FR_INSEE_DINUM', siren: c.siren || '', legal_name: c.nom_complet || c.nom_raison_sociale || '', naf_code: c.activite_principale || '', category: c.categorie_entreprise || '', created_date: c.date_creation || '', open_establishments: c.nombre_etablissements_ouverts || 0, city: c.siege?.libelle_commune || '', postal_code: c.siege?.code_postal || '', directors: (c.dirigeants || []).map((d) => `${d.prenoms || ''} ${d.nom || d.denomination || ''}`.trim()).slice(0, 6) }));
+    }
+    // Primary FR INSEE failed (e.g. 429/503 on shared egress IP) — fall back to GLEIF FR before failing closed with 503
+    const fb = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(qClean)}&filter[entity.legalAddress.country]=FR&page[size]=${lim}`, { cfCacheTtl: 600, retries: 0, headers: { accept: 'application/vnd.api+json' } });
+    if (fb.ok && Array.isArray(fb.data?.data)) {
+      return mapGleifRows(fb.data);
+    }
+    throw new KybSourceUnavailable(r.status || fb.status || 503, 'FR_INSEE_DINUM');
   },
 };
 
@@ -175,7 +224,8 @@ export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatC
     let cleanVat = vatNumber.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
     if (vcc && cleanVat.startsWith(vcc)) cleanVat = cleanVat.slice(vcc.length);
     const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', { method: 'POST', jsonBody: { countryCode: vcc, vatNumber: cleanVat } });
-    return r.ok && r.data ? [{ registry: 'EU_VIES_VAT', ...r.data }] : [];
+    if (!r.ok || !r.data) throw new KybSourceUnavailable(r.status || 503, 'EU_VIES_VAT');
+    return [{ registry: 'EU_VIES_VAT', ...r.data }];
   }
   const cc = String(country || 'FR').toUpperCase();
   const fn = KYB_HANDLERS[cc === 'LEI' ? 'GLOBAL' : cc] || KYB_HANDLERS.FR;
@@ -192,7 +242,10 @@ export async function engineFranceBodacc({ query = '', family = '', department =
   ].filter(Boolean);
   if (where.length) parts.push(`where=${encodeURIComponent(where.join(' AND '))}`);
   const r = await fetchJson(`https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records?${parts.join('&')}`, { cfCacheTtl: 300 });
-  return (r.data?.results || []).map((rec) => ({
+  if (!r.ok || !Array.isArray(r.data?.results)) {
+    throw new KybSourceUnavailable(r.status || 503, 'FR_BODACC');
+  }
+  return r.data.results.map((rec) => ({
     id: rec.id || '', published_date: rec.dateparution || '', family_code: rec.familleavis || '', family_label: rec.familleavis_lib || '',
     notice_type: rec.typeavis_lib || '', company_name: rec.commercant || '', city: rec.ville || '', department: rec.departement_nom_officiel || '',
     court: rec.tribunal || '', siren: Array.isArray(rec.registre) ? rec.registre[0] || '' : String(rec.registre || ''), official_url: rec.url_complete || '',

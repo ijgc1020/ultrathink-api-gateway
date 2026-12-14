@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearL1EdgeCache, runEdgeCached } from './src/edge_cache.js';
-import { htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
+import { clearKalshiCache, engineCompanyComplianceDd, enginePredictionEdge, fetchSecXbrlFundamentals, htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
 import worker from './src/index.js';
 import {
   BASE_NETWORK,
@@ -135,7 +135,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.0.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.1.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -356,4 +356,182 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
   const wx = await (await call('/v1/x402/web-extract?url=https://eurocompliancestudio.com', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[5].requiredOutputKeys) assert(k in wx, `Missing ${k}`);
   assert(wx.title.includes('EuroCompliance') && wx.word_count > 50 && wx.injection_risk === 'NONE');
+});
+
+test('Astra v4.1.0 regressions: KYB 503 outage never caches or settles, clean 200 empty still returns 200', async () => {
+  clearL1EdgeCache();
+  const spec = X402_ENDPOINTS.find((x) => x.path.endsWith('/company-compliance-dd'));
+  const validHeader = toBase64Utf8(JSON.stringify({
+    x402Version: 2,
+    accepted: { scheme: 'exact', network: BASE_NETWORK, asset: BASE_USDC_ASSET, amount: spec.amountAtomic, payTo: DEFAULT_PAY_TO_BASE },
+    payload: { signature: '0x' + 'aa'.repeat(65), authorization: { from: '0x0000000000000000000000000000000000000001', to: DEFAULT_PAY_TO_BASE, value: spec.amountAtomic } },
+  }));
+  const calls = [];
+  const mockFacFetch = async (url) => {
+    calls.push(new URL(url).pathname.split('/').at(-1));
+    if (url.endsWith('/verify')) return new Response(JSON.stringify({ isValid: true, payer: '0x1111' }), { status: 200 });
+    if (url.endsWith('/settle')) return new Response(JSON.stringify({ success: true, transaction: '0xtx999', network: BASE_NETWORK, payer: '0x1111' }), { status: 200 });
+    return new Response('{}', { status: 404 });
+  };
+
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. All upstream registries return 503 -> must fail closed with 503, NEVER cache, NEVER call /settle
+    globalThis.fetch = async () => Response.json({ error: 'registry outage' }, { status: 503 });
+    const req = new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } });
+    const runOutage = async () => {
+      calls.length = 0;
+      const r = await handleX402Request(req, OPEN_ENV, ORIGIN, spec, () => engineCompanyComplianceDd({ q: 'Mistral', country: 'FR' }), {
+        fetchImpl: mockFacFetch,
+        cacheKey: 'qa-outage-kyb',
+        cacheTtlSec: 180,
+      });
+      return { status: r.status, steps: [...calls] };
+    };
+    const out1 = await runOutage();
+    const out2 = await runOutage();
+    assert.equal(out1.status, 503);
+    assert.equal(out2.status, 503);
+    assert(!out1.steps.includes('settle'), 'First 503 outage must never settle payment');
+    assert(!out2.steps.includes('settle'), 'Second 503 outage must never hit cache or settle payment');
+
+    // 2. Clean HTTP 200 empty results -> legitimate 200 KYB_NO_REGISTRY_MATCH
+    globalThis.fetch = async () => Response.json({ results: [] }, { status: 200 });
+    calls.length = 0;
+    const okEmpty = await handleX402Request(req, OPEN_ENV, ORIGIN, spec, () => engineCompanyComplianceDd({ q: 'NoSuchEntityXYZ', country: 'FR' }), {
+      fetchImpl: mockFacFetch,
+      cacheKey: 'qa-empty-kyb',
+      cacheTtlSec: 180,
+    });
+    assert.equal(okEmpty.status, 200);
+    const okBody = await okEmpty.json();
+    assert(okBody.findings.includes('KYB_NO_REGISTRY_MATCH'));
+    assert(calls.includes('settle'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filter, strict XBRL duration & filing lag, true L1 LRU, OpenAPI batch security', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. Executable ask/bid arbitrage check: 0.42/0.58 vs 0.52/0.60 has midpoint gap +600 bps but executable cross is -600 bps LOSS!
+    const title = 'Will the experimental weather station record snow in December?';
+    globalThis.fetch = async (raw) => {
+      const u = new URL(raw.url || raw);
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '1', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE', title, yes_ask_dollars: '0.60', yes_bid_dollars: '0.52' }] }] });
+      if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
+      if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.58', size: '100000' }], bids: [{ price: '0.42', size: '100000' }] });
+      throw new Error(`Unexpected fixture ${u}`);
+    };
+    clearKalshiCache();
+    const lossPred = await enginePredictionEdge({});
+    assert.notEqual(lossPred.verdict, 'ARB_SIGNAL', 'Negative executable cross must NEVER emit ARB_SIGNAL');
+    assert.equal(lossPred.kalshi_cross_venue.executable_gross_spread_bps, -600);
+    assert(lossPred.kalshi_cross_venue.executable_net_edge_bps < -600);
+    assert.equal(lossPred.kalshi_cross_venue.net_arb_edge_after_fees_bps, 0);
+    assert.equal(lossPred.kalshi_cross_venue.executable_arbitrage_detected, false);
+    assert.equal(lossPred.kalshi_cross_venue.resolution_rules_verified, false);
+
+    // 1B. Positive executable ask/bid cross (Poly 0.40/0.44 vs Kalshi 0.56/0.60 -> Buy Poly @ 0.44, Sell Kalshi @ 0.56 = +1200 bps gross > fees!)
+    clearKalshiCache();
+    globalThis.fetch = async (raw) => {
+      const u = new URL(raw.url || raw);
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '2', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.42,0.58]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE2', title, yes_ask_dollars: '0.60', yes_bid_dollars: '0.56' }] }] });
+      if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
+      if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.44', size: '100000' }], bids: [{ price: '0.40', size: '100000' }] });
+      throw new Error(`Unexpected fixture ${u}`);
+    };
+    const gainPred = await enginePredictionEdge({});
+    assert.equal(gainPred.verdict, 'ARB_SIGNAL');
+    assert.equal(gainPred.kalshi_cross_venue.executable_gross_spread_bps, 1200);
+    assert(gainPred.kalshi_cross_venue.executable_net_edge_bps > 900);
+    assert.equal(gainPred.kalshi_cross_venue.executable_arbitrage_detected, true);
+    assert.equal(gainPred.kalshi_cross_venue.resolution_rules_verified, false);
+
+    // 1C. R5-1: null Kalshi ask must NEVER coerce to $0.00 (+4900 bps), and $1.30 thin bid depth must NEVER trigger ARB_SIGNAL
+    clearKalshiCache();
+    globalThis.fetch = async (raw) => {
+      const u = new URL(raw.url || raw);
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '3', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE3', title, yes_ask_dollars: null, yes_ask: null, yes_bid_dollars: '0.48' }] }] });
+      if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
+      if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.51', size: '5000' }], bids: [{ price: '0.49', size: '5000' }] });
+      throw new Error(`Unexpected fixture ${u}`);
+    };
+    const nullAskPred = await enginePredictionEdge({});
+    assert.equal(nullAskPred.kalshi_cross_venue.yes_ask, null);
+    assert.equal(nullAskPred.kalshi_cross_venue.executable_gross_spread_bps, -300);
+    assert.notEqual(nullAskPred.verdict, 'ARB_SIGNAL');
+
+    clearKalshiCache();
+    globalThis.fetch = async (raw) => {
+      const u = new URL(raw.url || raw);
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '4', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.66,0.34]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE4', title, yes_ask_dollars: '0.55', yes_bid_dollars: '0.53' }] }] });
+      if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
+      if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.67', size: '5000' }], bids: [{ price: '0.65', size: '2' }] });
+      throw new Error(`Unexpected fixture ${u}`);
+    };
+    const thinBidPred = await enginePredictionEdge({});
+    assert.equal(thinBidPred.kalshi_cross_venue.executable_arbitrage_detected, false, '$1.30 bid depth must NEVER fire executable_arbitrage_detected');
+    assert.notEqual(thinBidPred.verdict, 'ARB_SIGNAL');
+    clearKalshiCache();
+
+    // 2. "ai" topic query must select OpenAI market, NOT tennis match containing "ai" substring
+    globalThis.fetch = async (raw) => {
+      const u = new URL(raw.url || raw);
+      if (u.hostname.includes('gamma-api')) {
+        return Response.json([
+          { id: '10', question: 'Limoges: Jenny Lim vs Lucrezia Stefanini', slug: 'wta-limoges-main-final', liquidity: 90000, clobTokenIds: '["y1","n1"]', outcomePrices: '[0.5,0.5]' },
+          { id: '11', question: 'Will OpenAI release GPT-6 before July 2027?', slug: 'openai-gpt-6', liquidity: 80000, clobTokenIds: '["y2","n2"]', outcomePrices: '[0.4,0.6]' },
+        ]);
+      }
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [] });
+      if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
+      if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.42', size: '10000' }], bids: [{ price: '0.38', size: '10000' }] });
+      throw new Error(`Unexpected fixture ${u}`);
+    };
+    const aiPred = await enginePredictionEdge({ query: 'ai' });
+    assert(aiPred.market.question.includes('OpenAI'), `Expected OpenAI market for query=ai, got: ${aiPred.market.question}`);
+
+    // 3. XBRL must NOT mix Q4 operating income with annual revenue, and MUST flag filing lag (e.g. TSMC 2024 XBRL vs 2025 20-F)
+    globalThis.fetch = async () => Response.json({
+      facts: {
+        'us-gaap': {
+          Revenues: { units: { USD: [{ val: 100, start: '2025-01-01', end: '2025-12-31', form: '10-K', fp: 'FY', filed: '2026-02-01' }] } },
+          OperatingIncomeLoss: { units: { USD: [{ val: 12, start: '2025-10-01', end: '2025-12-31', form: '10-K', fp: 'FY', filed: '2026-02-01' }] } },
+        },
+      },
+    });
+    const mixed = await fetchSecXbrlFundamentals('0000000001', { form: '10-K', filingDate: '2026-02-01', reportDate: '2025-12-31' });
+    assert.equal(mixed.revenue_latest_usd, 100);
+    assert.equal(mixed.operating_margin_pct, null, 'Q4 3-month operating income must NEVER divide 12-month revenue');
+    assert.equal(mixed.xbrl_data_stale, false);
+
+    const stale = await fetchSecXbrlFundamentals('0001046179', { form: '20-F', filingDate: '2026-04-15', reportDate: '2026-12-31' });
+    assert.equal(stale.xbrl_data_stale, true, 'Newer annual filing beyond XBRL period_end must set xbrl_data_stale=true');
+    assert(stale.xbrl_filing_lag_days > 300);
+
+    // 4. True L1 LRU eviction: reading key 0 refreshes recency so key 0 survives eviction while key 1 is evicted
+    clearL1EdgeCache();
+    for (let i = 0; i < 128; i++) {
+      await runEdgeCached(`lru:key:${i}`, 60, async () => ({ v: i }));
+    }
+    const touch0 = await runEdgeCached('lru:key:0', 60, async () => ({ v: -1 }));
+    assert.equal(touch0.cacheStatus, 'L1_HIT');
+    await runEdgeCached('lru:key:128', 60, async () => ({ v: 128 }));
+    const check0 = await runEdgeCached('lru:key:0', 60, async () => ({ v: -2 }));
+    const check1 = await runEdgeCached('lru:key:1', 60, async () => ({ v: -3 }));
+    assert.equal(check0.cacheStatus, 'L1_HIT', 'Recently-read entry 0 must survive LRU eviction');
+    assert.equal(check1.cacheStatus, 'MISS', 'Least-recently-used entry 1 must be evicted');
+
+    // 5. OpenAPI /v1/compliance-batch explicitly declares ApiKeyAuth security
+    const oa = await (await call('/openapi.json')).json();
+    assert.deepEqual(oa.paths['/v1/compliance-batch'].post.security, [{ ApiKeyAuth: [] }]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

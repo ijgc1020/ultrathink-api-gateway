@@ -1,5 +1,5 @@
 /**
- * Ultrathink Agent Decision Desk — Flagship "Jump-Ship" Engines (v4.0.0 Hardened).
+ * Ultrathink Agent Decision Desk — Flagship "Jump-Ship" Engines (v4.1.0 Hardened).
  * 100% deterministic schema guarantees (0% dropped fields), O(n) ReDoS-safe HTML parsing,
  * fail-closed security verdicts, exact Polymarket dynamic fee & CLOB math, SSRF-hardened.
  */
@@ -223,37 +223,37 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
   const isQuarterlyOrAnnual = (x) => isAnnualForm(x) || x.form === '10-Q' || x.form === '6-K';
 
   if (requireAnnualFlow) {
-    // Filter strictly to full-year (~12-month) annual rows so Q4 3-month rows inside 10-Ks never masquerade as FY
+    // Strictly require full-year (~12-month) annual rows with explicit start & end dates.
+    // NEVER fall through to 3-month quarterly rows (prevents Q4 operating income dividing annual revenue).
     const annuals = all.filter((x) => {
-      if (!isAnnualForm(x)) return false;
+      if (!isAnnualForm(x) || !x.start) return false;
       const days = durationDays(x.start, x.end);
-      return days === null || (days >= 330 && days <= 385);
+      return days !== null && days >= 330 && days <= 385;
     });
-    if (annuals.length) {
-      // Deduplicate by fiscal period end date (prefer newest filing, then higher-priority tag)
-      const byEnd = new Map();
-      for (const row of annuals) {
-        const prev = byEnd.get(row.end);
-        if (!prev || row.filed > prev.filed || (row.filed === prev.filed && row.priority < prev.priority)) {
-          byEnd.set(row.end, row);
-        }
+    if (!annuals.length) return null;
+    // Deduplicate by fiscal period end date (prefer newest filing, then higher-priority tag)
+    const byEnd = new Map();
+    for (const row of annuals) {
+      const prev = byEnd.get(row.end);
+      if (!prev || row.filed > prev.filed || (row.filed === prev.filed && row.priority < prev.priority)) {
+        byEnd.set(row.end, row);
       }
-      const sorted = [...byEnd.values()].sort((a, b) => b.end.localeCompare(a.end));
-      const latest = sorted[0];
-      const latestYr = Number(latest.end.slice(0, 4));
-      const prev = sorted.find((x) => x.end < latest.end && latestYr - Number(x.end.slice(0, 4)) === 1);
-      return { latest: latest.val, prev: prev ? prev.val : null, end: latest.end, form: latest.form };
     }
+    const sorted = [...byEnd.values()].sort((a, b) => b.end.localeCompare(a.end));
+    const latest = sorted[0];
+    const latestYr = Number(latest.end.slice(0, 4));
+    const prev = sorted.find((x) => x.end < latest.end && latestYr - Number(x.end.slice(0, 4)) === 1);
+    return { latest: latest.val, prev: prev ? prev.val : null, start: latest.start, end: latest.end, form: latest.form };
   }
 
   const eligible = all.filter((x) => isQuarterlyOrAnnual(x) || !x.form);
   const pool = eligible.length ? eligible : all;
   pool.sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed) || a.priority - b.priority);
   const latest = pool[0];
-  return { latest: latest.val, prev: null, end: latest.end, form: latest.form };
+  return { latest: latest.val, prev: null, start: latest.start || null, end: latest.end, form: latest.form };
 }
 
-async function fetchSecXbrlFundamentals(cik) {
+export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
   const r = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 7000,
@@ -267,7 +267,22 @@ async function fetchSecXbrlFundamentals(cik) {
   const dei = facts?.dei || null;
   const primaryMaps = [gaap, ifrs].filter((m) => m && typeof m === 'object');
   if (!primaryMaps.length) {
-    return { status: 'unavailable', revenue_latest_usd: null, revenue_yoy_pct: null, net_income_latest_usd: null, operating_margin_pct: null, cash_and_equivalents_usd: null, long_term_debt_usd: null, shares_outstanding: null, period_end: null };
+    return {
+      status: 'unavailable',
+      revenue_latest_usd: null,
+      revenue_yoy_pct: null,
+      net_income_latest_usd: null,
+      operating_margin_pct: null,
+      cash_and_equivalents_usd: null,
+      long_term_debt_usd: null,
+      shares_outstanding: null,
+      period_end: null,
+      latest_annual_filing_form: latestAnnualFiling?.form || null,
+      latest_annual_filing_date: latestAnnualFiling?.filingDate || null,
+      latest_annual_report_date: latestAnnualFiling?.reportDate || null,
+      xbrl_filing_lag_days: null,
+      xbrl_data_stale: null,
+    };
   }
   const rev = pickLatestXbrlMetric(primaryMaps, [
     'RevenueFromContractWithCustomerExcludingAssessedTax',
@@ -296,19 +311,43 @@ async function fetchSecXbrlFundamentals(cik) {
     'NumberOfSharesIssued',
   ], 'shares', false);
   const revYoy = rev && rev.prev !== null && rev.prev > 0 ? round(((rev.latest - rev.prev) / rev.prev) * 100, 2) : null;
-  const periodsAligned = rev && opInc && Math.abs(Date.parse(opInc.end) - Date.parse(rev.end)) <= 10 * 86_400_000;
+  // Require BOTH annual start and annual end dates to align within 10 days before computing operating margin
+  const periodsAligned = Boolean(
+    rev && opInc && rev.start && opInc.start
+    && Math.abs(Date.parse(opInc.start) - Date.parse(rev.start)) <= 10 * 86_400_000
+    && Math.abs(Date.parse(opInc.end) - Date.parse(rev.end)) <= 10 * 86_400_000,
+  );
   const opMargin = periodsAligned && rev.latest > 0 ? round((opInc.latest / rev.latest) * 100, 2) : null;
+  const periodEnd = rev?.end || netInc?.end || cash?.end || null;
+  let lagDays = null;
+  let xbrlStale = false;
+  if (periodEnd && latestAnnualFiling?.reportDate) {
+    const diffMs = Date.parse(latestAnnualFiling.reportDate) - Date.parse(periodEnd);
+    if (Number.isFinite(diffMs)) {
+      lagDays = Math.max(0, Math.round(diffMs / 86_400_000));
+      xbrlStale = lagDays > 30;
+    }
+  }
   return {
     status: 'ok',
     accounting_standard: gaap ? 'US-GAAP' : 'IFRS',
     revenue_latest_usd: rev ? round(rev.latest, 2) : null,
+    revenue_period_start: rev?.start || null,
+    revenue_period_end: rev?.end || null,
     revenue_yoy_pct: revYoy,
     net_income_latest_usd: netInc ? round(netInc.latest, 2) : null,
+    operating_income_period_start: opInc?.start || null,
+    operating_income_period_end: opInc?.end || null,
     operating_margin_pct: opMargin,
     cash_and_equivalents_usd: cash ? round(cash.latest, 2) : null,
     long_term_debt_usd: debt ? round(debt.latest, 2) : null,
     shares_outstanding: shares ? Math.round(shares.latest) : null,
-    period_end: rev?.end || netInc?.end || cash?.end || null,
+    period_end: periodEnd,
+    latest_annual_filing_form: latestAnnualFiling?.form || null,
+    latest_annual_filing_date: latestAnnualFiling?.filingDate || null,
+    latest_annual_report_date: latestAnnualFiling?.reportDate || null,
+    xbrl_filing_lag_days: lagDays,
+    xbrl_data_stale: xbrlStale,
   };
 }
 
@@ -357,6 +396,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const forms = recent.form || [];
   const accessions = recent.accessionNumber || [];
   const filingDates = recent.filingDate || [];
+  const reportDates = recent.reportDate || [];
   const primaryDocs = recent.primaryDocument || [];
   const itemsArr = recent.items || [];
   const cikNum = String(Number(resolved.cik));
@@ -364,6 +404,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const form4Jobs = [];
   const recent8k = [];
   const activist13 = [];
+  let latestAnnualFiling = null;
   const wantedForms = cleanForm ? new Set([cleanForm]) : VALID_FORM_TYPES;
 
   for (let i = 0; i < forms.length; i++) {
@@ -371,9 +412,14 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     const acc = String(accessions[i] || '');
     const accFlat = acc.replaceAll('-', '');
     const fDate = String(filingDates[i] || '');
+    const rDate = String(reportDates[i] || '');
     const doc = String(primaryDocs[i] || '');
     if (!acc || !accFlat) continue;
     const baseArchive = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accFlat}`;
+
+    if (!latestAnnualFiling && (f === '10-K' || f === '20-F' || f === '40-F')) {
+      latestAnnualFiling = { form: f, filingDate: fDate, reportDate: rDate || fDate, filingUrl: `${baseArchive}/${acc}-index.htm` };
+    }
 
     if (wantedForms.has(f) && form4Jobs.length < safeLimit) {
       const rawXmlDoc = doc.includes('/') ? doc.split('/').pop() : doc;
@@ -425,7 +471,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           },
         })
       : Promise.resolve({ ok: false, data: null }),
-    fetchSecXbrlFundamentals(resolved.cik),
+    fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling),
   ]);
 
   const allTrades = parsedBatches.flat();
@@ -481,6 +527,9 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   if (sellUsd > buyUsd * 3 && sellUsd >= 5_000_000 && uniqueSellers >= 2) { riskFlags.push(`MULTI_INSIDER_OPEN_MARKET_SELLING ($${sellUsd})`); score -= 12; }
   else if (sellUsd > 0 && buyUsd === 0) { riskFlags.push(`ROUTINE_INSIDER_SELLING ($${sellUsd})`); score -= 4; }
   if (recent8k.filter((e) => e.items.includes('5.02')).length >= 3) { riskFlags.push('NOTE_MULTIPLE_8K_502_OFFICER_FILINGS'); score -= 3; }
+  if (fundamentals?.xbrl_data_stale) {
+    riskFlags.push(`XBRL_DATA_LAGS_LATEST_FILING (XBRL ${fundamentals.period_end} vs ${fundamentals.latest_annual_filing_form} ${fundamentals.latest_annual_report_date})`);
+  }
 
   const signalScore = clampInt(score, 60, 0, 100);
   const verdict = (item402Risk || signalScore < 35)
@@ -600,6 +649,10 @@ function tokenizeTitle(s) {
   );
 }
 
+export function clearKalshiCache() {
+  kalshiCache = { expires: 0, markets: [] };
+}
+
 async function matchKalshiMarket(question, polyYesMid) {
   const now = Date.now();
   let status = 'ok';
@@ -635,21 +688,46 @@ async function matchKalshiMarket(question, polyYesMid) {
   if (!best || bestSim < 0.35) {
     return { status, matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null, prob_diff_bps: null, spread_vs_polymarket_bps: null, similarity_score: round(bestSim, 3) };
   }
-  const kYesAsk = Number(best.yes_ask_dollars ?? (Number(best.yes_ask) / 100));
-  const kYesBid = Number(best.yes_bid_dollars ?? (Number(best.yes_bid) / 100));
-  const kMid = Number.isFinite(kYesAsk) && Number.isFinite(kYesBid) && kYesAsk > 0 ? (kYesAsk + kYesBid) / 2 : (Number.isFinite(kYesAsk) ? kYesAsk : null);
+  const parseKalshiPx = (dollars, cents) => {
+    let px = null;
+    if (dollars !== null && dollars !== undefined && String(dollars).trim() !== '') {
+      const n = Number(dollars);
+      if (Number.isFinite(n)) px = n;
+    } else if (cents !== null && cents !== undefined && String(cents).trim() !== '') {
+      const n = Number(cents);
+      if (Number.isFinite(n)) px = n / 100;
+    }
+    return px !== null && px > 0 && px < 1 ? round(px, 4) : null;
+  };
+  const kYesAsk = parseKalshiPx(best.yes_ask_dollars, best.yes_ask);
+  const kYesBid = parseKalshiPx(best.yes_bid_dollars, best.yes_bid);
+  const kMid = kYesAsk !== null && kYesBid !== null ? (kYesAsk + kYesBid) / 2 : (kYesAsk ?? kYesBid);
   const probDiffBps = kMid !== null && polyYesMid > 0 ? Math.round((kMid - polyYesMid) * 10_000) : null;
   return {
     status,
     matched: true,
     ticker: String(best.ticker || ''),
     title: String(best.title || best._event_title || ''),
-    yes_ask: Number.isFinite(kYesAsk) ? round(kYesAsk, 4) : null,
-    yes_bid: Number.isFinite(kYesBid) ? round(kYesBid, 4) : null,
+    yes_ask: kYesAsk,
+    yes_bid: kYesBid,
     prob_diff_bps: probDiffBps,
     spread_vs_polymarket_bps: probDiffBps,
     similarity_score: round(bestSim, 3),
   };
+}
+
+const TOPIC_QUERY_REGEX = {
+  ai: /\b(ai|openai|anthropic|chatgpt|claude|gemini|llm|deepmind|xai|artificial intelligence|gpt-?\d|agi)\b/i,
+  fed: /\b(fed|federal reserve|fomc|interest rate|powell|rate cut|rate hike)\b/i,
+  bitcoin: /\b(bitcoin|btc)\b/i,
+  btc: /\b(bitcoin|btc)\b/i,
+  ethereum: /\b(ethereum|eth)\b/i,
+  eth: /\b(ethereum|eth)\b/i,
+};
+const SPORTS_NOISE_RE = /\b(atp|wta|nfl|nba|mlb|nhl|ufc|valorant|cs2|dota|counter-strike|premier league|champions league|limoges|wimbledon|roland garros|grand slam|bo3|bo5)\b|\bvs\.?\b/i;
+
+function escapeRegex(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -664,17 +742,48 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
     const r = await fetchJson(`https://gamma-api.polymarket.com/markets?slug=${encodeURIComponent(String(slug).trim())}`, { timeoutMs: 7000, cfCacheTtl: 30 });
     if (r.ok && Array.isArray(r.data) && r.data[0]) market = r.data[0];
   } else {
-    const r = await fetchJson('https://gamma-api.polymarket.com/markets?limit=100&active=true&closed=false&order=volume24hr&ascending=false', { timeoutMs: 7000, cfCacheTtl: 30 });
+    const r = await fetchJson('https://gamma-api.polymarket.com/markets?limit=150&active=true&closed=false&order=volume24hr&ascending=false', { timeoutMs: 7000, cfCacheTtl: 30 });
     if (r.ok && Array.isArray(r.data) && r.data.length) {
       const q = String(query || '').trim().toLowerCase();
       if (!q) {
         market = r.data.find((m) => Number(m.liquidity || 0) > 10_000) || r.data[0];
+      } else if (TOPIC_QUERY_REGEX[q]) {
+        const topicRe = TOPIC_QUERY_REGEX[q];
+        const nonSports = r.data.filter((m) => !SPORTS_NOISE_RE.test(`${m.question || ''} ${m.slug || ''}`));
+        market = nonSports.find((m) => topicRe.test(String(m.question || '')))
+          || nonSports.find((m) => topicRe.test(`${m.question || ''} ${m.slug || ''} ${m.description || ''}`))
+          || r.data.find((m) => topicRe.test(String(m.question || '')));
       } else {
         const terms = q.split(/\s+/).filter(Boolean);
+        const wordRes = terms.map((t) => new RegExp(`\\b${escapeRegex(t)}\\b`, 'i'));
         market = r.data.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`.toLowerCase();
+          const hay = `${m.question || ''} ${m.slug || ''}`;
+          return wordRes.every((re) => re.test(hay));
+        }) || r.data.find((m) => {
+          const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`;
+          return wordRes.every((re) => re.test(hay));
+        }) || r.data.find((m) => {
+          const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
           return terms.every((t) => hay.includes(t));
-        }) || r.data.find((m) => `${m.question || ''} ${m.slug || ''}`.toLowerCase().includes(terms[0]));
+        });
+      }
+      // Fallback: Polymarket Gamma public-search finds active topic markets (e.g. "ai") outside top-150 24h volume
+      if (!market && q) {
+        const sr = await fetchJson(`https://gamma-api.polymarket.com/public-search?q=${encodeURIComponent(q)}`, { timeoutMs: 6000, retries: 0, cfCacheTtl: 60 }).catch(() => ({ ok: false, data: null }));
+        if (sr.ok && Array.isArray(sr.data?.events)) {
+          const candidates = [];
+          for (const ev of sr.data.events) {
+            for (const m of (ev.markets || [])) {
+              if (!m || m.closed || m.active === false) continue;
+              if (TOPIC_QUERY_REGEX[q] && SPORTS_NOISE_RE.test(`${m.question || ''} ${m.slug || ''}`)) continue;
+              candidates.push({ ...m, events: [{ slug: ev.slug || m.slug || '' }] });
+            }
+          }
+          candidates.sort((a, b) => Number(b.liquidity || 0) - Number(a.liquidity || 0));
+          const hasClob = (m) => { try { return JSON.parse(m.clobTokenIds || '[]').length > 0; } catch { return false; } };
+          const topicMatched = TOPIC_QUERY_REGEX[q] ? candidates.filter((m) => TOPIC_QUERY_REGEX[q].test(String(m.question || ''))) : [];
+          market = topicMatched.find(hasClob) || candidates.find(hasClob) || candidates[0] || null;
+        }
       }
     }
   }
@@ -719,31 +828,80 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
   const daysToRes = Number.isFinite(endMs) ? round((endMs - Date.now()) / 86_400_000, 2) : null;
   const eventSlug = market.events?.[0]?.slug || market.slug || market.id;
 
+  // Executable cross-venue ask/bid arbitrage math (NEVER treat midpoint differences or null/0 quotes as executable arbitrage!)
+  const pBid = yesBook.best_bid !== null && yesBook.best_bid > 0 && yesBook.best_bid < 1 ? yesBook.best_bid : null;
+  const pAsk = yesBook.best_ask !== null && yesBook.best_ask > 0 && yesBook.best_ask < 1 ? yesBook.best_ask : null;
+  const kBid = kalshiMatch.matched && kalshiMatch.yes_bid !== null && kalshiMatch.yes_bid > 0 && kalshiMatch.yes_bid < 1 ? kalshiMatch.yes_bid : null;
+  const kAsk = kalshiMatch.matched && kalshiMatch.yes_ask !== null && kalshiMatch.yes_ask > 0 && kalshiMatch.yes_ask < 1 ? kalshiMatch.yes_ask : null;
+
+  const buyPolySellKalshiGrossBps = (pAsk !== null && kBid !== null) ? Math.round((kBid - pAsk) * 10_000) : null;
+  const buyKalshiSellPolyGrossBps = (kAsk !== null && pBid !== null) ? Math.round((pBid - kAsk) * 10_000) : null;
+
+  let bestExecDirection = null;
+  let execGrossBps = null;
+  let execPolyPx = null;
+  let execKalshiPx = null;
+  if (buyPolySellKalshiGrossBps !== null || buyKalshiSellPolyGrossBps !== null) {
+    if (buyKalshiSellPolyGrossBps === null || (buyPolySellKalshiGrossBps !== null && buyPolySellKalshiGrossBps >= buyKalshiSellPolyGrossBps)) {
+      bestExecDirection = 'BUY_POLYMARKET_YES_SELL_KALSHI_YES';
+      execGrossBps = buyPolySellKalshiGrossBps;
+      execPolyPx = pAsk;
+      execKalshiPx = kBid;
+    } else {
+      bestExecDirection = 'BUY_KALSHI_YES_SELL_POLYMARKET_YES';
+      execGrossBps = buyKalshiSellPolyGrossBps;
+      execPolyPx = pBid;
+      execKalshiPx = kAsk;
+    }
+  }
+
+  const polyExecFeeBps = (execPolyPx !== null && execPolyPx > 0 && execPolyPx < 1)
+    ? Math.round(baseFeeBps * execPolyPx * (1 - execPolyPx))
+    : yesBook.dynamic_taker_fee_bps;
+  const kalshiTakerFeeBps = (execKalshiPx !== null && execKalshiPx > 0 && execKalshiPx < 1)
+    ? Math.ceil(700 * execKalshiPx * (1 - execKalshiPx))
+    : null;
+  const execNetEdgeBps = (execGrossBps !== null && kalshiTakerFeeBps !== null)
+    ? (execGrossBps - polyExecFeeBps - kalshiTakerFeeBps)
+    : null;
+
+  const slip100 = yesBook.buy_slippage.find((s) => s.size_usd === 100);
+  const slip1k = yesBook.buy_slippage.find((s) => s.size_usd === 1000);
+  // Check the ACTUAL Polymarket book side executed by bestExecDirection (asks for BUY, bids for SELL)!
+  const polySideHasDepth100 = bestExecDirection === 'BUY_KALSHI_YES_SELL_POLYMARKET_YES'
+    ? (yesBook.top5_bid_depth_usd >= 100)
+    : (slip100?.fillable_pct === 100);
+  const executableArbDetected = Boolean(
+    kalshiMatch.matched
+    && execNetEdgeBps !== null
+    && execNetEdgeBps > 0
+    && polySideHasDepth100,
+  );
+
   const riskFlags = [];
   if (daysToRes !== null && daysToRes <= 2) riskFlags.push('NEAR_EXPIRY_RESOLUTION_RISK');
   if (yesBook.spread_cents !== null && yesBook.spread_cents > 3) riskFlags.push(`WIDE_SPREAD (${yesBook.spread_cents}c / ${yesBook.spread_bps} bps)`);
-  const slip1k = yesBook.buy_slippage.find((s) => s.size_usd === 1000);
   if (!slip1k || slip1k.fillable_pct < 100 || (slip1k.slippage_bps ?? 9999) > 250) riskFlags.push('THIN_1K_ORDERBOOK');
-  if (kalshiMatch.matched && Math.abs(kalshiMatch.prob_diff_bps || 0) >= 250) riskFlags.push(`CROSS_VENUE_SPREAD_GAP (${kalshiMatch.prob_diff_bps} bps)`);
+  if (executableArbDetected) riskFlags.push(`EXECUTABLE_CROSS_VENUE_EDGE (${execNetEdgeBps} bps net)`);
+  else if (kalshiMatch.matched && Math.abs(kalshiMatch.prob_diff_bps || 0) >= 250) riskFlags.push(`NON_EXECUTABLE_MIDPOINT_GAP (mid=${kalshiMatch.prob_diff_bps} bps, exec_gross=${execGrossBps ?? 'n/a'} bps)`);
 
-  const verdict = (kalshiMatch.matched && Math.abs(kalshiMatch.prob_diff_bps || 0) >= 250)
+  const verdict = executableArbDetected
     ? 'ARB_SIGNAL'
     : (daysToRes !== null && daysToRes <= 1) ? 'RESOLUTION_RISK'
       : riskFlags.some((f) => f.startsWith('THIN_') || f.startsWith('WIDE_')) ? 'THIN_BOOK'
         : 'EXECUTABLE';
 
-  const kp = kalshiMatch.yes_ask !== null && kalshiMatch.yes_bid !== null && Number.isFinite(Number(kalshiMatch.yes_ask)) && Number.isFinite(Number(kalshiMatch.yes_bid))
-    ? (Number(kalshiMatch.yes_ask) + Number(kalshiMatch.yes_bid)) / 2
-    : Number(kalshiMatch.yes_ask ?? kalshiMatch.yes_bid);
-  const kalshiTakerFeeBps = Number.isFinite(kp) && kp > 0 && kp < 1
-    ? Math.round(700 * kp * (1 - kp))
-    : 175;
   const kalshiEnriched = {
     ...kalshiMatch,
+    executable_direction: bestExecDirection,
+    executable_gross_spread_bps: execGrossBps,
+    polymarket_exec_fee_bps: kalshiMatch.matched ? polyExecFeeBps : null,
     kalshi_est_taker_fee_bps: kalshiMatch.matched ? kalshiTakerFeeBps : null,
-    net_arb_edge_after_fees_bps: kalshiMatch.matched && kalshiMatch.prob_diff_bps !== null
-      ? Math.max(0, Math.abs(kalshiMatch.prob_diff_bps) - yesBook.dynamic_taker_fee_bps - kalshiTakerFeeBps)
-      : null,
+    executable_net_edge_bps: execNetEdgeBps,
+    net_arb_edge_after_fees_bps: execNetEdgeBps !== null ? Math.max(0, execNetEdgeBps) : null,
+    executable_arbitrage_detected: executableArbDetected,
+    resolution_rules_verified: false,
+    ...(kalshiMatch.matched ? { caveat: 'Title-similarity venue comparison only; verify identical settlement rules, order size, and live book depth before executing.' } : {}),
   };
 
   return {
@@ -983,12 +1141,24 @@ export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = 
   }
 
   let kybFailed = false;
+  let kybErrorMsg = '';
+  let bodaccFailed = false;
+  const needKyb = Boolean(cleanQ || (cleanVatC && cleanVatN));
+  const needBodacc = Boolean(cleanCountry === 'FR' && cleanQ);
+
   const [kybRows, bodaccRaw, siteRes, ucpRes] = await Promise.all([
-    (cleanQ || (cleanVatC && cleanVatN))
-      ? engineEuLatamKyb({ query: cleanQ, country: cleanCountry, vatCountry: cleanVatC, vatNumber: cleanVatN, limit: 8 }).catch(() => { kybFailed = true; return []; })
+    needKyb
+      ? engineEuLatamKyb({ query: cleanQ, country: cleanCountry, vatCountry: cleanVatC, vatNumber: cleanVatN, limit: 8 }).catch((e) => {
+          kybFailed = true;
+          kybErrorMsg = e?.message || 'KYB registry unavailable';
+          return [];
+        })
       : Promise.resolve([]),
-    (cleanCountry === 'FR' && cleanQ)
-      ? engineFranceBodacc({ query: cleanQ, family: 'collective', limit: 10 }).catch(() => [])
+    needBodacc
+      ? engineFranceBodacc({ query: cleanQ, family: 'collective', limit: 10 }).catch(() => {
+          bodaccFailed = true;
+          return [];
+        })
       : Promise.resolve([]),
     cleanUrl ? auditEuSiteCompliance(cleanUrl) : Promise.resolve(null),
     cleanUrl ? auditUcpAndAgenticCommerce(cleanUrl) : Promise.resolve(null),
@@ -997,8 +1167,9 @@ export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = 
   if (siteRes?.blocked_ssrf || ucpRes?.blocked_ssrf) {
     return badRequest('Blocked SSRF: target url must be a public HTTP/HTTPS host.');
   }
-  if (kybFailed && (!cleanUrl || siteRes?.error)) {
-    const err = new Error('Primary KYB and site compliance upstreams failed; payment not settled.');
+  // Fail closed: NEVER return HTTP 200 / KYB_NO_REGISTRY_MATCH, cache, or settle x402 payment when required KYB lookup fails!
+  if (needKyb && kybFailed) {
+    const err = new Error(`Required KYB registry failed (${kybErrorMsg}); response not cached and payment not settled.`);
     err.statusCode = 503;
     throw err;
   }
@@ -1024,11 +1195,13 @@ export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = 
     findings.push(`KYB_VERIFIED (${kybRows.length} sovereign registry match(es))`);
   } else if (cleanQ || cleanVatN) {
     score -= 12;
-    findings.push(kybFailed ? 'KYB_REGISTRY_UNAVAILABLE' : 'KYB_NO_REGISTRY_MATCH');
+    findings.push('KYB_NO_REGISTRY_MATCH');
     remediation.push('Verify legal entity spelling, SIREN/CNPJ/LEI identifier, or query country=GLOBAL (GLEIF).');
   }
 
-  if (exactInsolvency.length > 0) {
+  if (bodaccFailed) {
+    findings.push('FR_BODACC_UNAVAILABLE');
+  } else if (exactInsolvency.length > 0) {
     score -= 35;
     findings.push(`FR_BODACC_EXACT_SIREN_INSOLVENCY (${exactInsolvency.length})`);
     remediation.push('Review France BODACC collective procedure / liquidation notices matching this exact SIREN before extending credit.');
@@ -1067,14 +1240,15 @@ export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = 
     query: { q: cleanQ, country: cleanCountry, url: cleanUrl, vat_country: cleanVatC, vat_number: cleanVatN },
     kyb_matches: Array.isArray(kybRows) ? kybRows : [],
     insolvency_notices: exactInsolvency,
+    bodacc_status: needBodacc ? (bodaccFailed ? 'unavailable' : 'ok') : 'not_applicable',
     unrelated_name_bodacc_count: Math.max(0, allBodacc.length - exactInsolvency.length),
     site_compliance: siteRes,
     ucp_agentic_readiness: ucpRes,
     findings,
     remediation_steps: remediation,
     sources_checked: [
-      ...(cleanQ || cleanVatN ? [kybFailed ? 'eu_latam_kyb_unavailable' : 'eu_latam_kyb'] : []),
-      ...(cleanCountry === 'FR' && cleanQ ? ['france_bodacc'] : []),
+      ...(needKyb ? ['eu_latam_kyb'] : []),
+      ...(needBodacc ? [bodaccFailed ? 'france_bodacc_unavailable' : 'france_bodacc'] : []),
       ...(cleanUrl ? ['eu_site_compliance', 'google_ucp_audit'] : []),
     ],
   };

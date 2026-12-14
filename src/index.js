@@ -5,7 +5,7 @@
 
 import { engineCompanyComplianceDd, engineEquityDd, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './engines_agent_desk.js';
 import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSecForm4, engineSeoGeo, engineShopify, engineSubstack } from './engines_core.js';
-import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, TariffSourceUnavailable } from './engines_global.js';
+import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, KybSourceUnavailable, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
 import { renderAtomFeedXml, renderPublicAuditReportHtml, renderUcpLeaderboardHtml, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './leaderboard_html.js';
@@ -174,7 +174,7 @@ async function handleMcp(request, env, origin) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.0.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.1.0' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
@@ -254,7 +254,7 @@ async function handleComplianceBatch(request, env) {
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '4.0.0', runtime: 'cloudflare-workers-edge',
+    status: 'ok', provider: 'ultrathink-labs', version: '4.1.0', runtime: 'cloudflare-workers-edge',
     engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, demo_endpoints: 5, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
@@ -436,7 +436,7 @@ export default {
             'cache-control': `public, max-age=${dCfg.ttl}, stale-while-revalidate=${dCfg.ttl * 2}`,
             'server-timing': `engine;dur=${cached.computeMs}, cache;desc="${cached.cacheStatus}"`,
             'x-ultrathink-cache': cached.cacheStatus,
-            'x-ultrathink-version': '4.0.0',
+            'x-ultrathink-version': '4.1.0',
             'x-feedback-code': `ut-${stamped.receipt_sha256.slice(0, 12)}`,
           });
         } catch (err) {
@@ -493,7 +493,7 @@ export default {
           try {
             rows = await rowsPromise;
           } catch (err) {
-            if (!(err instanceof TariffSourceUnavailable || err instanceof FeedUnavailable)) throw err;
+            if (!(err instanceof TariffSourceUnavailable || err instanceof KybSourceUnavailable || err instanceof FeedUnavailable)) throw err;
             return { noCache: true, response: jsonResponse({
               provider: 'ultrathink-labs', engine, error: err.message,
               code: err.source + '_UNAVAILABLE', upstream_status: err.status,

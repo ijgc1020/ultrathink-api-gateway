@@ -44,11 +44,18 @@ function safeClone(val) {
 }
 
 function l1Set(key, data, ttlMs) {
+  const now = Date.now();
   if (L1_CACHE.size >= L1_MAX_ENTRIES) {
-    const oldest = L1_CACHE.keys().next().value;
-    if (oldest !== undefined) L1_CACHE.delete(oldest);
+    for (const [k, v] of L1_CACHE) {
+      if (v.expires <= now) L1_CACHE.delete(k);
+    }
   }
-  L1_CACHE.set(key, { expires: Date.now() + ttlMs, data: safeClone(data) });
+  while (L1_CACHE.size >= L1_MAX_ENTRIES) {
+    const oldest = L1_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    L1_CACHE.delete(oldest);
+  }
+  L1_CACHE.set(key, { expires: now + ttlMs, data: safeClone(data) });
 }
 
 function hashCacheKey(raw) {
@@ -102,6 +109,9 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
   const now = Date.now();
   const l1 = L1_CACHE.get(hashedKey);
   if (l1 && l1.expires > now) {
+    // True LRU: promote recently read entry to most-recent insertion position
+    L1_CACHE.delete(hashedKey);
+    L1_CACHE.set(hashedKey, l1);
     return { data: safeClone(l1.data), cacheStatus: 'L1_HIT', computeMs: Date.now() - t0 };
   }
   if (l1) L1_CACHE.delete(hashedKey);
