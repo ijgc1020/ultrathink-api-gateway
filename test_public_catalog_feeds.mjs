@@ -72,9 +72,15 @@ for(const spec of [news,podcasts]) {
     shared(defaults,warm);
     if(spec===news) assert.equal(warm.example_query,'NVIDIA');
     const otherLimit=await tool(spec,{...spec.args,limit:2});
-    assert.equal(otherLimit.feed?.cache_status,'MISS');
-    shared(otherLimit,await rest(spec,spec.query.replace(/limit=\d+/,'limit=2')));
-    assert.equal(requests.length,3);
+    const second = await rest(spec,spec.query.replace(/limit=\d+/,'limit=2'));
+    if (spec===news) {
+      shared(explicit,otherLimit);
+      shared(explicit,second);
+      assert.equal(requests.length,2);
+    } else {
+      shared(otherLimit,second);
+      assert.equal(requests.length,3);
+    }
   });
 
   test(spec.tool+' shares in-flight reads only for an eligible sample',async t=>{
@@ -357,4 +363,103 @@ test('ignore one empty podcast presentation element without requesting or evalua
     assert.throws(()=>readPodcastContact(wrap(tag)));
   }
   assert.equal(net.mock.callCount(),0);
+});
+
+const fullFeed = '<rss><channel>'+Array.from({length:64},(_,i)=>
+  '<item><title>Result '+i+'</title><link>https://news.google.com/rss/articles/'+i+
+  '</link><source url="https://example.com">Example</source></item>').join('')+'</channel></rss>';
+
+test('one fresh news window serves every requested size without crossing the MCP transport cap',async t=>{
+  const calls=source(t,news,n=>n===1 ? new Response(fullFeed) : new Response('',{status:503}));
+  const [first,large,small,long]=await Promise.all([
+    rest(news,'q=commerce&limit=1'),rest(news,'q=commerce&limit=50'),
+    tool(news,{queries:'commerce',limit:2}),tool(news,{queries:'commerce',limit:37}),
+  ]);
+  assert.deepEqual([first.count,large.count,small.count,long.count],[1,50,2,25]);
+  assert.equal(long.truncated,true);
+  assert.equal(long.available_count,37);
+  assert.deepEqual(large.data.slice(0,25),long.data);
+  assert.deepEqual(large.data.slice(0,2),small.data);
+  assert.equal((await rest(news)).feed.cache_status,'L1_HIT');
+  assert.equal((await tool(news,{queries:'commerce'})).count,15);
+  assert.equal(calls.length,1);
+  assert.equal((await rest(news,'q=private&limit=2')).status,503);
+  assert.equal((await rest(news,'q=NVIDIA&limit=2')).status,503);
+  assert.equal(calls.length,3);
+});
+
+test('partial, conflicting, HTML and foreign feed responses cannot seed shared news results',async t=>{
+  const cases=[
+    fullFeed.replace('<rss>', '<rss partial="true">'),
+    fullFeed.replace('<channel>', '<channel complete="false">'),
+    ...['<complete>false</complete>','<ok>false</ok>','<success>0</success>',
+      '<status>error</status>','<failed>true</failed>','<api:error xmlns:api="urn:api">bad</api:error>','<entry/>','<atom:entry/>'].map(x=>fullFeed.replace('</channel>',x+'</channel>')),
+    fullFeed.replace('<item>','<item truncated="1">'),
+    fullFeed.replace('</item>','<status>failed</status></item>'),
+  ];
+  const calls=source(t,news,n=>n<=cases.length ? new Response(cases[n-1]) :
+    n===cases.length+1 ? new Response(fullFeed,{headers:{'content-type':'text/html'}}):
+    new Response(fullFeed.replace('<channel>','<channel><status>ok</status><complete>true</complete>')));
+  for(let i=0;i<cases.length+1;i++){
+    const doc=await rest(news,'q=commerce&limit=1');
+    assert.equal(doc.status,503,'fixture '+i);
+    assert.equal(doc.source_issues[0].reason,'invalid_response');
+    assert.equal(doc.feed,undefined);
+  }
+  const good=await rest(news);
+  shared(good,await tool(news));
+  assert.equal(calls.length,cases.length+2);
+});
+
+test('wrong query fields or duplicated scalar options never fall back to a different search',async t=>{
+  const calls=source(t,news);
+  for (const params of ['queries=chips','query=chips','q=&keywords=chips','q=chips&queries=unrelated',
+      'q=chips&when=1d&when=7d','q=chips&country=CA&country=US','q=chips&lang=en&lang=fr',
+      'q=chips&limit=2&limit=1','limit=-1','limit=1.2','limit=101','limit=0','unknown=chips']) {
+    assert.equal((await rest(news,params)).status,400,params);
+  }
+  for(const args of [{q:'chips'},{query:'chips'},{queries:['chips']},{queries:['a,b,c,d,e,f']},{queries:'chips',limit:'20'},{queries:'chips',limit:0},
+      {queries:'chips',limit:null},{unexpected:true}]) assert.equal((await tool(news,args)).isError,true);
+  assert.equal(calls.length,0);
+  const example=await tool(news,{});
+  assert.equal(example.example_query,'NVIDIA');
+  assert.equal((await rest(news,'q=NVIDIA')).example_query,undefined);
+  assert.equal(calls.length,1);
+});
+
+test('invalid, stale, or unrelated regional news snapshots are discarded before slicing',async t=>{
+  const old=Object.getOwnPropertyDescriptor(globalThis,'caches');
+  let saved;
+  Object.defineProperty(globalThis,'caches',{configurable:true,value:{default:{
+    match:async()=>saved?.clone(), put:async(_,v)=>{saved=v.clone();},
+  }}});
+  t.after(()=>{if(old) Object.defineProperty(globalThis,'caches',old); else delete globalThis.caches;});
+  const calls=source(t,news,()=>new Response(fullFeed));
+  assert.equal((await rest(news)).feed.cache_status,'MISS');
+  clearL1EdgeCache();
+  const regional=await tool(news,{queries:'commerce',limit:20});
+  assert.equal(regional.count,20);
+  assert.equal(regional.feed.cache_status,'L2_HIT');
+  assert.equal(calls.length,1);
+  for (const mutate of [v=>v.rows[0].query='another', v=>v.rows[49].title='',
+      v=>v.rows[1].google_news_url=v.rows[0].google_news_url,v=>v.rows[0].source_url='invalid',
+      v=>v.fetched='2001-01-01T00:00:00Z',v=>v.fetched='not a date',v=>v.rows=[],v=>v.rows[0].partial=true]){
+    clearL1EdgeCache();
+    const v=await saved.clone().json();
+    mutate(v);
+    saved=new Response(JSON.stringify(v),{headers:saved.headers});
+    const updated=await rest(news,'q=commerce&limit=1');
+    assert.equal(updated.feed.cache_status,'MISS');
+    assert.equal(updated.data[0].query,'commerce');
+  }
+  assert.equal(calls.length,9);
+});
+
+test('explicit null news arguments cannot masquerade as an example',async t=>{
+  const calls=source(t,news);
+  const res=await worker.fetch(new Request(origin+'/mcp',{method:'POST',body:JSON.stringify({
+    jsonrpc:'2.0',id:9,method:'tools/call',params:{name:'google_news_intel',arguments:null},
+  })}),env,{});
+  assert.equal((await res.json()).error.code,-32602);
+  assert.equal(calls.length,0);
 });

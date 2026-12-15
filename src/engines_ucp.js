@@ -15,10 +15,11 @@ export function generateUcpManifest(origin) {
   return {
     ucp: {
       version: LATEST_UCP_VERSION,
-      services: { 'dev.ucp.shopping': [{ version: LATEST_UCP_VERSION, spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/overview`, transport: 'rest', schema: `https://ucp.dev/${LATEST_UCP_VERSION}/services/shopping/rest.openapi.json`, endpoint: `${o}/ucp` }] },
+      payment_handlers: {},
+      services: { 'dev.ucp.shopping': [{ version: LATEST_UCP_VERSION, spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/overview/`, transport: 'rest', schema: `https://ucp.dev/${LATEST_UCP_VERSION}/services/shopping/rest.openapi.json`, endpoint: `${o}/ucp` }] },
       capabilities: {
-        'dev.ucp.shopping.checkout': [{ version: LATEST_UCP_VERSION, spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/shopping/checkout/`, schema: 'https://ucp.dev/schemas/shopping/checkout.json' }],
-        'dev.ucp.shopping.fulfillment': [{ version: LATEST_UCP_VERSION, extends: ['dev.ucp.shopping.checkout'], schema: 'https://ucp.dev/schemas/shopping/fulfillment.json' }],
+        'dev.ucp.shopping.checkout': [{ version: LATEST_UCP_VERSION, spec: `https://ucp.dev/${LATEST_UCP_VERSION}/specification/shopping/checkout/`, schema: `https://ucp.dev/${LATEST_UCP_VERSION}/schemas/shopping/checkout.json` }],
+        'dev.ucp.shopping.fulfillment': [{ version: LATEST_UCP_VERSION, extends: ['dev.ucp.shopping.checkout'], schema: `https://ucp.dev/${LATEST_UCP_VERSION}/schemas/shopping/fulfillment.json` }],
       },
     },
     keys: [],
@@ -27,19 +28,22 @@ export function generateUcpManifest(origin) {
 
 export function buildSelfUcpManifest(origin) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  // The namespace authority for com.eurocompliancestudio.* is the apex.
+  const authority = 'https://eurocompliancestudio.com';
   return {
     ucp: {
       version: LATEST_UCP_VERSION,
+      payment_handlers: {},
       services: {
         'com.eurocompliancestudio.compliance': [
-          { version: LATEST_UCP_VERSION, spec: `${o}/openapi.json`, transport: 'rest', schema: `${o}/openapi.json`, endpoint: o },
-          { version: LATEST_UCP_VERSION, spec: `${o}/llms-full.txt`, transport: 'mcp', schema: `${o}/.well-known/mcp.json`, endpoint: `${o}/mcp` },
+          { version: LATEST_UCP_VERSION, spec: `${o}/openapi.json`, transport: 'rest', schema: `${authority}/openapi.json`, endpoint: o },
+          { version: LATEST_UCP_VERSION, spec: `${o}/llms-full.txt`, transport: 'mcp', schema: `${authority}/.well-known/mcp.json`, endpoint: `${o}/mcp` },
         ],
       },
       capabilities: {
-        'com.eurocompliancestudio.compliance.einvoice_validate': [{ version: LATEST_UCP_VERSION, schema: `${o}/openapi.json` }],
-        'com.eurocompliancestudio.compliance.eudr_repair': [{ version: LATEST_UCP_VERSION, schema: `${o}/openapi.json` }],
-        'com.eurocompliancestudio.commerce.ucp_audit': [{ version: LATEST_UCP_VERSION, schema: `${o}/openapi.json` }],
+        'com.eurocompliancestudio.compliance.einvoice_validate': [{ version: LATEST_UCP_VERSION, schema: `${authority}/schemas/einvoice-validate.json` }],
+        'com.eurocompliancestudio.compliance.eudr_repair': [{ version: LATEST_UCP_VERSION, schema: `${authority}/schemas/eudr-repair.json` }],
+        'com.eurocompliancestudio.commerce.ucp_audit': [{ version: LATEST_UCP_VERSION, schema: `${authority}/schemas/ucp-audit.json` }],
       },
     },
     keys: [],
@@ -64,53 +68,195 @@ export function buildMcpDiscoveryJson(origin, tools) {
   };
 }
 
+const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const namespace = /^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9_-]*[a-z0-9_])?)+$/;
+function validVersion(value) {
+  if (typeof value!=='string' || !UCP_VERSION_RE.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0,10)===value;
+}
+function httpsUrl(value) {
+  if (typeof value!=='string' || !/^https:\/\/[^/\s\\]+(?:[/?#]|$)/i.test(value) || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname && !url.username && !url.password);
+  } catch { return false; }
+}
+
+// Inspect public declarations only. No network requests or key material in diagnostics.
+const declaredCurves = new Map([
+  ['P-256',['EC','ES256',32]], ['P-384',['EC','ES384',48]], ['Ed25519',['OKP','EdDSA',32]],
+]);
+
+// False signals a malformed declaration. Unknown algorithms are allowed
+// for forward compatibility but do not count toward the signing score.
+function publicKey(key) {
+  if (!record(key) || ['d','p','q','dp','dq','qi','oth','k'].some(k=>k in key)) return false;
+  if (![key.kid,key.kty].every(v=>typeof v==='string' && v.trim())) return false;
+  if (['use','alg','crv','x','y'].some(k=>k in key && typeof key[k]!=='string')) return false;
+  const coordinate = v=>typeof v==='string' && /^[A-Za-z0-9_-]+$/.test(v);
+  if (key.kty==='EC' || key.kty==='OKP') {
+    if (!coordinate(key.crv) || !coordinate(key.x) || (key.kty==='EC' && !coordinate(key.y))) return false;
+    const curve=declaredCurves.get(key.crv);
+    if (!curve) return null;
+    const [type,alg,bytes]=curve;
+    if (type!==key.kty || (key.alg!==undefined && key.alg!==alg)) return false;
+    const width=v=>bytes===32 ? v.length===43 && /[AEIMQUYcgkosw048]$/.test(v) : v.length===64;
+    if (!width(key.x) || (type==='EC' && !width(key.y))) return false;
+  } else if (key.kty==='RSA') {
+    if (!coordinate(key.n) || !coordinate(key.e) || key.n.length<342) return false;
+    if (key.alg!==undefined && !/^(?:PS|RS)(?:256|384|512)$/.test(key.alg)) return null;
+  } else return null;
+  return key.use===undefined || key.use==='sig' ? true : null;
+}
+
 export function validateUcpManifestObject(doc) {
-  const errors = [], warnings = [];
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['UCP manifest must be a JSON object'], warnings };
-  const ucp = doc.ucp;
-  if (!ucp || typeof ucp !== 'object') return { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['Missing required root "ucp" object.'], warnings };
-  const version = String(ucp.version || '');
-  if (!UCP_VERSION_RE.test(version)) errors.push('Missing or invalid "ucp.version" (expected YYYY-MM-DD, e.g. 2026-08-25).');
-  const transports = new Set();
-  const services = ucp.services;
-  if (!services || typeof services !== 'object' || !Object.keys(services).length) errors.push('Missing "ucp.services" registry with at least one service namespace.');
-  else {
-    for (const [ns, entries] of Object.entries(services)) {
-      if (!ns.includes('.')) warnings.push(`Service namespace "${ns}" should use reverse-domain naming.`);
-      for (const s of Array.isArray(entries) ? entries : [entries]) {
-        if (s?.transport) transports.add(String(s.transport).toLowerCase());
-        if (s?.endpoint && !String(s.endpoint).startsWith('https://')) errors.push(`Service "${ns}" endpoint must use HTTPS.`);
+  const errors = [], warnings = [], transports = new Set(), capabilities = [];
+  const ucp = doc?.ucp;
+  const version = typeof ucp?.version==='string' ? ucp.version : '';
+  const issue = msg=>{ if (!errors.includes(msg)) errors.push(msg); };
+  if (!record(ucp)) issue('Missing required root "ucp" object.');
+  if (!validVersion(version)) issue('Use a calendar date for ucp.version (YYYY-MM-DD).');
+  const current = version >= LATEST_UCP_VERSION;
+  if (ucp?.status!==undefined && ucp.status!=='success') issue('The profile did not report successful status.');
+  if (ucp?.map_order!==undefined && (!record(ucp.map_order) || Object.values(ucp.map_order).some(
+    order=>!Array.isArray(order) || order.some(k=>typeof k!=='string')))) issue('Invalid map order.');
+  if (ucp?.supported_versions!==undefined && (!record(ucp.supported_versions) ||
+      Object.entries(ucp.supported_versions).some(([v,url])=>!validVersion(v) || !httpsUrl(url)))) issue('Invalid supported version or profile link.');
+  if (!record(ucp?.services) || !Object.keys(ucp.services).length) issue('Declare at least one service.');
+  if (current && !record(ucp?.payment_handlers)) issue('Supply ucp.payment_handlers. Use an empty object for no payment handlers.');
+  for (const field of ['services','capabilities','payment_handlers']) {
+    const entries=ucp?.[field];
+    if (entries===undefined) continue;
+    if (!record(entries)) { issue('Expected an object for ucp.'+field+'.'); continue; }
+    for (const [name,bindings] of Object.entries(entries)) {
+      if (!namespace.test(name)) { issue('Use reverse-domain names in ucp.'+field+'.'); continue; }
+      if (field==='capabilities') capabilities.push(name);
+      const rows=!current && record(bindings) ? [bindings] : bindings;
+      if (!Array.isArray(rows) || !rows.length) { issue('Supply a nonempty array for each binding in ucp.'+field+'.'); continue; }
+      for (const entry of rows) {
+        if (!record(entry)) { issue('Every binding must be an object.'); continue; }
+        if ((current || entry.version!==undefined) && !validVersion(entry.version)) issue('Missing or invalid binding version.');
+        if (entry.config!==undefined && !record(entry.config)) issue('Binding config must be an object.');
+        if (entry.id!==undefined && typeof entry.id!=='string') issue('Binding id must be a string.');
+        if (field==='capabilities' && entry.extends!==undefined) {
+          const parents=Array.isArray(entry.extends) ? entry.extends : [entry.extends];
+          if (!parents.length || parents.some(v=>typeof v!=='string' || !namespace.test(v))) issue('Invalid parent capability.');
+        }
+        if (field==='payment_handlers' && entry.available_instruments!==undefined &&
+            (!Array.isArray(entry.available_instruments) || !entry.available_instruments.length ||
+              !entry.available_instruments.every(record))) issue('Declared instruments must be a nonempty list of objects.');
+        if (entry.spec!==undefined && !httpsUrl(entry.spec)) issue('Specification links must use HTTPS.');
+        if ((current && field==='capabilities') || entry.schema!==undefined) {
+          if (!httpsUrl(entry.schema)) issue('Use an HTTPS schema URL for each capability or declared schema.');
+        }
+        if (field==='payment_handlers' && (typeof entry.id!=='string' || !entry.id.trim())) issue('A payment handler needs an id.');
+        if (field!=='services') continue;
+        if (!['rest','mcp','a2a','embedded'].includes(entry.transport)) { issue('Unsupported or missing service transport.'); continue; }
+        transports.add(entry.transport);
+        if ((entry.transport!=='embedded' || entry.endpoint!==undefined) && !httpsUrl(entry.endpoint)) {
+          issue('A service requires a valid HTTPS endpoint.');
+        }
       }
     }
   }
-  const capabilities = Array.isArray(ucp.capabilities)
-    ? ucp.capabilities.map((c) => String(c?.name || c || '')).filter(Boolean)
-    : ucp.capabilities && typeof ucp.capabilities === 'object' ? Object.keys(ucp.capabilities).filter(Boolean) : [];
   if (!capabilities.length) warnings.push('No capabilities declared in "ucp.capabilities".');
-  const keys = Array.isArray(doc.keys) ? doc.keys : Array.isArray(doc.signing_keys) ? doc.signing_keys : [];
-  if (!keys.length) warnings.push('No public JWK keys found in root "keys" array.');
-  return { valid: errors.length === 0, version, transports: [...transports], capabilities, key_count: keys.length, errors, warnings };
+  const keys = doc?.keys ?? (current ? [] : doc?.signing_keys ?? []);
+  const seen = new Set(), usable = new Set();
+  if (doc?.keys!==undefined && !Array.isArray(doc.keys)) issue('Expected a public key array in keys.');
+  if (Array.isArray(keys)) for (const key of keys) {
+    const accepted=publicKey(key);
+    if (accepted===false || seen.has(key.kid)) issue('Check public key fields and unique key identifiers.');
+    else if (accepted) usable.add(key.kid);
+    if (key?.kid) seen.add(key.kid);
+  }
+  if (!usable.size) warnings.push('No recognized public signing keys. Keys are optional.');
+  return { valid: errors.length===0, version, transports:[...transports], capabilities, key_count:usable.size, errors, warnings };
 }
 
-const isA2aJson = (r) => Boolean(r?.ok && r.text.trim().startsWith('{') && /"skills"|"name"/i.test(r.text.slice(0, 600)));
+// A positive observation, confirmed absence (404/410), and unavailable probe
+// have distinct meanings. Only complete observations can earn a score.
+function observe(response, absent, parse) {
+  if (response.headers?.has('content-range') || response.headers?.get('cf-mitigated') === 'challenge') return null;
+  if ([404, 410].includes(response.status)) return absent;
+  if (response.status !== 200 || !response.ok) return null;
+  return parse(response);
+}
 
-/** Live SSRF-safe 1-wave parallel audit of Google UCP, A2A (both paths in parallel!), /llms.txt & AI bots. */
+function usableDocument(doc) {
+  return record(doc) && !doc.error && (!doc.errors || (Array.isArray(doc.errors) && !doc.errors.length)) &&
+    doc.ok!==false && doc.success!==false && doc.complete!==false && !doc.partial && !doc.incomplete &&
+    !doc.truncated && !/^(error|failed|denied|unavailable|incomplete|partial)$/i.test(doc.status);
+}
+
+function documentJson(response) {
+  if (/^text\/html\b/i.test(response.headers?.get('content-type') || '')) return null;
+  let doc;
+  try { doc = JSON.parse(response.text); } catch { return null; }
+  return usableDocument(doc) ? doc : null;
+}
+
+function manifest(response) {
+  const doc = documentJson(response);
+  if (!usableDocument(doc?.ucp)) return null;
+  return validateUcpManifestObject(doc);
+}
+
+function agentCard(response) {
+  const doc = documentJson(response);
+  return typeof doc?.name === 'string' && doc.name.trim() && Array.isArray(doc.skills) ? true : null;
+}
+
+function plainFile(response) {
+  return !/^text\/html\b/i.test(response.headers?.get('content-type') || '') &&
+    !/^\s*[\[{]/.test(response.text) && !/<(?:!doctype|html|head|body)\b|[\u0000\ufffd]/i.test(response.text);
+}
+
+function auditResult(origin, domain, status, ucp, llms, robots, a2a, markdown, generated) {
+  const signals = { ucp, 'llms.txt': llms, 'robots.txt': robots, a2a, markdown };
+  const unavailable = Object.keys(signals).filter(key => signals[key] === null);
+  const partial = unavailable.length > 0;
+  const issues = ucp ? [...ucp.errors, ...ucp.warnings] : [];
+  if (partial) issues.unshift('Unverified sources: ' + unavailable.join(', ') + '. Retry before comparing scores.');
+  if (ucp === false) issues.push('No /.well-known/ucp manifest found (HTTP ' + status + ').');
+  if (llms === false) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
+  if (robots?.length) issues.push('robots.txt blocks AI shopping crawlers: ' + robots.join(', ') + '.');
+
+  let score = null;
+  if (!partial) {
+    score = 15 + (origin.startsWith('https:') ? 10 : 0) + (ucp ? 25 : 0) +
+      (ucp?.valid ? 15 : 0) + (ucp?.valid && ucp.key_count > 0 ? 5 : 0) + (llms ? 20 : 0);
+    score += robots.length === 0 ? 10 : -Math.min(20, robots.length * 7);
+    score = Math.max(0, Math.min(100, score));
+  }
+  return {
+    url: origin, domain, http_status: status, agentic_commerce_score: score,
+    has_ucp_manifest: ucp === null ? null : Boolean(ucp),
+    ucp_valid: ucp === false ? false : ucp?.valid ?? null,
+    ucp_version: ucp === false ? '' : ucp?.version ?? null,
+    ucp_transports: ucp === false ? [] : ucp?.transports ?? null,
+    ucp_capabilities: ucp === false ? [] : ucp?.capabilities ?? null,
+    ucp_signing_keys_count: ucp === false ? 0 : ucp?.key_count ?? null,
+    has_llms_txt: llms, has_a2a_agent_card: a2a, supports_markdown_for_agents: markdown,
+    blocked_ai_bots: robots, issues, partial, unavailable, generated_ucp_manifest: generated,
+    embed_badge_markdown: partial ? '' : `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${score})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
+  };
+}
+
+function blockedAudit(url, error) {
+  return { ...auditResult(url, undefined, 400, null, null, null, null, null, null),
+    blocked_ssrf: true, error, issues: [error] };
+}
+
+/** Live SSRF-safe parallel discovery checks. */
 export async function auditUcpAndAgenticCommerce(rawUrl) {
   let parsed;
   try { parsed = assertSafePublicHttpUrl(rawUrl); }
-  catch (err) {
-    return { url: String(rawUrl || ''), blocked_ssrf: true, http_status: 400, error: err.message, agentic_commerce_score: 0, has_ucp_manifest: false, ucp_valid: false, has_llms_txt: false, blocked_ai_bots: [], issues: [err.message] };
-  }
+  catch (err) { return blockedAudit(String(rawUrl || ''), err.message); }
   const origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   if (domain === 'eurocompliancestudio.com' || domain === 'api.eurocompliancestudio.com') {
-    const selfDoc = buildSelfUcpManifest(origin), sv = validateUcpManifestObject(selfDoc);
-    return {
-      url: origin, domain, http_status: 200, agentic_commerce_score: 100, has_ucp_manifest: true,
-      ucp_valid: sv.valid, ucp_version: sv.version, ucp_transports: sv.transports, ucp_capabilities: sv.capabilities,
-      ucp_signing_keys_count: sv.key_count, has_llms_txt: true, has_a2a_agent_card: true, supports_markdown_for_agents: true,
-      blocked_ai_bots: [], partial:false, unavailable:[], issues: [], generated_ucp_manifest: selfDoc,
-      embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=100)](https://eurocompliancestudio.com/audit/${encodeURIComponent(domain)})`,
-    };
+    const selfDoc = buildSelfUcpManifest(origin);
+    return auditResult(origin, domain, 200, validateUcpManifestObject(selfDoc), true, [], true, true, selfDoc);
   }
 
   const mem = UCP_AUDIT_MEMO.get(origin);
@@ -118,56 +264,29 @@ export async function auditUcpAndAgenticCommerce(rawUrl) {
   if (UCP_INFLIGHT.has(origin)) return UCP_INFLIGHT.get(origin);
 
   const run = (async () => {
+    const file = (path, maxBytes, timeoutMs, accept) => safeFetchText(origin + path, {
+      timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {},
+    });
     const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
-      safeFetchText(`${origin}/.well-known/ucp`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 131_072, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
-      safeFetchText(`${origin}/llms.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536, cfCacheTtl: 300 }),
-      safeFetchText(`${origin}/robots.txt`, { timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 65_536, cfCacheTtl: 300 }),
-      safeFetchText(`${origin}/.well-known/agent-card.json`, { timeoutMs: 3800, maxBytes: 65_536, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
-      safeFetchText(`${origin}/.well-known/agent.json`, { timeoutMs: 3800, maxBytes: 65_536, cfCacheTtl: 300, headers: { accept: 'application/json' } }),
-      safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, cfCacheTtl: 300, headers: { accept: 'text/markdown' } }),
+      file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
+      file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
+      file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
+      file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
+      file('/.well-known/agent.json', 65_536, 3800, 'application/json'),
+      // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
+      safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' } }),
     ]);
-    const ssrfHit = [ucpResp, llmsResp, robResp, mdResp].find((r) => r.blocked_ssrf);
-    if (ssrfHit) {
-      return { url: origin, domain, blocked_ssrf: true, http_status: 400, error: ssrfHit.error, agentic_commerce_score: 0, has_ucp_manifest: false, ucp_valid: false, has_llms_txt: false, blocked_ai_bots: [], issues: [ssrfHit.error] };
-    }
-    const hasA2a = isA2aJson(a2aResp) || isA2aJson(legacyA2a);
-    // A missing file is a valid observation. Access failures and temporary errors are not.
-    const unknown = r => !r.ok && r.status !== 404 && r.status !== 410;
-    const unavailable = [];
-    if (unknown(ucpResp)) unavailable.push('ucp');
-    if (unknown(llmsResp)) unavailable.push('llms.txt');
-    if (unknown(robResp)) unavailable.push('robots.txt');
-    if (!hasA2a && (unknown(a2aResp) || unknown(legacyA2a))) unavailable.push('a2a');
-    if (unknown(mdResp)) unavailable.push('markdown');
-    const supportsMarkdownForAgents = Boolean(mdResp.ok && String(mdResp.headers?.get?.('content-type') || '').toLowerCase().includes('text/markdown'));
-    let hasUcp = false;
-    let ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: [`No /.well-known/ucp manifest found (HTTP ${ucpResp.status || 0}).`], warnings: [] };
-    if (ucpResp.ok && ucpResp.text.trim().startsWith('{')) {
-      try { hasUcp = true; ucpVal = validateUcpManifestObject(JSON.parse(ucpResp.text)); }
-      catch { ucpVal = { valid: false, version: '', transports: [], capabilities: [], key_count: 0, errors: ['/.well-known/ucp returned invalid JSON.'], warnings: [] }; }
-    }
-    const hasLlmsTxt = isValidLlmsTxt(llmsResp);
-    const blockedAiBots = robResp.ok ? parseBlockedAiBots(robResp.text) : [];
-    let score = 15 + (parsed.protocol === 'https:' ? 10 : 0) + (hasUcp ? 25 : 0) + (ucpVal.valid ? 15 : 0) + (ucpVal.key_count > 0 ? 5 : 0) + (hasLlmsTxt ? 20 : 0);
-    score += blockedAiBots.length === 0 ? 10 : -Math.min(20, blockedAiBots.length * 7);
-    score = Math.max(0, Math.min(100, score));
-    const issues = unknown(ucpResp) ? [] : [...ucpVal.errors, ...ucpVal.warnings];
-    if (unavailable.length) issues.unshift('Unverified sources: ' + unavailable.join(', ') + '. Retry before comparing scores.');
-    if (!hasLlmsTxt && !unknown(llmsResp)) issues.push('Missing /llms.txt AI discovery index for ChatGPT, Perplexity & Claude.');
-    if (blockedAiBots.length) issues.push(`robots.txt blocks AI shopping crawlers: ${blockedAiBots.join(', ')}.`);
-
-    const out = {
-      url: origin, domain, http_status: ucpResp.status || 0, agentic_commerce_score: score,
-      has_ucp_manifest: hasUcp, ucp_valid: ucpVal.valid, ucp_version: ucpVal.version,
-      ucp_transports: ucpVal.transports, ucp_capabilities: ucpVal.capabilities, ucp_signing_keys_count: ucpVal.key_count,
-      has_llms_txt: hasLlmsTxt, has_a2a_agent_card: hasA2a, supports_markdown_for_agents: supportsMarkdownForAgents,
-      blocked_ai_bots: blockedAiBots, issues, partial:unavailable.length>0, unavailable, generated_ucp_manifest: generateUcpManifest(origin),
-      embed_badge_markdown: `[![Agentic Commerce & UCP Audited](https://eurocompliancestudio.com/badge/ucp?domain=${encodeURIComponent(domain)}&score=${score})](https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(origin)})`,
-    };
-    if (out.partial) {
-      out.embed_badge_markdown = '';
-      return out;
-    }
+    const ssrfHit = [ucpResp, llmsResp, robResp, mdResp].find(r => r.blocked_ssrf);
+    if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
+    const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
+    const a2a = cards.includes(true) ? true : cards.includes(null) ? null : false;
+    const ucp = observe(ucpResp, false, manifest);
+    const llms = observe(llmsResp, false, r => plainFile(r) && isValidLlmsTxt(r) ? true : null);
+    const robots = observe(robResp, [], r => plainFile(r) && (!r.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text))
+      ? parseBlockedAiBots(r.text) : null);
+    const markdown = observe(mdResp, false, r => /^text\/markdown\b/i.test(r.headers.get('content-type') || ''));
+    const out = auditResult(origin, domain, ucpResp.status || 0, ucp, llms, robots, a2a, markdown, generateUcpManifest(origin));
+    if (out.partial) return out;
     memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
     return out;
   })();

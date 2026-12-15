@@ -1,3 +1,4 @@
+import { validNewsWindow } from './news.js';
 import { validWindowHit } from './sec_window.js';
 import { runEdgeCached } from './edge_cache.js';
 import { engineGoogleNews, enginePodcasts, FeedUnavailable, scanPurchases, engineSubstack, filingThreshold } from './engines_core.js';
@@ -5,7 +6,7 @@ import { clampInt, parseCsv } from './utils.js';
 
 // Only content selected entirely by the public feed coordinates is eligible.
 // Never share a user URL with a path/query, an empty feed or an error.
-async function publicRead(key, options, load, eligible = null) {
+async function publicRead(key, options, load, eligible = null, acceptRegional = null) {
   const ttl = Math.min(180,Number(options?.cacheSeconds)||0);
   if (!key || ttl<=0) return load();
   const {data,cacheStatus} = await runEdgeCached(JSON.stringify(['feed-v1',ttl,...key]),ttl,async()=>{
@@ -13,7 +14,7 @@ async function publicRead(key, options, load, eligible = null) {
     const partial = !rows.length || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
       rows.some(r=>r.partial || r.error || r.blocked_ssrf);
     return {rows,partial,sourceIssues:rows.sourceIssues,fetched:new Date().toISOString()};
-  },options.ctx);
+  },options.ctx,acceptRegional);
   const rows = data.rows;
   if (data.sourceIssues) rows.sourceIssues = data.sourceIssues;
   if (!data.partial) rows.feed = {cache_status:cacheStatus, fetched_at:data.fetched, max_age_seconds:ttl};
@@ -84,20 +85,54 @@ function sampleAllowed(input, options, fields, max) {
   return true;
 }
 
+const newsFields = ['when','country','lang','limit'];
+
 export async function readNews(input, options) {
   const rest = input instanceof URLSearchParams;
   const values = rest ? input.getAll('q') : [];
-  const example = rest && (!values.length || (values.length===1 && values[0]===''));
+  const example = rest ? !values.length || (values.length===1 && values[0]==='') : !Object.hasOwn(input,'queries');
+  if (!rest && !example && typeof input.queries!=='string') {
+    throw Object.assign(new Error('Supply queries as a comma-separated string.'),{statusCode:400});
+  }
+  const fields = [rest ? 'q' : 'queries', ...newsFields];
+  // An unrecognized search must never turn into a successful sample.
+  // Keep explicit REST searches with unrelated tracking fields private.
+  for (const key of rest ? input.keys() : Object.keys(input)) {
+    const extra = !fields.includes(key);
+    if (extra && (!rest || example || /^(q|query|queries|keywords|search)$/i.test(key))) {
+      throw Object.assign(new Error(rest ? 'Use q for news searches. Omit it only for the NVIDIA example.'
+        : 'Use queries for news searches. Omit it only for the NVIDIA example.'),{statusCode:400});
+    }
+    if (rest && !extra && key!=='q' && input.getAll(key).length>1) {
+      throw Object.assign(new Error('Supply each news option once. Only q may repeat.'),{statusCode:400});
+    }
+  }
+  const rawLimit = rest ? input.get('limit') : input.limit;
+  if (rest ? rawLimit!==null && !/^(?:[1-9]\d?|100)$/.test(rawLimit) :
+      rawLimit!==undefined && (!Number.isInteger(rawLimit) || rawLimit<1 || rawLimit>100)) {
+    throw Object.assign(new Error('Use an integer limit from 1 to 100. At most 50 articles are available.'),{statusCode:400});
+  }
   const args = rest ? {
     queries: example ? 'NVIDIA' : values.join(','), when:input.get('when') ?? undefined,
     country:input.get('country') ?? undefined, lang:input.get('lang') ?? undefined,
-    limit:clampInt(input.get('limit'),15,1,50),
+    limit:clampInt(rawLimit,15,1,50),
   } : input;
-  const {queries='NVIDIA',when='7d',country='US',lang='en',limit=15} = args;
-  const shared = sampleAllowed(input,options,[rest?'q':'queries','when','country','lang','limit'],50) &&
+  const {queries='NVIDIA',when='7d',country='US',lang='en'} = args;
+  const shared = sampleAllowed(input,options,fields,50) &&
     (queries==='NVIDIA' || queries==='commerce') && when==='7d' && country==='US' && lang==='en';
   try {
-    const data = await publicRead(shared && ['news',queries,limit],options,()=>engineGoogleNews(args));
+    let data;
+    if (shared) {
+      // The upstream RSS URL is independent of limit. Validate the whole
+      // response once and slice an isolated view for each REST/MCP caller.
+      const window = await publicRead(['news-v2',queries],options,
+        ()=>engineGoogleNews({...args,limit:50}),null,
+        hit=>validNewsWindow(hit,queries,options.cacheSeconds));
+      data = window.slice(0,clampInt(rawLimit,15,1,50));
+      if (window.feed) data.feed = window.feed;
+    } else {
+      data = await engineGoogleNews(args);
+    }
     if (example) data.exampleQuery='NVIDIA';
     return data;
   } catch (err) {

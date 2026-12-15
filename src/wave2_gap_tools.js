@@ -2,7 +2,8 @@
 
 import { validateGs1Gtin } from './wave3_gap_tools.js';
 import { generateUcpManifest } from './engines_ucp.js';
-import { escHtml, parseCsvLine } from './utils.js';
+import { wooProfile } from './commerce_profiles.js';
+import { assertSafePublicHttpUrl, escHtml, parseCsvLine } from './utils.js';
 
 const escLiquid = (v) => escHtml(v).replace(/\{\{/g, '&#123;&#123;').replace(/\{%/g, '&#123;%').replace(/\}\}/g, '&#125;&#125;').replace(/%\}/g, '%&#125;');
 const singleLine = (s, max = 140) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
@@ -74,16 +75,30 @@ export function buildEuGpsrBlock(input) {
 
 /** Generate Non-Shopify / WooCommerce / Custom Store /.well-known/ucp + agents.md + Server Config Bundle. */
 export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.com', storeName = 'My WooCommerce Store', platform = 'woocommerce' }) {
-  const cleanOrigin = singleLine(storeUrl || 'https://your-woo-store.com', 200).replace(/\/+$/, '');
-  const safeOrigin = /^https?:\/\//i.test(cleanOrigin) ? cleanOrigin : `https://${cleanOrigin}`;
-  const safeName = singleLine(storeName || 'Store', 120);
-  const safePlat = singleLine(platform || 'woocommerce', 40);
+  const invalid = () => { throw Object.assign(new Error('Enter a public HTTPS store origin without a path, credentials, query or fragment.'),{statusCode:400}); };
+  if (typeof storeUrl!=='string' || !storeUrl.trim() || storeUrl.length>253 || /[?#@\\\s]/.test(storeUrl)) invalid();
+  let url;
+  try { url = assertSafePublicHttpUrl(/^https?:\/\//i.test(storeUrl) ? storeUrl : 'https://'+storeUrl); }
+  catch { invalid(); }
+  if (url.protocol!=='https:' || url.port || url.pathname!=='/' || !url.hostname.includes('.') ||
+      !/^[a-z0-9.-]+$/.test(url.hostname) || !/^(?:https:\/\/)?[a-z0-9.-]+(?::443)?\/?$/i.test(storeUrl)) invalid();
+  const safeOrigin = url.origin;
+  const safeName = singleLine(storeName || 'Store', 120).replace(/[\[\]<>#]/g,'');
+  const safePlat = singleLine(platform || 'woocommerce', 40).toLowerCase();
+  const woo = safePlat==='woocommerce';
+  if (!['woocommerce','nextjs','magento','custom'].includes(safePlat)) {
+    throw Object.assign(new Error('Use woocommerce, nextjs, magento or custom.'),{statusCode:400});
+  }
+  const catalog = woo ? '- [Store products]('+safeOrigin+'/wp-json/wc/store/v1/products)\n' : '';
   return {
     store_url: safeOrigin, store_name: safeName, platform: safePlat,
-    ucp_manifest: generateUcpManifest(safeOrigin),
-    agents_md: `# ${safeName} — AI Shopping & Agent Access Policy\n\n- **Storefront:** ${safeOrigin}\n- **Platform:** ${safePlat}\n- **Google UCP Manifest:** ${safeOrigin}/.well-known/ucp\n- **AI Discovery Index:** ${safeOrigin}/llms.txt\n- **Product Feed / Catalog:** ${safeOrigin}/wp-json/wc/store/v1/products\n- **Allowed Crawlers:** OAI-SearchBot, GPTBot, ClaudeBot, PerplexityBot, Google-Extended\n`,
-    robots_txt_snippet: `User-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\n# Agentic Commerce Discovery\nLLMS-Txt: ${safeOrigin}/llms.txt\n`,
-    wordpress_functions_php: `<?php\n// Add to wp-content/themes/your-theme/functions.php (or Code Snippets plugin)\nadd_action('init', function () {\n  if (isset($_SERVER['REQUEST_URI']) && parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/.well-known/ucp') {\n    header('Content-Type: application/json; charset=utf-8');\n    header('Access-Control-Allow-Origin: *');\n    header('Cache-Control: public, max-age=3600');\n    readfile(ABSPATH . '.well-known/ucp.json');\n    exit;\n  }\n});\n`,
+    profile_scope: woo ? 'woocommerce_catalog' : 'merchant_example',
+    installation_note: woo ? 'Verify your public WooCommerce Store API and pretty permalinks. The plugin provides catalog discovery only. It does not implement checkout or payment.'
+      : 'Example only. Configure a working UCP service and remove unsupported capabilities before publishing.',
+    ucp_manifest: woo ? wooProfile(safeOrigin) : generateUcpManifest(safeOrigin),
+    agents_md: `# ${safeName}\n\n- [Storefront](${safeOrigin})\n- [Commerce profile](${safeOrigin}/.well-known/ucp)\n${catalog}\nConsult the store's terms and robots.txt for access policies.\n`,
+    robots_txt_snippet: `# Keep your existing crawler rules. Review your access policy before changing them.\n# Commerce profile ${safeOrigin}/.well-known/ucp\n`,
+    wordpress_functions_php: `<?php\n// Add to wp-content/themes/your-theme/functions.php (or Code Snippets plugin)\nadd_action('init', function () {\n  if (isset($_SERVER['REQUEST_URI']) && parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/.well-known/ucp') {\n    if (!is_readable(ABSPATH . '.well-known/ucp.json') || !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET','HEAD'], true)) return;\n    header('Content-Type: application/json; charset=utf-8');\n    header('Access-Control-Allow-Origin: *');\n    header('Cache-Control: public, max-age=300');\n    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') readfile(ABSPATH . '.well-known/ucp.json');\n    exit;\n  }\n});\n`,
     nginx_location_block: `location = /.well-known/ucp {\n  default_type application/json;\n  add_header Access-Control-Allow-Origin "*";\n  add_header Cache-Control "public, max-age=3600";\n  alias /var/www/html/.well-known/ucp.json;\n}\n`,
     verify_url: `https://eurocompliancestudio.com/ucp-validator?url=${encodeURIComponent(safeOrigin)}`,
   };

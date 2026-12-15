@@ -1495,7 +1495,11 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
     }
   }
   if (ucpRes && !ucpRes.error && !ucpRes.partial) {
-    if (ucpRes.has_ucp_manifest) { findings.push('GOOGLE_UCP_MANIFEST_LIVE'); score += 6; }
+    if (ucpRes.ucp_valid) { findings.push('GOOGLE_UCP_MANIFEST_LIVE'); score += 6; }
+    else if (ucpRes.has_ucp_manifest) {
+      findings.push('UCP_MANIFEST_NEEDS_REVIEW');
+      remediation.push('Resolve the reported UCP profile errors before advertising commerce capabilities.');
+    }
     else remediation.push('Publish /.well-known/ucp to enable Google Universal Commerce Protocol discovery.');
     if (ucpRes.has_llms_txt) { findings.push('LLMS_TXT_LIVE'); score += 4; }
     else remediation.push('Publish /llms.txt for AI crawler discovery.');

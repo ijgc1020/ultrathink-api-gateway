@@ -4,7 +4,7 @@ description: Look up company records, compare French SIRENs with BODACC notices,
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.5.0"
+  version: "4.5.1"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 

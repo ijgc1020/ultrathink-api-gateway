@@ -258,7 +258,7 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
     }
     return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers, ...prefix };
   } catch (err) {
-    return { ok: false, status: 0, url, text: '', headers: null, error: String(err) };
+    return { ok: false, status: 0, url, text: '', headers: null, error: String(err), ...(ctrl.signal.aborted ? {timedOut:true} : {}) };
   } finally {
     clearTimeout(timer);
   }

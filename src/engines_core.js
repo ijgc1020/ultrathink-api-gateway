@@ -221,7 +221,8 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
       maxBytes: 1_500_000, timeoutMs: 4500, retries: 0, redirect: 'manual', requireFull200: true,
     });
-    if (r.ok && r.headers?.get('cf-mitigated') !== 'challenge') {
+    const type = r.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if (r.ok && (!type || /^(?:text\/(?:plain|xml)|application\/(?:xml|rss\+xml))$/.test(type))) {
       try { return { query, rows: readNewsItems(r.text, safeLimit) }; }
       catch { /* A malformed feed is unavailable, even if the first matching article looked valid. */ }
     }

@@ -2,63 +2,82 @@
 
 import { escHtml, round } from './utils.js';
 
+import { wooProfile } from './commerce_profiles.js';
+
 export function renderWooCommercePluginPhp() {
-  return `<?php
+  // Keep the plugin declaration identical to the downloadable JSON profile.
+  const profile = JSON.stringify(wooProfile('https://store.example'));
+  return String.raw`<?php
 /**
- * Plugin Name: Ultrathink Google UCP, /llms.txt & AI-Shopping GEO
+ * Plugin Name: Ultrathink Google UCP Catalog Discovery
  * Plugin URI: https://eurocompliancestudio.com/woocommerce-ucp-generator
- * Description: Serves a live 2026-08-25 Google Universal Commerce Protocol (/.well-known/ucp) manifest, /llms.txt product index, and /agents.md automatically from your WooCommerce catalog. Zero external tracking.
- * Version: 1.0.0
- * Author: Ultrathink Labs (EuroCompliance Studio)
- * Author URI: https://eurocompliancestudio.com
+ * Description: Publishes a vendor-specific WooCommerce catalog profile, llms.txt and agents.md. No checkout or payment handler. Requires pretty permalinks and a public HTTPS store.
+ * Version: 1.1.0
+ * Author: Ultrathink Labs
  * License: MIT
  */
-
 if (!defined('ABSPATH')) { exit; }
 
 add_action('init', function () {
-  $path = isset($_SERVER['REQUEST_URI']) ? parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) : '';
-  $home = untrailingslashit(home_url());
-  $site = get_bloginfo('name');
+  $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+  $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+  if (!in_array($path, ['/.well-known/ucp', '/llms.txt', '/agents.md'], true)
+      || !in_array($method, ['GET','HEAD'], true) || !function_exists('wc_get_products')
+      || '0' === (string) get_option('blog_public', '1')) { return; }
 
+  $home = untrailingslashit(home_url());
+  $base = untrailingslashit(rest_url('wc/store/v1'));
+  if (!preg_match('~^https://[a-z0-9.-]+$~iD', $home) || $base !== $home . '/wp-json/wc/store/v1') { return; }
+  $plain = static function ($text) {
+    $single = preg_replace('/[\x00-\x1f\x7f\s]+/u', ' ', wp_strip_all_tags((string) $text));
+    return trim(str_replace(['[',']','#','<','>'], '', $single ?? ''));
+  };
+  $site = $plain(get_bloginfo('name'));
+  header('Cache-Control: public, max-age=300');
   if ($path === '/.well-known/ucp') {
     header('Content-Type: application/json; charset=utf-8');
     header('Access-Control-Allow-Origin: *');
-    header('Cache-Control: public, max-age=3600');
-    echo wp_json_encode([
-      'ucp' => [
-        'version' => '2026-08-25',
-        'services' => ['dev.ucp.shopping' => [['version' => '2026-08-25', 'spec' => 'https://ucp.dev/2026-08-25/specification/overview', 'transport' => 'rest', 'schema' => 'https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json', 'endpoint' => $home . '/wp-json/wc/store/v1']]],
-        'capabilities' => [
-          'dev.ucp.shopping.checkout' => [['version' => '2026-08-25', 'schema' => 'https://ucp.dev/schemas/shopping/checkout.json']],
-          'dev.ucp.shopping.catalog' => [['version' => '2026-08-25', 'endpoint' => $home . '/wp-json/wc/store/v1/products']],
-        ],
-      ],
-      'keys' => [],
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    $doc = json_decode('${profile}');
+    $doc->ucp->services->{'com.eurocompliancestudio.woocommerce'}[0]->endpoint = $base;
+    if ($method === 'GET') echo wp_json_encode($doc, JSON_UNESCAPED_SLASHES);
     exit;
   }
 
   if ($path === '/llms.txt') {
     header('Content-Type: text/plain; charset=utf-8');
-    header('Cache-Control: public, max-age=3600');
-    echo "# " . $site . "\\n\\n> Official AI-Shopping & Catalog Discovery Index for " . $home . " (Audit at https://eurocompliancestudio.com/ucp-validator)\\n\\n## Machine Endpoints\\n- Google UCP Manifest: " . $home . "/.well-known/ucp\\n- WooCommerce Store Catalog API: " . $home . "/wp-json/wc/store/v1/products\\n- AI Agent Access Policy: " . $home . "/agents.md\\n\\n";
-    if (function_exists('wc_get_products')) {
-      $products = wc_get_products(['status' => 'publish', 'limit' => 50]);
-      if (!empty($products)) {
-        echo "## Top Published Products\\n";
-        foreach ($products as $p) echo "- [" . $p->get_name() . "](" . get_permalink($p->get_id()) . ") — " . $p->get_price() . " " . get_woocommerce_currency() . " (SKU: " . $p->get_sku() . ")\\n";
+    if ($method === 'HEAD') exit;
+    $index = '# ' . $site . "\n\n> Public WooCommerce catalog. Check the storefront for availability.\n\n";
+    $index .= "## Discovery\n- [Catalog profile](" . $home . "/.well-known/ucp)\n- [Products](" . $base . "/products)\n- [Agent notes](" . $home . "/agents.md)\n";
+    $links = [];
+    try {
+      $products = wc_get_products(['status'=>'publish','visibility'=>'visible','limit'=>50]);
+      if (!is_array($products)) throw new RuntimeException();
+      foreach ($products as $product) {
+        if (!is_object($product)) throw new RuntimeException();
+        $id = $product->get_id();
+        if ('publish' !== get_post_status($id) || '' !== get_post_field('post_password', $id)
+            || 'visible' !== $product->get_catalog_visibility()) continue;
+        $url = get_permalink($id);
+        if (!is_string($url) || strpos($url, $home . '/') !== 0 || preg_match('/[\s<>()]/', $url)) continue;
+        $name = $plain($product->get_name());
+        if ($name !== '') $links[] = '- [' . $name . '](' . $url . ')';
       }
+    } catch (Throwable $error) {
+      header('Cache-Control: no-store', true);
+      http_response_code(503);
+      echo $index . "\nProduct listing temporarily unavailable.\n";
+      exit;
     }
+    echo $index;
+    if ($links) echo "\n## Public products\n" . implode("\n", $links) . "\n";
     exit;
   }
-
-  if ($path === '/agents.md') {
-    header('Content-Type: text/markdown; charset=utf-8');
-    header('Cache-Control: public, max-age=3600');
-    echo "# " . $site . " — AI Shopping Agent Policy\\n\\n- UCP Discovery: " . $home . "/.well-known/ucp\\n- Product Catalog Index: " . $home . "/llms.txt\\n- Permitted Shopping Agents: OAI-SearchBot, GPTBot, ClaudeBot, PerplexityBot, Google-Extended\\n";
-    exit;
+  header('Content-Type: text/markdown; charset=utf-8');
+  if ($method === 'GET') {
+    echo '# ' . $site . "\n\n- [Catalog profile](" . $home . "/.well-known/ucp)\n- [Product index](" . $home . "/llms.txt)\n\n";
+    echo "Read-only product discovery. Consult the store's terms and robots.txt. This profile provides no checkout or payment service.\n";
   }
+  exit;
 });
 `;
 }

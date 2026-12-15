@@ -7,6 +7,7 @@ import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { PSEO_PAGES } from './pseo_catalog.js';
 import { IC, renderPage } from './ssr_kit.js';
 import { GAP_TOOLS } from './tool_catalog.js';
+import { incompleteReport, incompleteUcp, incompleteEu } from './incomplete.js';
 import { benchmarkFacts } from './leaderboard_html.js';
 import { BENCHMARK_BY_DOMAIN, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './ucp_top100_data.js';
 import { BASE_HEADERS, checkNotModified, escHtml, fnv1aEtag, memoSet } from './utils.js';
@@ -136,11 +137,11 @@ export async function compareTwoDomainsUcp(rawA, rawB) {
 
   const [resA, resB] = await Promise.all([auditUcpAndAgenticCommerce(`https://${domA}`), auditUcpAndAgenticCommerce(`https://${domB}`)]);
   if (resA.blocked_ssrf || resB.blocked_ssrf) return { error: 'Private, loopback, or forbidden domain blocked by SSRF guard.', status: 400 };
-  if (resA.partial || resB.partial) {
+  if (incompleteUcp(resA) || incompleteUcp(resB)) {
     return {status:200, compared_at_utc:new Date().toISOString(), partial:true, winner:null, score_margin:null,
       summary:'Some sources were unavailable. Retry to compare these stores.', domain_a:resA, domain_b:resB};
   }
-  const scoreA = Number(resA.agentic_commerce_score || 0), scoreB = Number(resB.agentic_commerce_score || 0);
+  const scoreA = resA.agentic_commerce_score, scoreB = resB.agentic_commerce_score;
   const winner = scoreA > scoreB ? domA : scoreB > scoreA ? domB : 'tie';
   const margin = Math.abs(scoreA - scoreB);
   const data = {
@@ -171,6 +172,7 @@ export function renderCompareOgSvg(domA, domB, scoreAOpt = null, scoreBOpt = nul
 
 export function renderCompareHtml(origin, cmp, slug = '') {
   const a = cmp.domain_a, b = cmp.domain_b, domA = a.domain, domB = b.domain, sA = a.agentic_commerce_score, sB = b.agentic_commerce_score;
+  if (cmp.partial || incompleteUcp(a) || incompleteUcp(b)) return incompleteReport(origin,[a,b],false,slug);
   const canonical = slug ? `${origin}/compare/${encodeURIComponent(slug)}` : `${origin}/compare?a=${encodeURIComponent(domA)}&b=${encodeURIComponent(domB)}`;
   const ogImg = slug ? `${origin}/og/compare-${encodeURIComponent(slug)}.svg` : `${origin}/og/vs.svg?a=${encodeURIComponent(domA)}&b=${encodeURIComponent(domB)}&sa=${sA}&sb=${sB}`;
   const title = `${domA} (${sA}/100) vs ${domB} (${sB}/100) — Google UCP, A2A & /llms.txt Comparison | EuroCompliance Studio`;
@@ -185,20 +187,22 @@ export function renderCompareHtml(origin, cmp, slug = '') {
   const bodyHtml = `<nav class="crumb" aria-label="Breadcrumb"><a href="/">Studio</a><span>/</span><a href="/compare">Compare</a><span>/</span><span>${escHtml(domA)} vs ${escHtml(domB)}</span></nav>
 <section class="spec-hd"><div class="kicker"><span class="dot"></span><span>Storefront discovery</span></div>
 <h1>${escHtml(domA)} vs ${escHtml(domB)} — Google UCP &amp; AI-Search</h1><p class="sub">${escHtml(cmp.summary)}</p></section>
-<div class="vs-grid"><div class="side ${cmp.winner === domA ? 'win' : ''}"><span class="st ${cmp.winner === domA ? 'g' : 'w'}">${cmp.winner === domA ? 'Leader' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domA)}</h2><div class="sc" style="color:${col(sA)}">${sA}/100</div><a class="btn" href="/audit/${encodeURIComponent(domA)}">Full Audit Report →</a></div><div class="vs-sep">VS</div><div class="side ${cmp.winner === domB ? 'win' : ''}"><span class="st ${cmp.winner === domB ? 'g' : 'w'}">${cmp.winner === domB ? 'Leader' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domB)}</h2><div class="sc" style="color:${col(sB)}">${sB}/100</div><a class="btn" href="/audit/${encodeURIComponent(domB)}">Full Audit Report →</a></div></div>
+<div class="vs-grid"><div class="side ${cmp.winner === domA ? 'win' : ''}"><span class="st ${cmp.winner === domA ? 'g' : 'w'}">${cmp.winner === domA ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domA)}</h2><div class="sc" style="color:${col(sA)}">${sA}/100</div><a class="btn" href="/audit/${encodeURIComponent(domA)}">Full Audit Report →</a></div><div class="vs-sep">VS</div><div class="side ${cmp.winner === domB ? 'win' : ''}"><span class="st ${cmp.winner === domB ? 'g' : 'w'}">${cmp.winner === domB ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domB)}</h2><div class="sc" style="color:${col(sB)}">${sB}/100</div><a class="btn" href="/audit/${encodeURIComponent(domB)}">Full Audit Report →</a></div></div>
 <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><strong>Discovery checks</strong><div class="row"><button class="pri sm" onclick="copyTxt(location.href,'Comparison link copied')">${IC.copy}Copy comparison link</button><a class="btn sm" href="${escHtml(xShare)}" target="_blank" rel="noopener">Post on X</a><a class="btn sm" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div>
 <div class="tbl-wrap"><table><thead><tr><th>2026 Agentic Signal</th><th>${escHtml(domA)}</th><th>${escHtml(domB)}</th></tr></thead><tbody>
 ${row('Google UCP (/.well-known/ucp)', st(a.ucp_valid, `Valid (${escHtml(a.ucp_version)})`, a.has_ucp_manifest ? 'Invalid' : 'Missing'), st(b.ucp_valid, `Valid (${escHtml(b.ucp_version)})`, b.has_ucp_manifest ? 'Invalid' : 'Missing'))}
 ${row('UCP Capabilities Count', escHtml(String((a.ucp_capabilities || []).length)), escHtml(String((b.ucp_capabilities || []).length)))}
 ${row('/llms.txt AI Index', st(a.has_llms_txt, 'Found', 'Missing'), st(b.has_llms_txt, 'Found', 'Missing'))}
-${row('Google A2A Agent Card', st(a.has_a2a_agent_card, 'Live', 'Missing'), st(b.has_a2a_agent_card, 'Live', 'Missing'))}
-${row('Markdown for Agents', st(a.supports_markdown_for_agents, 'Supported', 'HTML only'), st(b.supports_markdown_for_agents, 'Supported', 'HTML only'))}
-${row('AI Crawlers Blocked', a.blocked_ai_bots.length ? `<span class="st r">${escHtml(a.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">Open</span>', b.blocked_ai_bots.length ? `<span class="st r">${escHtml(b.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">Open</span>')}
+${row('Google A2A Agent Card', st(a.has_a2a_agent_card, 'Found', 'Missing'), st(b.has_a2a_agent_card, 'Found', 'Missing'))}
+${row('Markdown for Agents', st(a.supports_markdown_for_agents, 'Supported', 'Not detected'), st(b.supports_markdown_for_agents, 'Supported', 'Not detected'))}
+${row('AI Crawlers Blocked', a.blocked_ai_bots.length ? `<span class="st r">${escHtml(a.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">None detected</span>', b.blocked_ai_bots.length ? `<span class="st r">${escHtml(b.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">None detected</span>')}
 </tbody></table></div></div>
 <div class="card"><h3>Compare Any Two Public Stores Live</h3><form class="row" action="/compare" method="GET" style="margin-top:10px"><input name="a" value="${escHtml(domA)}" placeholder="your-store.com" style="flex:1;min-width:190px" aria-label="Domain A"/><span style="font:800 12px var(--f-mono);color:var(--mut)">VS</span><input name="b" value="${escHtml(domB)}" placeholder="competitor.com" style="flex:1;min-width:190px" aria-label="Domain B"/><button type="submit" class="pri">${IC.vs}Run Live Battle</button></form></div>
 <div class="card"><h3>Trending 2026 Global Brand Matchups</h3><div class="row" style="margin-top:10px">${MATCHUPS_HTML}</div></div>`;
 
-  return renderPage({ lang: 'en', origin, canonical, robots: slug ? 'index, follow' : 'noindex, follow', activeNav: 'compare', title, desc, ogImg, bodyHtml, showProCta: true });
+  return renderPage({ lang: 'en', origin, canonical, robots: slug ? 'index, follow' : 'noindex, follow', activeNav: 'compare', title, desc, ogImg, bodyHtml, showProCta: true,
+    extraCss: '.vs-grid .side h2,.spec-hd h1{overflow-wrap:anywhere}.tbl-wrap table{width:100%;table-layout:fixed}.tbl-wrap td,.tbl-wrap th,.tbl-wrap .st{white-space:normal;overflow-wrap:anywhere}.tbl-wrap .st{max-width:100%}' +
+      '@media(max-width:500px){.tbl-wrap th,.tbl-wrap td{font-size:12px;padding:10px 4px}.side .sc{font-size:36px}.side{padding-inline:10px}.tbl-wrap .st::before{display:none}}' });
 }
 
 export function renderPageMarkdown(path, origin, extra = {}) {
@@ -234,11 +238,13 @@ ${lines}
   }
   if (extra.compare) {
     const { domain_a: a, domain_b: b, summary } = extra.compare;
-    return `# ${a.domain} (${a.agentic_commerce_score}/100) vs ${b.domain} (${b.agentic_commerce_score}/100) — Google UCP & AI-Search Comparison\n\n> ${summary}\n\n| Signal | ${a.domain} | ${b.domain} |\n| :--- | :--- | :--- |\n| Score | ${a.agentic_commerce_score}/100 | ${b.agentic_commerce_score}/100 |\n| \`/.well-known/ucp\` | ${a.ucp_valid ? `VALID (${a.ucp_version})` : 'MISSING'} | ${b.ucp_valid ? `VALID (${b.ucp_version})` : 'MISSING'} |\n| \`/llms.txt\` | ${a.has_llms_txt} | ${b.has_llms_txt} |\n| A2A Agent Card | ${a.has_a2a_agent_card} | ${b.has_a2a_agent_card} |\n| Markdown for Agents | ${a.supports_markdown_for_agents} | ${b.supports_markdown_for_agents} |\n| Blocked AI Bots | ${a.blocked_ai_bots.join(', ') || 'None'} | ${b.blocked_ai_bots.join(', ') || 'None'} |\n\n- Live API: \`GET ${o}/v1/ucp-compare?a=${a.domain}&b=${b.domain}\`\n`;
+    if (extra.compare.partial || incompleteUcp(a) || incompleteUcp(b)) return incompleteReport(o,[a,b],true);
+    return `# ${a.domain} (${a.agentic_commerce_score}/100) vs ${b.domain} (${b.agentic_commerce_score}/100) — Google UCP & AI-Search Comparison\n\n> ${summary}\n\n| Signal | ${a.domain} | ${b.domain} |\n| :--- | :--- | :--- |\n| Score | ${a.agentic_commerce_score}/100 | ${b.agentic_commerce_score}/100 |\n| \`/.well-known/ucp\` | ${a.ucp_valid ? `VALID (${a.ucp_version})` : a.has_ucp_manifest ? 'INVALID' : 'MISSING'} | ${b.ucp_valid ? `VALID (${b.ucp_version})` : b.has_ucp_manifest ? 'INVALID' : 'MISSING'} |\n| \`/llms.txt\` | ${a.has_llms_txt} | ${b.has_llms_txt} |\n| A2A Agent Card | ${a.has_a2a_agent_card} | ${b.has_a2a_agent_card} |\n| Markdown for Agents | ${a.supports_markdown_for_agents} | ${b.supports_markdown_for_agents} |\n| Blocked AI Bots | ${a.blocked_ai_bots.join(', ') || 'None'} | ${b.blocked_ai_bots.join(', ') || 'None'} |\n\n- Live API: \`GET ${o}/v1/ucp-compare?a=${a.domain}&b=${b.domain}\`\n`;
   }
   if (extra.audit) {
     const { domain, ucp, eu } = extra.audit;
-    return `# ${domain} — Live Google UCP, A2A & EU Compliance Scorecard\n\n- **Google UCP & Agentic Commerce Score:** ${ucp.agentic_commerce_score}/100\n- **EU BFSG / DSGVO / DMARC Score:** ${eu.compliance_score}/100\n- **\`/.well-known/ucp\`:** ${ucp.ucp_valid ? `VALID (${ucp.ucp_version})` : 'MISSING'}\n- **\`/llms.txt\`:** ${ucp.has_llms_txt}\n- **Google A2A Agent Card:** ${ucp.has_a2a_agent_card}\n- **Markdown for Agents:** ${ucp.supports_markdown_for_agents}\n- **Blocked AI Bots:** ${(ucp.blocked_ai_bots || []).join(', ') || 'None'}\n- **Canonical Report:** ${o}/audit/${domain}\n`;
+    if (incompleteUcp(ucp) || incompleteEu(eu)) return incompleteReport(o,[ucp],true,'',eu);
+    return `# ${domain} — Live Google UCP, A2A & EU Compliance Scorecard\n\n- **Google UCP & Agentic Commerce Score:** ${ucp.agentic_commerce_score}/100\n- **EU BFSG / DSGVO / DMARC Score:** ${eu.compliance_score}/100\n- **\`/.well-known/ucp\`:** ${ucp.ucp_valid ? `VALID (${ucp.ucp_version})` : ucp.has_ucp_manifest ? 'INVALID' : 'MISSING'}\n- **\`/llms.txt\`:** ${ucp.has_llms_txt}\n- **Google A2A Agent Card:** ${ucp.has_a2a_agent_card}\n- **Markdown for Agents:** ${ucp.supports_markdown_for_agents}\n- **Blocked AI Bots:** ${(ucp.blocked_ai_bots || []).join(', ') || 'None'}\n- **Canonical Report:** ${o}/audit/${domain}\n`;
   }
   const pCfg = PSEO_PAGES[path];
   if (pCfg) {

@@ -106,10 +106,14 @@ const install = String.raw`function installChecker(api, studio) {
           (data.unavailable!==undefined && !Array.isArray(data.unavailable)) ||
           (!data.partial && data.unavailable?.length) ||
           (!data.partial && !(data.http_status>=200 && data.http_status<300 || [404,410].includes(data.http_status))) ||
-          !Number.isInteger(score) || score<0 || score>100 ||
-          !['ucp_valid','has_ucp_manifest','has_llms_txt','has_a2a_agent_card'].every(k=>typeof data[k]==='boolean') ||
+          (score===null ? !data.partial : !Number.isInteger(score) || score<0 || score>100) ||
           (data.partial && !data.unavailable?.length) ||
           (data.ucp_valid && !data.has_ucp_manifest)) throw new Error();
+      // Partial responses may have null for an explicitly unavailable probe.
+      // Older responses used false. Never interpret either as measured absence.
+      for (const [key,prop] of [['ucp','ucp_valid'],['ucp','has_ucp_manifest'],['llms.txt','has_llms_txt'],['a2a','has_a2a_agent_card']]) {
+        if (typeof data[prop]!=='boolean' && !(data[prop]===null && data.unavailable?.includes(key))) throw new Error();
+      }
       const list = make('dl');
       function signal(title,key,detected,absent='Not detected') {
         const row = make('div');
@@ -154,7 +158,8 @@ const install = String.raw`function installChecker(api, studio) {
           {credentials:'omit',referrerPolicy:'no-referrer',signal:task.signal});
         if (!res.ok) throw new Error();
         const payload = await res.json();
-        if (!Array.isArray(payload?.data) || payload.data.length!==1) throw new Error();
+        if (!Array.isArray(payload?.data) || payload.data.length!==1 ||
+            (payload.partial && !payload.data[0]?.partial)) throw new Error();
         if (task===current && !task.signal.aborted) show(payload.data?.[0],domain);
       } catch {
         if (task===current) status.textContent='Could not verify '+domain+'. Please retry.';

@@ -55,20 +55,59 @@ const sampleXml=\`<?xml version="1.0" encoding="UTF-8"?>
 </ubl:Invoice>\`;
 const sampleGeo=JSON.stringify({type:"FeatureCollection",features:[{type:"Feature",properties:{ProducerName:"Finca Santa Lucia (Coffee Lot 12)"},geometry:{type:"Polygon",coordinates:[[[-75.5612,6.2412],[-75.5612,6.2485],[-75.5521,6.2485],[-75.5521,6.2412]],[[-75.558,6.243],[-75.556,6.243],[-75.556,6.245],[-75.558,6.245],[-75.558,6.243]]]}}]},null,2);
 ${DESK_CLIENT}
-async function runSiteAudit(signal){const u=$('siteUrl').value.trim();if(!u)return;$('siteOut').innerHTML=utSkel(3);const r=await getResult('/v1/eu-site-compliance?url='+encodeURIComponent(u),{},signal);
-if(signal.aborted)return;
-const d=r.data?.[0];
-if (d?.error || d?.blocked_ssrf) throw new Error(d.error || 'Site unavailable.');lastAudit=d;if(!d){$('siteOut').textContent='Scan failed.';utToast('Live scan failed','bad');return;}const sc=Number(d.compliance_score)||0,gf=Boolean(d.dsgvo_privacy?.remote_google_fonts_detected),dm=d.email_auth?.has_dmarc;$('siteOut').innerHTML=\`<div class="kpi"><div class="k"><b class="\${sc>=85?'good':sc>=60?'warn':'err'}">\${sc}/100</b><span>\${d.partial?'Partial score':'Compliance score'}</span></div><div class="k"><b class="\${gf?'err':'good'}">\${gf?'✕ LEAK':'✓ CLEAN'}</b><span>Google Fonts DSGVO</span></div><div class="k"><b class="\${dm?'good':'warn'}">\${dm==null?'Unknown':dm?'Record found':'No record'}</b><span>DNS Email Auth</span></div></div><div class="mut" style="margin-top:6px"><b>Impressum:</b> \${esc(d.dsgvo_privacy?.has_impressum)} · <b>Accessibility Stmt:</b> \${esc(d.bfsg_accessibility?.has_accessibility_statement)} · <b>llms.txt:</b> \${esc(d.ai_search_geo?.has_llms_txt)} · <b>SPF:</b> \${esc(d.email_auth?.has_spf??'Unknown')}</div>\${(d.findings||[]).length?'<ul class="warn">'+d.findings.map(f=>'<li>'+esc(f)+'</li>').join('')+'</ul>':'<p class="good" style="margin:8px 0 0;font-weight:700">✓ No issues found in these checks.</p>'}\`;utToast('Compliance scan finished ('+sc+'/100)','ok');}
-function copyAuditMd(){if(!lastAudit){utToast('Run a compliance scan first','bad');return;}copyTxt('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+(lastAudit.findings||[]).map(f=>'- '+f).join('\\n'),'Copied Markdown audit report');}
-async function runUcpAudit(signal){const u=$('ucpUrl').value.trim();if(!u)return;$('ucpOut').innerHTML=utSkel(3);const r=await getResult('/v1/ucp-audit?url='+encodeURIComponent(u),{},signal);
-if(signal.aborted)return;
-const d=r.data?.[0];
-if (d?.error || d?.blocked_ssrf) throw new Error(d.error || 'Site unavailable.');if(d?.partial){
-  $('ucpOut').textContent='Incomplete check. Could not verify '+d.unavailable.join(', ')+'. Retry to get a score.';
-  return;
+function auditScoreReady(record,value){
+  return !record.partial && !record.unavailable?.length && Number.isInteger(value) && value>=0 && value<=100;
 }
-lastUcp=d;if(!d){$('ucpOut').textContent='UCP audit failed.';utToast('UCP audit failed','bad');return;}const sc=Number(d.agentic_commerce_score)||0;$('ucpOut').innerHTML=\`<div class="kpi"><div class="k"><b class="\${sc>=80?'good':sc>=50?'warn':'err'}">\${sc}/100</b><span>Agentic Commerce Score</span></div><div class="k"><b class="\${d.ucp_valid?'good':'warn'}">\${d.ucp_valid?'✓ VALID':(d.has_ucp_manifest?'! INVALID':'✕ MISSING')}</b><span>/.well-known/ucp</span></div><div class="k"><b class="\${d.has_llms_txt?'good':'warn'}">\${d.has_llms_txt?'✓ FOUND':'! MISSING'}</b><span>/llms.txt</span></div></div><div class="mut" style="margin-top:6px"><b>UCP Version:</b> \${esc(d.ucp_version||'—')} · <b>Transports:</b> \${esc((d.ucp_transports||[]).join(', ')||'—')} · <b>Blocked AI Bots:</b> \${esc((d.blocked_ai_bots||[]).join(', ')||'None')}</div>\${(d.issues||[]).length?'<ul class="warn">'+d.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p class="good" style="margin:8px 0 0;font-weight:700">No issues detected in this check.</p>'}<div style="margin-top:10px"><strong class="mut">Shareable Scorecard:</strong> <a href="/audit/\${encodeURIComponent(d.domain||'')}" target="_blank">\${esc(location.origin)}/audit/\${esc(d.domain||'')}</a></div><div style="margin-top:8px"><strong class="mut">Embeddable Badge Markdown:</strong><input type="text" aria-label="Badge Markdown" readonly value="\${esc(d.embed_badge_markdown||'')}" onclick="this.select();copyTxt(this.value,'Copied badge Markdown')" style="margin-top:4px;font-size:11.5px;width:100%"/></div><pre style="font-size:11px;max-height:190px;margin-top:10px">\${esc(JSON.stringify(d.generated_ucp_manifest||{},null,2))}</pre>\`;utToast('UCP audit complete ('+sc+'/100)','ok');}
-function downloadUcpJson(){if(!lastUcp?.generated_ucp_manifest){utToast('Run a UCP audit first','bad');return;}dlBlob(JSON.stringify(lastUcp.generated_ucp_manifest,null,2),'application/json','ucp');}
+async function runSiteAudit(signal) {
+  const u=$('siteUrl').value.trim();
+  if(!u)return;
+  $('siteOut').innerHTML=utSkel(3);
+  const r=await getResult('/v1/eu-site-compliance?url='+encodeURIComponent(u),{},signal);
+  if(signal.aborted)return;
+  const d=r.data?.[0];
+  if(!d || d.error || d.blocked_ssrf)throw new Error(d?.error || 'Site unavailable.');
+  const sc=d.compliance_score, gf=d.dsgvo_privacy?.remote_google_fonts_detected, dm=d.email_auth?.has_dmarc;
+  const ready=!r.partial && auditScoreReady(d,sc);
+  lastAudit=ready ? d : null;
+  const label=(key,flag)=>d.unavailable?.includes(key) || flag==null ? 'Unknown' : flag ? 'Yes' : 'No';
+  const findings=(d.findings||[]).map(f=>'<li>'+esc(f)+'</li>').join('');
+  $('siteOut').innerHTML=\`<div class="kpi">
+    <div class="k"><b class="\${!ready?'warn':sc>=85?'good':sc>=60?'warn':'err'}">\${ready?sc+'/100':'Incomplete'}</b><span>\${ready?'Compliance score':'Retry to get a score'}</span></div>
+    <div class="k"><b class="\${gf==null?'warn':gf?'err':'good'}">\${gf==null?'Unknown':gf?'Detected':'Not detected'}</b><span>Remote Google Fonts</span></div>
+    <div class="k"><b class="\${dm?'good':'warn'}">\${dm==null?'Unknown':dm?'Record found':'No record'}</b><span>DMARC</span></div>
+  </div>
+  <div class="mut" style="margin-top:6px"><b>Impressum</b> \${label('imprint',d.dsgvo_privacy?.has_impressum)} · <b>Privacy</b> \${label('privacy',d.dsgvo_privacy?.has_privacy_policy)} · <b>Accessibility statement</b> \${label('accessibility',d.bfsg_accessibility?.has_accessibility_statement)} · <b>llms.txt</b> \${label('llms.txt',d.ai_search_geo?.has_llms_txt)} · <b>SPF</b> \${label('SPF',d.email_auth?.has_spf)}</div>
+  \${findings?'<ul class="warn">'+findings+'</ul>':ready?'<p class="good">No issues found in these checks.</p>':''}\`;
+
+}
+function copyAuditMd(){if(!lastAudit){utToast('Complete a compliance scan before copying the report','bad');return;}copyTxt('# EU Compliance Audit: '+lastAudit.url+'\\n- Score: **'+lastAudit.compliance_score+'/100**\\n'+(lastAudit.findings||[]).map(f=>'- '+f).join('\\n'),'Copied Markdown audit report');}
+async function runUcpAudit(signal) {
+  const u=$('ucpUrl').value.trim();
+  if(!u)return;
+  $('ucpOut').innerHTML=utSkel(3);
+  const r=await getResult('/v1/ucp-audit?url='+encodeURIComponent(u),{},signal);
+  if(signal.aborted)return;
+  const d=r.data?.[0];
+  if(!d || d.error || d.blocked_ssrf) throw new Error(d?.error || 'Site unavailable.');
+  const sc=d.agentic_commerce_score;
+  if(r.partial || !auditScoreReady(d,sc) || !Array.isArray(d.blocked_ai_bots) ||
+      [d.has_ucp_manifest,d.ucp_valid,d.has_llms_txt,d.has_a2a_agent_card,d.supports_markdown_for_agents].some(v=>typeof v!=='boolean')) {
+    const status=(key,detected)=>d.unavailable?.includes(key) || detected==null ? 'Unverified' : detected ? 'Found' : 'Not detected';
+    const manifest=status('ucp',d.has_ucp_manifest);
+    const checks=[
+      ['UCP manifest',manifest==='Found' && d.ucp_valid===false ? 'Needs review' : manifest],
+      ['llms.txt',status('llms.txt',d.has_llms_txt)],
+      ['A2A agent card',status('a2a',d.has_a2a_agent_card)],
+      ['Markdown',status('markdown',d.supports_markdown_for_agents)],
+      ['Crawler rules',d.unavailable?.includes('robots.txt') || !Array.isArray(d.blocked_ai_bots) ? 'Unverified' : d.blocked_ai_bots.length ? 'Restrictions found' : 'No restrictions detected'],
+    ];
+    $('ucpOut').innerHTML='<strong>Incomplete check. Retry to get a score.</strong><ul>'+
+      checks.map(([key,value])=>'<li>'+key+' · '+value+'</li>').join('')+'</ul>';
+    return;
+  }
+  lastUcp=d;
+  $('ucpOut').innerHTML=\`<div class="kpi"><div class="k"><b class="\${sc>=80?'good':sc>=50?'warn':'err'}">\${sc}/100</b><span>Agentic Commerce Score</span></div><div class="k"><b class="\${d.ucp_valid?'good':'warn'}">\${d.ucp_valid?'✓ VALID':(d.has_ucp_manifest?'! INVALID':'✕ MISSING')}</b><span>/.well-known/ucp</span></div><div class="k"><b class="\${d.has_llms_txt?'good':'warn'}">\${d.has_llms_txt?'✓ FOUND':'! MISSING'}</b><span>/llms.txt</span></div></div><div class="mut" style="margin-top:6px"><b>UCP Version:</b> \${esc(d.ucp_version||'—')} · <b>Transports:</b> \${esc((d.ucp_transports||[]).join(', ')||'—')} · <b>Blocked AI Bots:</b> \${esc((d.blocked_ai_bots||[]).join(', ')||'None')}</div>\${(d.issues||[]).length?'<ul class="warn">'+d.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p class="good" style="margin:8px 0 0;font-weight:700">No issues detected in this check.</p>'}<div style="margin-top:10px"><strong class="mut">Shareable Scorecard:</strong> <a href="/audit/\${encodeURIComponent(d.domain||'')}" target="_blank">\${esc(location.origin)}/audit/\${esc(d.domain||'')}</a></div><div style="margin-top:8px"><strong class="mut">Self-reported badge Markdown</strong><input type="text" aria-label="Badge Markdown" readonly value="\${esc(d.embed_badge_markdown||'')}" onclick="this.select();copyTxt(this.value,'Copied badge Markdown')" style="margin-top:4px;font-size:11.5px;width:100%"/></div><pre style="font-size:11px;max-height:190px;margin-top:10px">\${esc(JSON.stringify(d.generated_ucp_manifest||{},null,2))}</pre>\`;}
+function downloadUcpJson(){if(!lastUcp?.generated_ucp_manifest){utToast('Complete a UCP audit before downloading the manifest','bad');return;}dlBlob(JSON.stringify(lastUcp.generated_ucp_manifest,null,2),'application/json','ucp');}
 
 ${STUDIO_CONTROLS}\n${LOOKUP_CLIENT}`;
 
@@ -108,8 +147,8 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   const bodyHtml = `${heroHtml}<div class="workbench"><div class="tabs no-print" role="tablist" aria-label="Compliance workspaces">${tabsMeta.map(([n, t, ic]) => `<button id="tab-${n}" class="tab ${initialTab === n ? 'active' : ''}" role="tab" aria-label="${escHtml(t)}" aria-selected="${initialTab === n ? 'true' : 'false'}" aria-controls="p${n}" tabindex="${initialTab === n ? 0 : -1}" onclick="showTab(${n},this)">${ic}<span data-short="${brief[n-1]}">${escHtml(t)}</span></button>`).join('')}</div>
 ${documentPanel(ui,false,initialTab === 1)}
 ${documentPanel(ui,true,initialTab === 2)}
-<section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-3"${initialTab === 3 ? '' : ' hidden'}><h3>EU BFSG (EAA) · DSGVO Google Fonts · § 5 DDG Impressum · DNS DMARC/SPF · /llms.txt</h3><div class="fld" style="max-width:820px;margin-top:10px"><label for="siteUrl">Target public HTTPS website URL</label><div class="row"><input id="siteUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://your-company.de" style="flex:1;min-width:min(210px,100%)"/><button class="pri" id="siteRun">${ui.run}</button><button onclick="copyAuditMd()">${IC.copy}Copy Markdown</button></div></div><div id="siteOut" class="box">This checks selected accessibility, privacy and discovery signals. Use a public URL without personal data.</div></section>
-<section id="p4" class="panel ${initialTab === 4 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-4"${initialTab === 4 ? '' : ' hidden'}><h3>Google Universal Commerce Protocol (<code>/.well-known/ucp</code>) · <code>/llms.txt</code> · AI Bots</h3><div class="fld" style="margin-top:10px"><label for="ucpUrl">Storefront or API origin URL</label><div class="row"><input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="flex:1;min-width:min(210px,100%);max-width:440px"/><button class="pri" id="ucpRun">${ui.run}</button><button class="ok" onclick="downloadUcpJson()">${IC.dl}/.well-known/ucp</button><a class="btn" href="/ucp-leaderboard">${IC.trophy}Top-100 Leaderboard</a><a class="btn" href="/compare/allbirds-vs-amazon">${IC.vs}Compare stores</a></div></div><div id="ucpOut" class="box">Audit <code>/.well-known/ucp</code>, <code>/llms.txt</code>, Google A2A agent cards, Markdown-for-Agents, and AI crawler rules.</div>
+<section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-3"${initialTab === 3 ? '' : ' hidden'}><h3>EU BFSG (EAA) · DSGVO Google Fonts · § 5 DDG Impressum · DNS DMARC/SPF · /llms.txt</h3><div class="fld" style="max-width:820px;margin-top:10px"><label for="siteUrl">Target public HTTPS website URL</label><div class="row"><input id="siteUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://your-company.de" style="flex:1;min-width:min(210px,100%)"/><button class="pri" id="siteRun">${ui.run}</button><button onclick="copyAuditMd()">${IC.copy}Copy Markdown</button></div></div><div id="siteOut" class="box" aria-live="polite">This checks selected accessibility, privacy and discovery signals. Use a public URL without personal data.</div></section>
+<section id="p4" class="panel ${initialTab === 4 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-4"${initialTab === 4 ? '' : ' hidden'}><h3>Google Universal Commerce Protocol (<code>/.well-known/ucp</code>) · <code>/llms.txt</code> · AI Bots</h3><div class="fld" style="margin-top:10px"><label for="ucpUrl">Storefront or API origin URL</label><div class="row"><input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="flex:1;min-width:min(210px,100%);max-width:440px"/><button class="pri" id="ucpRun">${ui.run}</button><button class="ok" onclick="downloadUcpJson()">${IC.dl}/.well-known/ucp</button><a class="btn" href="/ucp-leaderboard">${IC.trophy}Top-100 Leaderboard</a><a class="btn" href="/compare/allbirds-vs-amazon">${IC.vs}Compare stores</a></div></div><div id="ucpOut" class="box" aria-live="polite">Audit <code>/.well-known/ucp</code>, <code>/llms.txt</code>, Google A2A agent cards, Markdown-for-Agents, and AI crawler rules.</div>
 <details class="lookup"${reqPath === '/llms-txt-generator' ? ' open' : ''}><summary>Create an llms.txt draft</summary>
 <label for="llmsPages">Paths from this site, one per line</label>
 <textarea id="llmsPages" placeholder="/collections&#10;/about"></textarea>
@@ -125,7 +164,7 @@ ${renderPseoFooterContent(pseo, origin, reqPath)}
   return renderPage({
     lang: c.lang, origin, canonical, title: pageTitle, desc: pageDesc, ogImg: `${origin}/og/${ogSlug}.svg`,
     hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true,
-    extraCss: STUDIO_CSS+`.hero-split .sec-preview{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;color:var(--acc);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:4px}.sec-preview:hover{color:var(--fg)}`,
+    extraCss: STUDIO_CSS+`#siteOut .kpi,#ucpOut .kpi{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}#siteOut .k b,#ucpOut .k b{font-size:17px}.hero-split .sec-preview{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;color:var(--acc);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:4px}.sec-preview:hover{color:var(--fg)}`,
     jsonLd: [
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: pseo ? pageH1 : 'EuroCompliance Studio by Ultrathink Labs', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: canonical, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, description: pageDesc },
       buildFaqJsonLdObj(pseo?.faqs),

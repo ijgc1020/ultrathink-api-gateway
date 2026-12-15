@@ -128,6 +128,33 @@ const schemas = {
       signalAvailability('robots.txt','blocked_ai_bots'), signalAvailability('a2a','has_a2a'),
     ],
   },
+  LiveUcp:{
+    ...record({
+      domain:text,url:text,partial:flag,unavailable:list(text),issues:list(text),
+      agentic_commerce_score:{type:['integer','null'],minimum:0,maximum:100},
+      has_ucp_manifest:observed('Profile detected.'),ucp_valid:observed('Local structure checks passed.'),
+      ucp_version:{type:['string','null']},ucp_signing_keys_count:{type:['integer','null'],minimum:0},
+      ucp_transports:{type:['array','null'],items:text},ucp_capabilities:{type:['array','null'],items:text},
+      has_llms_txt:observed('llms.txt detected.'),has_a2a_agent_card:observed('Agent card detected.'),
+      supports_markdown_for_agents:observed('Markdown returned.'),
+      blocked_ai_bots:{type:['array','null'],items:text},embed_badge_markdown:text,
+    },['partial','unavailable','agentic_commerce_score','has_ucp_manifest','ucp_valid','blocked_ai_bots']),
+    if:{properties:{partial:{const:true}}},
+    then:{properties:{agentic_commerce_score:{type:'null'},unavailable:{minItems:1}}},
+    else:{properties:{agentic_commerce_score:integer,unavailable:{maxItems:0}}},
+  },
+  LiveUcpReport:record({example_url:text,partial:flag,count,data:list(ref('LiveUcp'))},['count','data']),
+  UcpComparison:record({partial:flag,count,data:list(record({
+    partial:flag,domain_a:ref('LiveUcp'),domain_b:ref('LiveUcp'),
+    winner:{type:['string','null']},score_margin:nullableNumber,
+  },['domain_a','domain_b','winner','score_margin']))},['count','data']),
+  SiteChecks:record({partial:flag,count,data:list(record({
+    partial:flag,unavailable:list(text),compliance_score:nullableNumber,
+    bfsg_accessibility:record({has_accessibility_statement:observed('Accessibility statement detected.')}),
+    dsgvo_privacy:record({has_impressum:observed('Imprint detected.'),has_privacy_policy:observed('Privacy policy detected.')}),
+    ai_search_geo:record({has_llms_txt:observed('llms.txt detected.'),blocked_ai_bots:{type:['array','null'],items:text}}),
+    email_auth:record({has_dmarc:observed('DMARC detected.'),has_spf:observed('SPF detected.')}),
+  }))},['count','data']),
   UcpBenchmarkSnapshot:record(benchmarkSnapshot,Object.keys(benchmarkSnapshot)),
   UcpBenchmark:{
     ...record({
@@ -146,7 +173,8 @@ const schemas = {
   },['provider','engine','verdict','source_status','partial','chain','address','safety_score']),
   FeedResult:record({
     provider:text,engine:text,count:integer,data:list({type:'object'}),partial:flag,
-    coverage:record({checked:list(text),unavailable:list(text)}),source_issues:problems,
+    coverage:record({checked:list(text),unavailable:list(text)}),source_issues:problems,example_query:text,
+    feed:record({cache_status:text,fetched_at:{type:'string',format:'date-time'},max_age_seconds:integer}),
   },['count','data']),
   FeedError:record({error:text,code:text,upstream_status:integer,retry_after_seconds:integer,source_issues:problems,search_url:text},['error','code']),
   BaseDuty:record({
@@ -308,7 +336,7 @@ const ENDPOINTS = [
   ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [p('a', 'string', 'allbirds.com'), p('b', 'string', 'amazon.com')]],
   ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
   ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:DUTY_NUMBERS.valueUsd}, {name:'base_rate_pct',in:'query',schema:DUTY_NUMBERS.baseRatePct}, {name:'freight_usd',in:'query',schema:DUTY_NUMBERS.freightUsd}, {name:'qty',in:'query',schema:DUTY_NUMBERS.qty}, p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
-  ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate WooCommerce / Custom Store /.well-known/ucp Manifest, agents.md, WordPress PHP Router & Nginx Config', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
+  ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate a catalog discovery profile for a public WooCommerce store or an example to adapt. No checkout or payment implementation.', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
   ['/v1/gpsr-generator', 'post', 'generateEuGpsrSafetyBlock', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown', [], JSON_BODY],
   ['/v1/hts-csv-audit', 'post', 'auditSanitizeShopifyHtsCsv', 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations', [], TEXT_BODY],
   ['/v1/eudr-forest-risk', 'post', 'screenEudrDeforestationRisk', 'Live Copernicus Sentinel-2 (2020 Cutoff vs 2026) EUDR Deforestation Pre-Screen, Sovereign GPS Check & TRACES-NT DDS XML Stub', [p('commodity', 'string', 'coffee'), p('operator', 'string', 'EU Operator GmbH')], TEXT_BODY],
@@ -359,6 +387,18 @@ export function buildOpenApi(origin) {
       op.requestBody = { required: true, content: { 'application/json': { schema: documents.get(path) } } };
     } else if (requestBody) op.requestBody = requestBody;
     if (method === 'get' && !path.startsWith('/v1/x402/')) op.responses[503] = { description: 'Required source unavailable. Retry later.' };
+    if (path==='/v1/ucp-audit') {
+      op.description='Live structure and discovery checks. Omitting url requests the EuroCompliance Studio example and sets example_url. Inspect partial and unavailable. An incomplete audit has a null score. A missing file and an unavailable source are separate states. A generated profile is a template.';
+      op.responses[200]=response('Live UCP signals and availability.','LiveUcpReport');
+    }
+    if (path==='/v1/ucp-compare') {
+      op.description='No winner or margin is assigned when either side is incomplete.';
+      op.responses[200]=response('Two site reports with a conditional winner and margin.','UcpComparison');
+    }
+    if (path==='/v1/eu-site-compliance') {
+      op.description='Check partial and unavailable before using a score. Missing observations are null. Scores covering only completed checks are provisional.';
+      op.responses[200]=response('EU site discovery and coverage.','SiteChecks');
+    }
     if (path==='/v1/ucp-leaderboard') {
       op.description = 'Read data[0].measured_at_utc for the snapshot time and data[0].rows for all 100 brands. Check coverage before interpreting detection percentages. Missing checks are unknown. Only complete rows contribute to avg_score.';
       op.responses[200] = response('One dated snapshot with check coverage and nullable measurements.','UcpBenchmark');
@@ -374,6 +414,10 @@ export function buildOpenApi(origin) {
       op.responses[503]=response('Source unavailable. Follow the guidance for each affected input.','FeedError',{
         'Retry-After':{description:'Wait at least this many seconds when supplied.',schema:integer},
       });
+    }
+    if (path==='/v1/google-news') {
+      op.description+=' Use q in REST. Separate searches with commas or repeat q. Supply other fields once. Up to 50 articles can be returned.';
+      op.parameters=parameters.map(p=>p.name==='limit' ? {...p,schema:{...p.schema,minimum:1,maximum:100}} : p);
     }
     if (path==='/v1/eu-kyb-registry') {
       op.description='Use q for a company search (registry default FR). For VIES, supply an issuer-prefixed VAT number or both vat_country and vat_number. Validation alone cannot establish a company identity. Supply each field once.';

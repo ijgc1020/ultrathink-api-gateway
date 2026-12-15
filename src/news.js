@@ -18,6 +18,7 @@ export function sourceIssue(source, index, response) {
   const {status, headers, blocked_ssrf} = response;
   const detail = {source, source_index:index, upstream_status:blocked_ssrf ? 0 : status};
   const issue = (reason, guidance) => ({...detail, reason, guidance});
+  if (response.timedOut) return issue('timeout', 'The source exceeded the request deadline. Retry later.');
   if (blocked_ssrf) return issue('blocked_url', 'Use the public publication homepage without credentials.');
   if ([401,403,451].includes(status) || headers?.get('cf-mitigated') === 'challenge') {
     return issue('access_restricted', 'The source restricted access. Stop automatic retries.');
@@ -70,6 +71,32 @@ function article(item) {
   };
 }
 
+// Check the identity and shape before promoting a regional snapshot to L1.
+export function validNewsWindow(hit, query, ttl) {
+  const age = Date.now() - Date.parse(hit.fetched);
+  if (!(age>=0 && age<Math.min(ttl,180)*1000) || hit.sourceIssues || !Array.isArray(hit.rows) ||
+      !hit.rows.length || hit.rows.length>50) return false;
+  const seen = new Set();
+  for (const row of hit.rows) {
+    if (row?.query!==query || row.error || row.partial || seen.has(row.google_news_url) ||
+        ['title','google_news_url','source_name','source_url','published_utc'].some(k=>typeof row[k]!=='string')) return false;
+    article({title:row.title.trim(), link:row.google_news_url, pubDate:row.published_utc,
+      source:row.source_name, sourceUrl:row.source_url});
+    seen.add(row.google_news_url);
+  }
+  return true;
+}
+
+// Only direct feed metadata can assert completion. A story about an
+// outage, embedded markup or a publisher title is not a status signal.
+const stateField = /^(?:status|ok|success|complete|partial|incomplete|truncated|errors?|fault|failed)$/i;
+function checkState(key, raw) {
+  const value = raw.trim();
+  const good = /^status$/i.test(key) ? /^(?:ok|success|complete|200)$/i :
+    /^(?:ok|success|complete)$/i.test(key) ? /^(?:true|1)$/i : /^(?:false|0)$/i;
+  if (!good.test(value)) malformed();
+}
+
 /** Validate all items, including records beyond the requested output limit. */
 export function readNewsItems(xml, limit) {
   return readFeed(xml,limit);
@@ -97,7 +124,8 @@ function readFeed(xml, limit, podcast = null, capped = false) {
   const close = name => {
     const frame = stack.pop();
     if (!frame || frame.name !== name) malformed();
-    if (frame.field) frame.field[name] = frame.text.trim();
+    if (frame.state) checkState(name,frame.text);
+    else if (frame.field) frame.field[name] = frame.text.trim();
     if (!podcast && name === 'item') {
       const row = article(item);
       if (rows.length < limit && !seen.has(row.link)) { rows.push(row); seen.add(row.link); }
@@ -116,11 +144,11 @@ function readFeed(xml, limit, podcast = null, capped = false) {
     if (!name) {
       const cdata = raw.startsWith('<![CDATA[');
       const text = cdata ? raw.slice(9, -3) : xmlText(raw);
-      if (parent?.field) parent.text += text;
+      if (parent?.field || parent?.state) parent.text += text;
       else if ((!parent || ['rss','channel','item'].includes(parent.name)) && text.trim()) malformed();
       continue;
     }
-    if (parent?.field || stack.length >= 32) malformed();
+    if (parent?.field || parent?.state || stack.length >= 32) malformed();
     const attrs = Object.create(null);
     attr.lastIndex = cursor;
     for (let a; (a = attr.exec(xml));) {
@@ -153,8 +181,14 @@ function readFeed(xml, limit, podcast = null, capped = false) {
       if (channel || parent?.name !== 'rss') malformed();
       channel = true;
     }
-    if (/^(error|errors|fault|partial|incomplete|truncated)$/i.test(name)) malformed();
+    if (/^(?:[\w.-]+:)?(?:errors?|fault|partial|incomplete|truncated)$/i.test(name)) malformed();
     const header = parent?.name==='channel' || (parent?.name==='feed' && stack.length===1);
+    if (!podcast) {
+      if (/^(?:[\w.-]+:)?(?:entry|feed)$/i.test(name)) malformed();
+      if (name==='rss' || name==='channel' || name==='item') {
+        for (const key in attrs) if (stateField.test(key)) checkState(key,attrs[key]);
+      }
+    }
     if (name==='item' && parent?.name!=='channel') malformed();
     if (podcast && capped && header && (name==='item' || name==='entry')) return;
     if (!podcast && name==='item') item=Object.create(null);
@@ -166,7 +200,8 @@ function readFeed(xml, limit, podcast = null, capped = false) {
     }
     if (field && name in field) malformed();
     if (field && name === 'source' && attrs.url !== undefined) item.sourceUrl = attrs.url.trim();
-    stack.push({ name, field, text: '' });
+    const state = !podcast && (header || parent?.name==='item') && stateField.test(name);
+    stack.push({ name, field, state, text: '' });
     if (finish[1]) close(name);
   }
   if (!root || !channel || stack.length) malformed();

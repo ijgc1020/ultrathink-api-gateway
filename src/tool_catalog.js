@@ -177,14 +177,108 @@ async function validateExtracted(){const xml=$('xmlBox').value.trim();if(!xml)re
 function dlXml(){if(lastXml)dlBlob(lastXml,'application/xml','extracted_einvoice.xml');else utToast('Extract XML first','bad');}function dlDatev(){if(lastDatev)dlBlob(lastDatev,'text/csv','invoice-review.csv');else utToast('Validate XML first','bad');}`,
   }],
   ['/woocommerce-ucp-generator', {
-    path: '/woocommerce-ucp-generator', lang: 'en', cat: 'UCP', hub: 'WooCommerce UCP Plugin', kw: 'woocommerce wordpress plugin ucp agents.md',
-    nav: [['/ucp-validator', 'UCP Validator'], ['/ucp-leaderboard', 'Top-100 Leaderboard']],
-    title: 'Free WooCommerce & Custom Store Google UCP (/.well-known/ucp) Generator | EuroCompliance Studio',
-    desc: 'Generate a 2026-08-25 /.well-known/ucp manifest, agents.md, robots.txt AI-bot config, WordPress PHP plugin & Nginx config for WooCommerce, Magento, and custom stores.',
-    h1: 'WooCommerce &amp; Custom Store Google UCP (<code>/.well-known/ucp</code>) Pack',
-    sub: 'Generate your ready-to-deploy <strong><code>/.well-known/ucp</code></strong> JSON, <strong><code>agents.md</code></strong>, <strong>WordPress PHP plugin</strong>, and <strong>Nginx config</strong> in one click.',
-    body: `<div class="card"><div class="fgrid">${fld('uIn', 'Store Origin URL', '<input id="uIn" value="https://your-woo-store.com"/>')}${fld('nIn', 'Store Brand Name', '<input id="nIn" value="My Independent Store"/>')}${fld('pIn', 'Storefront Stack', '<select id="pIn"><option value="woocommerce">WooCommerce / WordPress</option><option value="nextjs">Next.js / Headless</option><option value="magento">Magento / Adobe Commerce</option><option value="custom">Custom / Nginx</option></select>')}</div><div class="row"><button class="pri" data-operation onclick="runTool(this,genUcp)">Generate Full UCP Pack</button><a class="btn ok" href="/downloads/ultrathink-google-ucp-geo.php" download="ultrathink-google-ucp-geo.php">${IC.dl}Download WordPress Plugin (.php)</a></div><pre id="out">Click "Generate Full UCP Pack"…</pre></div>`,
-    script: `const $=id=>document.getElementById(id);async function genUcp(){const qs=new URLSearchParams({url:$('uIn').value,name:$('nIn').value,platform:$('pIn').value});const r=await toolRequest('/v1/woo-ucp-pack?'+qs);const j=await r.json();const d=j?.data?.[0];if(!d){$('out').textContent=JSON.stringify(j,null,2);return;}$('out').textContent='=== 1. /.well-known/ucp ===\\n'+JSON.stringify(d.ucp_manifest,null,2)+'\\n\\n=== 2. WORDPRESS functions.php ===\\n'+d.wordpress_functions_php+'\\n=== 3. NGINX CONFIG ===\\n'+d.nginx_location_block+'\\n=== 4. agents.md ===\\n'+d.agents_md+'\\n=== 5. robots.txt ===\\n'+d.robots_txt_snippet;utToast('Generated WooCommerce UCP pack','ok');}`,
+    path: '/woocommerce-ucp-generator', lang: 'en', cat: 'UCP', hub: 'WooCommerce UCP Plugin', kw: 'woocommerce wordpress plugin ucp product catalog discovery store api agents.md nextjs custom magento',
+    nav: [['/ucp-validator', 'UCP Validator'], ['/ucp-leaderboard', 'UCP Leaderboard']],
+    title: 'WooCommerce & custom UCP profile templates | EuroCompliance Studio',
+    desc: 'Create a catalog-only UCP profile template for the public WooCommerce Store API. Review the JSON, WordPress plugin and server configuration before publishing.',
+    h1: 'WooCommerce &amp; custom UCP profiles',
+    sub: 'Point assistants to your <strong>public WooCommerce Store API</strong> or adapt a merchant example for another platform. These templates do not provide checkout, fulfillment or request signing.',
+    body: `<div class="spec-split">
+<form id="wooForm" class="card" action="/v1/woo-ucp-pack" method="get">
+  <h3>Store details</h3>
+  ${fld('pIn','Store platform','<select id="pIn" name="platform" style="margin-bottom:14px"><option value="woocommerce">WooCommerce / WordPress</option><option value="nextjs">Next.js / Headless</option><option value="magento">Magento / Adobe Commerce</option><option value="custom">Custom / Nginx</option></select>')}
+  ${fld('uIn', 'Public HTTPS origin', '<input id="uIn" name="url" type="url" placeholder="https://shop.example.com" required maxlength="253" aria-describedby="wooUrlHint" autocapitalize="off" spellcheck="false"/>')}
+  <p class="mut" id="wooUrlHint" style="margin:5px 0 14px">Use the store homepage without a path, credentials or query string.</p>
+  ${fld('nIn', 'Public store name', '<input id="nIn" name="name" placeholder="Example Store" required maxlength="120"/>')}
+  <div class="row" style="margin-top:16px">
+    <button class="pri" id="wooRun" data-operation type="submit">Generate template</button>
+    <a class="btn" id="wooPlugin" href="/downloads/ultrathink-google-ucp-geo.php" download="ultrathink-google-ucp-geo.php">${IC.dl}WordPress plugin (.php)</a>
+  </div>
+  <div class="box">
+    <div id="wooScope">
+      <h3>What the plugin publishes</h3>
+      <p style="font-size:14px;margin:0">The plugin links to your public products API and lists up to 50 visible products in <code>llms.txt</code>. Check product visibility and prices before installation. No API key or tracking script is required.</p>
+    </div>
+    <div id="merchantScope" hidden>
+      <h3>Merchant example</h3>
+      <p style="font-size:14px;margin:0">Use this example only with a UCP-compatible service. Remove unsupported capabilities and test each endpoint before publishing.</p>
+    </div>
+    <p class="mut" style="margin-bottom:0">Only enter public details. This service receives the store origin, name and platform. It makes no changes to your store.</p>
+  </div>
+</form>
+<section class="card" aria-labelledby="wooTitle">
+  <h3 id="wooTitle">Catalog profile</h3>
+  <p id="out" role="status" style="margin:0 0 14px;overflow-wrap:anywhere">Generate a template to review the JSON and installation files.</p>
+  <div class="row">
+    <button type="button" class="sm" id="wooCopy" data-output disabled>${IC.copy}Copy JSON</button>
+    <button type="button" class="sm" id="wooDownload" data-output disabled>${IC.dl}Download JSON</button>
+  </div>
+  <div id="wooFiles" hidden style="overflow-wrap:anywhere">
+    <p id="wooNote" style="font-size:14px"></p>
+    <p id="catalogPath" class="mut"></p>
+    <pre id="wooJson" tabindex="0" aria-label="Profile JSON" style="max-height:300px"></pre>
+    <h3 style="margin-top:18px">Installation files</h3>
+    <p style="font-size:14px;margin:0 0 12px">Choose one way to serve <code>/.well-known/ucp</code>. For a manual setup, save the reviewed JSON as <code>.well-known/ucp.json</code> and check the server path.</p>
+    ${[['wordpress_functions_php','WordPress router'],['nginx_location_block','Nginx location'],['agents_md','agents.md'],['robots_txt_snippet','robots.txt snippet']].map(([id,name])=>
+      `<details style="border-top:1px solid var(--line)"><summary style="padding:12px 0;cursor:pointer">${name}</summary><pre tabindex="0" aria-label="${name}" id="${id}" style="margin:0 0 12px;max-height:255px"></pre></details>`).join('')}
+  </div>
+</section></div>`,
+    script: String.raw`const $=id=>document.getElementById(id);
+const sections=['wordpress_functions_php','nginx_location_block','agents_md','robots_txt_snippet'];
+function clearWoo(){
+  const woo=$('pIn').value==='woocommerce';
+  $('wooTitle').textContent=woo?'Catalog profile':'Merchant profile example';
+  $('wooPlugin').hidden=$('wooScope').hidden=!woo;
+  $('merchantScope').hidden=woo;
+  $('wordpress_functions_php').closest('details').hidden=!woo;
+  $('catalogPath').textContent='';
+  $('wooFiles').hidden=true;
+  for (const id of ['wooJson','wooNote',...sections]) $(id).textContent='';
+  document.querySelectorAll('#wooFiles details').forEach(el=>el.open=false);
+}
+async function genUcp(){
+  clearWoo();
+  $('out').textContent='Preparing the profile…';
+  const url=$('uIn').value.trim(), name=$('nIn').value.trim();
+  if (!/^https:\/\/[^\/\\?#@\s]+\/?$/i.test(url)) throw new Error('Enter only an HTTPS origin, such as https://shop.example.com.');
+  if (!name) throw new Error('Enter the public store name.');
+  const platform=$('pIn').value, woo=platform==='woocommerce';
+  const qs=new URLSearchParams({url,name,platform});
+  const response=await toolRequest('/v1/woo-ucp-pack?'+qs,{cache:'no-store'});
+  const d=(await response.json()).data[0];
+  const profile=d.ucp_manifest;
+  const catalog=profile?.ucp?.services?.['com.eurocompliancestudio.woocommerce']?.[0];
+  const capabilities=profile?.ucp?.capabilities;
+  if (d.profile_scope!==(woo?'woocommerce_catalog':'merchant_example') || d.platform!==platform ||
+      d.store_url!==new URL(url).origin || !profile?.ucp?.services || !d.installation_note ||
+      sections.some(k=>typeof d[k]!=='string') ||
+      (woo && (catalog?.endpoint!==d.store_url+'/wp-json/wc/store/v1' ||
+        !capabilities?.['com.eurocompliancestudio.woocommerce.catalog']?.length ||
+        Object.keys(capabilities).some(k=>k.startsWith('dev.ucp.shopping.'))))) {
+    throw new Error('No matching template was available. Try again later.');
+  }
+  if(woo) $('catalogPath').textContent='Public products · '+d.store_url+'/wp-json/wc/store/v1/products';
+  $('wooJson').textContent=JSON.stringify(profile,null,2);
+  $('wooNote').textContent=d.installation_note;
+  for (const id of sections) $(id).textContent=d[id];
+  $('wooFiles').hidden=false;
+  $('out').textContent='Review the draft for '+d.store_url+' before installing.';
+}
+$('wooForm').addEventListener('input',clearWoo);
+window.addEventListener('pageshow',event=>{if(event.persisted) resetTask();clearWoo();});
+$('wooForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  const start=window.scrollY;
+  const current=runTool($('wooRun'),genUcp);
+  const task=toolTask;
+  current.then(()=>{
+    const out=$('out');
+    if (task && !task.controller.signal.aborted && !toolTask && Math.abs(start-window.scrollY)<12 &&
+        out.getBoundingClientRect().top>innerHeight-110) out.scrollIntoView({block:'center'});
+  });
+});
+$('wooCopy').onclick=()=>copyTxt($('wooJson').textContent,'Copied profile JSON');
+$('wooDownload').onclick=()=>dlBlob($('wooJson').textContent,'application/json','ucp.json');`,
   }],
   ['/eu-gpsr-safety-generator', {
     path: '/eu-gpsr-safety-generator', lang: 'en', cat: 'EU', hub: 'EU GPSR Safety Block', kw: 'gpsr shopify liquid safety responsible person eu',

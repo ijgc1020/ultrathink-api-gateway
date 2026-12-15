@@ -1,4 +1,5 @@
 /** Dated Google UCP and crawler observations, reports and Atom feed. */
+import { incompleteReport, incompleteUcp, incompleteEu } from './incomplete.js';
 import { PSEO_PAGES } from './pseo_catalog.js';
 import { CLIENT_UTIL_JS, IC, renderPage } from './ssr_kit.js';
 import { GAP_TOOLS } from './tool_catalog.js';
@@ -234,26 +235,35 @@ export function renderUcpLeaderboardHtml(origin) {
 
 
 export function renderPublicAuditReportHtml(origin, domain, ucp, eu) {
+  if (incompleteUcp(ucp) || incompleteEu(eu)) return incompleteReport(origin,[ucp],false,'',eu);
   const safeDom = escHtml(domain);
-  const ucpScore = Number(ucp?.agentic_commerce_score || 0), euScore = Number(eu?.compliance_score || 0);
+  const ucpScore = ucp.agentic_commerce_score, euScore = eu.compliance_score;
   const reportUrl = `${origin}/audit/${encodeURIComponent(domain)}`;
   const badgeMd = `[![${domain} AI & UCP Score ${ucpScore}/100](${origin}/badge/ucp?domain=${encodeURIComponent(domain)}&score=${ucpScore})](${reportUrl})`;
-  const xShare = `https://twitter.com/intent/tweet?text=${encodeURIComponent(`${domain} scored ${ucpScore}/100 on Google UCP & AI-Search GEO (${euScore}/100 EU Compliance). Live scorecard:`)}&url=${encodeURIComponent(reportUrl)}`;
+  const xShare = `https://twitter.com/intent/tweet?text=${encodeURIComponent(`${domain} scored ${ucpScore}/100 on Google UCP & AI-Search GEO (${euScore}/100 EU Compliance). Storefront report`)}&url=${encodeURIComponent(reportUrl)}`;
   const liShare = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(reportUrl)}`;
   const issues = [...(ucp?.issues || []), ...(eu?.findings || [])];
+  const profile = ucp.generated_ucp_manifest;
+  const example = !!profile?.ucp?.services?.['dev.ucp.shopping'];
+  const profileNote = example
+    ? 'This example assumes a UCP-compatible merchant service. Keep only capabilities your store implements and test each endpoint before publishing.'
+    : 'This profile describes the services this site advertises. The audit checks the profile structure only.';
   const color = (s) => (s >= 80 ? 'var(--ok)' : s >= 50 ? 'var(--warn)' : 'var(--bad)');
   const bodyHtml = `<nav class="crumb" aria-label="Breadcrumb"><a href="/">Studio</a><span>/</span><a href="/ucp-leaderboard">Leaderboard</a><span>/</span><span>${safeDom}</span></nav>
-<section class="masthead"><div class="kicker"><span class="dot"></span><span>Live Edge Audit Scorecard</span></div><h1>${safeDom} — Agentic Commerce &amp; EU Compliance</h1>
-<p class="sub">Real-time stateless audit checking Google UCP (<code>/.well-known/ucp</code>), <code>/llms.txt</code>, AI crawler rules, EU BFSG accessibility, DSGVO Google Fonts, and DNS DMARC/SPF.</p></section>
+<section class="masthead"><div class="kicker"><span class="dot"></span><span>Storefront audit</span></div><h1 style="overflow-wrap:anywhere">${safeDom} — Agentic Commerce &amp; EU Compliance</h1>
+<p class="sub">This report covers Google UCP (<code>/.well-known/ucp</code>), <code>/llms.txt</code>, AI crawler rules, EU BFSG accessibility, DSGVO Google Fonts, and DNS DMARC/SPF.</p></section>
 <div class="metric-strip"><div class="metric-item"><b style="color:${color(ucpScore)}">${ucpScore}/100</b><span>Google UCP &amp; GEO</span></div><div class="metric-item"><b style="color:${color(euScore)}">${euScore}/100</b><span>EU BFSG / DSGVO</span></div><div class="metric-item"><b style="color:${ucp?.ucp_valid ? 'var(--ok)' : 'var(--warn)'}">${ucp?.ucp_valid ? 'VALID' : ucp?.has_ucp_manifest ? 'INVALID' : 'MISSING'}</b><span>/.well-known/ucp</span></div><div class="metric-item"><b style="color:${ucp?.has_llms_txt ? 'var(--ok)' : 'var(--warn)'}">${ucp?.has_llms_txt ? 'FOUND' : 'MISSING'}</b><span>/llms.txt</span></div></div>
-<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><strong>Share Scorecard or Embed Live Badge</strong><div class="row"><button class="pri" onclick="copyTxt(location.href,'Copied scorecard permalink')">${IC.copy}Copy Permalink</button><a class="btn" href="/compare?a=${encodeURIComponent(domain)}&amp;b=amazon.com">${IC.vs}Battle vs Amazon</a><a class="btn" href="${escHtml(xShare)}" target="_blank" rel="noopener">Share on X</a><a class="btn" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div><div class="row"><img src="${escHtml(origin)}/badge/ucp?domain=${encodeURIComponent(domain)}&amp;score=${ucpScore}" alt="${safeDom} UCP Badge" width="192" height="22"/><input type="text" readonly value="${escHtml(badgeMd)}" onclick="this.select();copyTxt(this.value,'Copied badge Markdown')" style="flex:1;min-width:250px;font-size:11.5px" aria-label="Badge Markdown"/></div></div>
+<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><strong>Share the report or a self-reported badge</strong><div class="row"><button class="pri" onclick="copyTxt(location.href,'Copied scorecard permalink')">${IC.copy}Copy Permalink</button><a class="btn" href="/compare?a=${encodeURIComponent(domain)}&amp;b=amazon.com">${IC.vs}Battle vs Amazon</a><a class="btn" href="${escHtml(xShare)}" target="_blank" rel="noopener">Share on X</a><a class="btn" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div><div class="row"><img src="${escHtml(origin)}/badge/ucp?domain=${encodeURIComponent(domain)}&amp;score=${ucpScore}" alt="${safeDom} UCP Badge" style="max-width:100%;height:auto"/><input type="text" readonly value="${escHtml(badgeMd)}" onclick="this.select();copyTxt(this.value,'Copied badge Markdown')" style="flex:1 1 250px;min-width:0;font-size:12px" aria-label="Badge Markdown"/></div></div>
 <div class="card"><h3>Findings &amp; Actionable Fixes (${issues.length})</h3>${issues.length ? `<ul class="warn">${issues.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>` : '<p class="good" style="font-weight:700">✓ Zero automated Google UCP, GEO, or EU compliance issues detected.</p>'}</div>
-<div class="card"><h3>Ready-to-Deploy <code>/.well-known/ucp</code> Starter Manifest for ${safeDom}</h3><pre>${escHtml(JSON.stringify(ucp?.generated_ucp_manifest || {}, null, 2))}</pre></div>`;
+<div class="card" style="overflow-wrap:anywhere"><h3>${example?'UCP profile template':'UCP service profile'} for ${safeDom}</h3>
+<p>${profileNote} A profile does not provide checkout, fulfillment or request signing.</p>
+<details><summary style="cursor:pointer;padding:12px 0">Review <code>/.well-known/ucp</code> JSON</summary><pre tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere">${escHtml(JSON.stringify(profile || {}, null, 2))}</pre></details>
+<a class="btn" href="/woocommerce-ucp-generator" style="margin-top:12px">WooCommerce catalog template</a></div>`;
 
   return renderPage({
     lang: 'en', origin, canonical: reportUrl, robots: 'noindex, follow', activeNav: 'leaderboard',
     title: `${domain} — Google UCP, /llms.txt & EU Compliance Scorecard (${ucpScore}/100) | EuroCompliance Studio`,
-    desc: `Live edge audit for ${domain}: Google UCP ${ucpScore}/100, EU BFSG/DSGVO/DMARC ${euScore}/100, /llms.txt & AI bot crawl analysis.`,
+    desc: `Storefront audit for ${domain}: Google UCP ${ucpScore}/100, EU BFSG/DSGVO/DMARC ${euScore}/100, /llms.txt & AI bot crawl analysis.`,
     ogImg: `${origin}/og/audit-${encodeURIComponent(domain)}.svg`, bodyHtml, showProCta: true,
   });
 }

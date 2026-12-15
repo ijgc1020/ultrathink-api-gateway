@@ -616,11 +616,11 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   }
   const u = parsed.toString(), origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   const local = renderOwnHomepage?.(u);
-  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes });
+  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200:path.endsWith('.txt') });
   const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
     local?.page || safeFetchText(u, { maxBytes: 512_000 }),
-    local?.files[0] || aux('/robots.txt', 65536),
-    local?.files[1] || aux('/llms.txt', 65536),
+    local?.files[0] || aux('/robots.txt', 524288),
+    local?.files[1] || aux('/llms.txt', 524288),
     local?.legal?.imprint || aux('/impressum'),
     local?.legal?.privacy || aux('/datenschutz'),
     local?.legal?.accessibility || aux('/barrierefreiheit'),
@@ -630,7 +630,9 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   if (page.blocked_ssrf) {
     return { url: u, domain, blocked_ssrf: true, error: page.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [page.error || 'Redirect blocked by SSRF guard'] };
   }
-  if (!page.ok || !page.text?.trim()) {
+  const partialResponse = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated')==='challenge';
+  const received = r => r.ok && r.status===200 && !partialResponse(r);
+  if (!received(page) || !page.text?.trim()) {
     return { url: u, domain, http_status: page.status, error: 'Page unavailable for analysis.', partial: true,
       compliance_score: null, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [] };
   }
@@ -648,20 +650,25 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   const hasSkipLink = /skip[- ]?to[- ]?(main|content)|zum\s+hauptinhalt/i.test(html);
   const hasGoogleFontsRemote = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html);
   const preConsentTrackers = TRACKERS.filter(([, re]) => re.test(html)).map(([name]) => name);
-  const hasImpressum = (imp.ok && imp.status === 200) || /href=["'][^"']*impressum/i.test(html);
-  const hasDatenschutz = (dat.ok && dat.status === 200) || /href=["'][^"']*(datenschutz|privacy)/i.test(html);
-  const hasAccessibilityStmt = (bar.ok && bar.status === 200) || /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
-  const hasLlmsTxt = isValidLlmsTxt(llms);
-  const blockedAiBots = rob.ok ? parseBlockedAiBots(rob.text) : [];
+  const hasImpressum = (received(imp) && !!imp.text?.trim()) || /href=["'][^"']*impressum/i.test(html);
+  const hasDatenschutz = (received(dat) && !!dat.text?.trim()) || /href=["'][^"']*(datenschutz|privacy)/i.test(html);
+  const hasAccessibilityStmt = (received(bar) && !!bar.text?.trim()) || /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
+  // A challenge page or a truncated file cannot establish a negative.
+  const plain = r => received(r) && !/^text\/html\b/i.test(r.headers?.get('content-type') || '') &&
+    !/^\s*[\[{]/.test(r.text) && !/<(?:!doctype|html|head|body)\b|[\u0000\ufffd]/i.test(r.text);
+  const hasLlmsTxt = plain(llms) && isValidLlmsTxt(llms);
+  const robotsChecked = plain(rob) && (!rob.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(rob.text));
+  const blockedAiBots = robotsChecked ? parseBlockedAiBots(rob.text) : [];
   const unavailable = [];
   if (dmarc.present === null) unavailable.push('DMARC');
   if (spf.present === null) unavailable.push('SPF');
   for (const [label, response, found] of [
-    ['robots.txt', rob, false], ['llms.txt', llms, hasLlmsTxt], ['imprint', imp, hasImpressum],
+    ['robots.txt', rob, robotsChecked], ['llms.txt', llms, hasLlmsTxt], ['imprint', imp, hasImpressum],
     ['privacy', dat, hasDatenschutz], ['accessibility', bar, hasAccessibilityStmt],
   ]) {
-    if (!found && !response.ok && ![404, 410].includes(response.status)) unavailable.push(label);
+    if (!found && (partialResponse(response) || ![404, 410].includes(response.status))) unavailable.push(label);
   }
+  const observed = (label,value) => unavailable.includes(label) ? null : value;
   const findings = unavailable.map(name => name + ' could not be checked. No points deducted.');
   let score = 100;
   const rules = [
@@ -680,10 +687,10 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
 
   return {
     url: u, domain, source: local ? 'worker-render' : 'http', partial: unavailable.length > 0, unavailable, http_status: page.status, compliance_score: Math.max(0, Math.min(100, score)),
-    bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgs.length, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: hasAccessibilityStmt },
-    dsgvo_privacy: { remote_google_fonts_detected: hasGoogleFontsRemote, html_trackers_detected: preConsentTrackers, has_impressum: hasImpressum, has_privacy_policy: hasDatenschutz },
+    bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgs.length, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: observed('accessibility',hasAccessibilityStmt) },
+    dsgvo_privacy: { remote_google_fonts_detected: hasGoogleFontsRemote, html_trackers_detected: preConsentTrackers, has_impressum: observed('imprint',hasImpressum), has_privacy_policy: observed('privacy',hasDatenschutz) },
     email_auth: { has_dmarc: dmarc.present, dmarc_record: dmarc.record ?? null, has_spf: spf.present, spf_record: spf.record ?? null, resolvers: { dmarc: dmarc.provider, spf: spf.provider } },
-    ai_search_geo: { has_llms_txt: hasLlmsTxt, blocked_ai_bots: blockedAiBots },
+    ai_search_geo: { has_llms_txt: observed('llms.txt',hasLlmsTxt), blocked_ai_bots: observed('robots.txt',blockedAiBots) },
     findings,
   };
 }
