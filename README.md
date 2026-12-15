@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.0
+# Ultrathink API Gateway · 4.2.1
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -78,6 +78,10 @@ The five guides include REST and MCP examples for the [Decision Desk](skills/ult
 Supply positive `value_usd` (MCP `valueUsd`) and an exact 10-digit commodity code. A verified simple rate produces `breakdown_usd.base_duty_usd` and `subtotal_usd`. To model a rate you checked yourself, enter `base_rate_pct` (`baseRatePct` in MCP). The response identifies this as `user_supplied` and skips the tariff lookup. The US scenario uses goods value and the UK scenario adds the supplied freight. Confirm the applicable valuation separately.
 
 Check `partial` and `estimate_available`. A base-duty estimate omits additional tariffs, processing fees and taxes. Fields for total landed cost and unverified charges now remain null. Review workflows that previously consumed these fields, including n8n.
+
+## Public MCP sample cache
+
+The five free decision tools share identical computations for up to 15 seconds for market quotes, 45 seconds for token checks, 120 seconds for web extraction, 180 seconds for equity and 300 seconds for company checks. Inspect `cache_status` on the MCP tool payload. Each call receives its own JSON-RPC envelope. Pro calls, document data and VAT numbers are excluded from this sample cache.
 
 ## Review invoices with 4.2.0
 

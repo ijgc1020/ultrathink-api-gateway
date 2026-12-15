@@ -42,6 +42,18 @@ const RECEIPT_SCHEMA_PROPS = {
   timestamp_utc: { type: 'string' },
 };
 
+// Synthetic flat-book fixture. Keep both sides and all five size bands in the catalog.
+function sampleBook(token_id, best_bid, best_ask, total_bid_depth_usd, total_ask_depth_usd) {
+  const midpoint = (best_bid+best_ask)/2;
+  const curve = price => [100,500,1000,5000,10000].map(size_usd=>({
+    size_usd, vwap:price, slippage_bps:Math.round(Math.abs(price-midpoint)*10000/midpoint),
+    fillable_pct:100, contracts:Number((size_usd/price).toFixed(6)), full_fill:true,
+  }));
+  return {token_id,best_bid,best_ask,midpoint,spread_cents:1,spread_bps:Math.round(100/midpoint),
+    base_fee_bps:0,dynamic_taker_fee_bps:0,total_bid_depth_usd,total_ask_depth_usd,
+    buy_slippage:curve(best_ask),sell_slippage:curve(best_bid)};
+}
+
 export const X402_ENDPOINTS = [
   {
     path: '/v1/x402/equity-dd',
@@ -65,7 +77,7 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 68,
       company: { ticker: 'NVDA', cik: '0001045810', name: 'NVIDIA CORP', sic: '3674', sic_description: 'Semiconductors & Related Devices', exchanges: ['Nasdaq'] },
-      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_usd: 1000000, operating_margin_pct: 10 },
+      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 3, open_market_buy_usd: 0, open_market_sell_usd: 12500000, net_insider_usd: -12500000, unique_buyers: 0, unique_sellers: 2, cluster_buy_signal: false, noise_transactions_filtered: 4 },
       insider_trades: [{ ticker: 'NVDA', name: 'Example Officer', title: 'CFO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 140.5, transaction_value_usd: 1405000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/1045810/000104581026000001/index.htm' }],
       recent_8k_events: [],
@@ -104,7 +116,7 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 55,
       company: { ticker: 'AAPL', cik: '0000320193', name: 'Apple Inc.', sic: '3571', sic_description: 'Electronic Computers', exchanges: ['Nasdaq'] },
-      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_usd: 1000000, operating_margin_pct: 10 },
+      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 2, open_market_buy_usd: 0, open_market_sell_usd: 5000000, net_insider_usd: -5000000, unique_buyers: 0, unique_sellers: 1, cluster_buy_signal: false, noise_transactions_filtered: 3 },
       insider_trades: [{ ticker: 'AAPL', name: 'Example Officer', title: 'CEO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 250.0, transaction_value_usd: 2500000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/index.htm' }],
       recent_8k_events: [],
@@ -142,10 +154,12 @@ export const X402_ENDPOINTS = [
       verdict: 'INDICATIVE',
       market: { id: '559651', slug: 'example-market', question: 'Example market?', end_date: '2027-01-01T00:00:00Z', days_to_resolution: 18.5, liquidity_usd: 500000, volume_24h_usd: 250000, outcomes: ['Yes', 'No'], gamma_prices: [0.52, 0.48], url: 'https://polymarket.com/event/example-market' },
       orderbooks: {
-        yes: { token_id: '123', best_bid: 0.51, best_ask: 0.52, midpoint: 0.515, spread_cents: 1.0, spread_bps: 194, base_fee_bps: 0, dynamic_taker_fee_bps: 0, total_bid_depth_usd: 50000, total_ask_depth_usd: 45000, buy_slippage: [{ size_usd: 100, vwap: 0.52, slippage_bps: 97, fillable_pct: 100 }, { size_usd: 1000, vwap: 0.521, slippage_bps: 117, fillable_pct: 100 }, { size_usd: 10000, vwap: 0.53, slippage_bps: 291, fillable_pct: 100 }] },
-        no: { token_id: '456', best_bid: 0.48, best_ask: 0.49, midpoint: 0.485, spread_cents: 1.0, spread_bps: 206, base_fee_bps: 0, dynamic_taker_fee_bps: 0, total_bid_depth_usd: 42000, total_ask_depth_usd: 48000, buy_slippage: [{ size_usd: 100, vwap: 0.49, slippage_bps: 103, fillable_pct: 100 }, { size_usd: 1000, vwap: 0.491, slippage_bps: 124, fillable_pct: 100 }, { size_usd: 10000, vwap: 0.5, slippage_bps: 309, fillable_pct: 100 }] },
+        yes: sampleBook('123',0.51,0.52,50000,45000),
+        no: sampleBook('456',0.48,0.49,42000,48000),
       },
-      kalshi_cross_venue: { status: 'ok', resolution_rules_verified: false, matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null, spread_vs_polymarket_bps: null, similarity_score: 0 },
+      kalshi_cross_venue: { status: 'ok', resolution_rules_verified:false, fee_schedule_verified:false,
+        comparison_status:'NO_COMPARABLE_MARKET', matched:false, ticker:null, title:null, yes_ask:null, yes_bid:null,
+        indicative_net_edge_bps:null, executable_net_edge_bps:null, executable_arbitrage_detected:false, comparisons:[] },
       risk_flags: [],
       sources_checked: ['polymarket_gamma', 'polymarket_clob_book', 'kalshi_trade_api_v2'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
@@ -667,7 +681,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.2.0',
+    'x-ultrathink-version': '4.2.1',
     'x-feedback-code': feedbackCode,
   };
 

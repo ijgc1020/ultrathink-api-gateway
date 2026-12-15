@@ -219,3 +219,42 @@ test('public REST still works when both regional cache operations fail',async t=
   assert.equal(writes.length,1);
   await Promise.all(writes);
 });
+
+test('MCP sample cache respects RPC identifiers, field order, character limits and private inputs', async t=>{
+  clearL1EdgeCache();
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('Offline: use Worker-rendered Studio homepage');});
+  const url='https://eurocompliancestudio.com';
+  async function read(id,args) {
+    const res=await call('/mcp',{jsonrpc:'2.0',id,method:'tools/call',params:{name:'safe_web_extract',arguments:args}});
+    assert.match(res.headers.get('cache-control'),/no-store/);
+    const body=await res.json();
+    assert.equal(body.id,id);
+    assert(!body.result.isError);
+    return JSON.parse(body.result.content[0].text);
+  }
+  const first=await read(7,{url,max_chars:500});
+  const repeat=await read('independent',{max_chars:500,url});
+  assert.equal(first.cache_status,'MISS');
+  assert.equal(repeat.cache_status,'L1_HIT');
+  assert.deepEqual(first.data,repeat.data);
+  const longer=await read(9,{url,max_chars:4000});
+  assert.equal(longer.cache_status,'MISS');
+  assert(longer.data[0].markdown.length>first.data[0].markdown.length);
+  assert.equal((await read(10,{url,other:'ignored'})).cache_status,'BYPASS');
+  const gate=await mcp('company_compliance_dd',{q:'mistral',vat_number:'123'});
+  assert.equal(JSON.parse(gate.content[0].text).payment_required,true);
+});
+test('x402 discovery uses live XBRL names and both sides of the depth curve',async()=>{
+  const body=await (await call('/.well-known/x402')).json();
+  const examples=body.endpoints.map(e=>e.challenge_preview.extensions.bazaar.info.output.example);
+  for(const e of examples.slice(0,2)){
+    assert(Number.isFinite(e.fundamentals.revenue_latest_usd));
+    assert(!Object.hasOwn(e.fundamentals,'revenue_usd'));
+  }
+  for(const side of ['yes','no']) for(const dir of ['buy_slippage','sell_slippage']) {
+    const rows=examples[2].orderbooks[side][dir];
+    assert.deepEqual(rows.map(r=>r.size_usd),[100,500,1000,5000,10000]);
+    assert(rows.every(r=>r.full_fill && r.contracts>0));
+  }
+  assert.equal(examples[2].kalshi_cross_venue.executable_arbitrage_detected,false);
+});
