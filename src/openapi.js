@@ -263,7 +263,7 @@ const schemas = {
     recent_8k_events:list(record({form:text,filing_date:text,filing_url:text,items:list(text)})),
     item_402_restatement_risk:flag, activist_13d_13g:list(record({form:text,filing_date:text,filing_url:text})),
     federal_contracts_12m:record({
-      status:text,count:{type:['integer','null']},total_usd:nullableNumber,top5_awards_usd:nullableNumber,
+      status:{type:'string',enum:['ok','not_applicable','unavailable']},count:{type:['integer','null']},total_usd:nullableNumber,top5_awards_usd:nullableNumber,
       match_basis:{type:'string',const:'recipient_name_search'},
       recipient_identity_verified:{type:'boolean',const:false,description:'Award search matches are leads only. They do not establish the issuer as recipient or add points.'},
     }),
@@ -354,7 +354,7 @@ const ENDPOINTS = [
   ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [siteParam('a','allbirds.com'), siteParam('b','amazon.com')]],
   ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
   ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:DUTY_NUMBERS.valueUsd}, {name:'base_rate_pct',in:'query',schema:DUTY_NUMBERS.baseRatePct}, {name:'freight_usd',in:'query',schema:DUTY_NUMBERS.freightUsd}, {name:'qty',in:'query',schema:DUTY_NUMBERS.qty}, p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
-  ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate a catalog discovery profile for a public WooCommerce store or an example to adapt. No checkout or payment implementation.', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
+  ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate a catalog discovery profile for a public WooCommerce store or an example to adapt. No checkout or payment implementation.', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce', ['woocommerce', 'manual', 'custom', 'nextjs', 'magento'])]],
   ['/v1/gpsr-generator', 'post', 'generateEuGpsrSafetyBlock', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown', [], JSON_BODY],
   ['/v1/hts-csv-audit', 'post', 'auditSanitizeShopifyHtsCsv', 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations', [], TEXT_BODY],
   ['/v1/eudr-forest-risk', 'post', 'screenEudrDeforestationRisk', 'Live Copernicus Sentinel-2 (2020 Cutoff vs 2026) EUDR Deforestation Pre-Screen, Sovereign GPS Check & TRACES-NT DDS XML Stub', [p('commodity', 'string', 'coffee'), p('operator', 'string', 'EU Operator GmbH')], TEXT_BODY],

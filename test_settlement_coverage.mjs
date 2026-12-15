@@ -140,3 +140,59 @@ for (const product of ['equity-dd','insider-trades']) {
     assert.equal(JSON.parse(fromBase64Utf8(recovered.headers.get('payment-response'))).amount_usdc,'0.0200');
   });
 }
+
+test('Short-name SEC issuers (3M CO and RH) settle cleanly on paid x402 routes', async t => {
+  const {run, replies, calls} = await setup(t);
+  for (const [name, expectedStatus] of [['3M CO', 'ok'], ['RH', 'not_applicable']]) {
+    clearL1EdgeCache();
+    replies.submissions = record({ name, cik, tickers: ['SHORT'], filings: { recent: { form: [] } } });
+    const res = await run();
+    assert.equal(res.status, 200, name);
+    const doc = await res.json();
+    assert.equal(doc.federal_contracts_12m.status, expectedStatus);
+    assert.equal(doc.partial, undefined);
+    assert.ok(res.headers.has('payment-response'));
+    assert.deepEqual(calls.filter(x => x === 'verify' || x === 'settle'), ['verify', 'settle']);
+  }
+});
+
+test('Facilitator HTTP 5xx on /verify fails over to secondary facilitator, while /settle never retries', async t => {
+  clearL1EdgeCache();
+  const facCalls = [];
+  let settle503 = false;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/verify')) {
+      facCalls.push(`${u.hostname}/verify`);
+      if (u.hostname.includes('payai')) return new Response('unavailable', { status: 503 });
+      return Response.json({ isValid: true });
+    }
+    if (u.pathname.endsWith('/settle')) {
+      facCalls.push(`${u.hostname}/settle`);
+      if (settle503) return new Response('unavailable', { status: 503 });
+      const terms = JSON.parse(init.body).paymentRequirements;
+      return Response.json({ success: true, transaction: 'offline-dexter', network: terms.network });
+    }
+    if (u.pathname.includes('/submissions/')) return Response.json({ name: 'Example Inc.', cik, tickers: ['GOOGL'], filings: { recent: { form: [] } } });
+    if (u.pathname.includes('/companyfacts/')) return Response.json(facts);
+    if (u.hostname === 'api.usaspending.gov') return Response.json({ results: [award] });
+    throw new Error('unexpected ' + url);
+  });
+  const quote = await worker.fetch(new Request(origin + route), {}, {});
+  const terms = (await quote.json()).accepts;
+  const accepted = terms.find(a => a.network === BASE_NETWORK);
+  const sig = toBase64Utf8(JSON.stringify({ x402Version: 2, accepted, payload: { signature: '0x' + 'bb'.repeat(65), authorization: { to: accepted.payTo, value: accepted.amount } } }));
+
+  const okRes = await worker.fetch(new Request(origin + route, { headers: { 'payment-signature': sig } }), {}, {});
+  assert.equal(okRes.status, 200);
+  assert.equal(facCalls.length, 3);
+  assert.ok(facCalls[0].endsWith('/verify') && facCalls[1].endsWith('/verify') && facCalls[0] !== facCalls[1]);
+  assert.equal(facCalls[2], facCalls[1].replace('/verify', '/settle'));
+
+  facCalls.length = 0;
+  settle503 = true;
+  const failRes = await worker.fetch(new Request(origin + route, { headers: { 'payment-signature': sig } }), {}, {});
+  assert.equal(failRes.status, 502);
+  assert.equal((await failRes.json()).code, 'SETTLEMENT_UNKNOWN');
+  assert.equal(facCalls.filter(c => c.endsWith('/settle')).length, 1);
+});

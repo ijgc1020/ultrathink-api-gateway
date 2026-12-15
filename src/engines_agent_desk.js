@@ -400,6 +400,9 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
 // identifier, and a failed search must remain distinct from zero results.
 function federalAwardMatches(response) {
   const coverage = {match_basis:'recipient_name_search', recipient_identity_verified:false};
+  if (response?.skipped) {
+    return {...coverage, status:'not_applicable', count:0, total_usd:0, top5_awards_usd:0, top_awards:[]};
+  }
   const unavailable = {
     ...coverage, status:'unavailable', count:null, total_usd:null, top5_awards_usd:null, top_awards:[],
   };
@@ -539,7 +542,9 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const nowDate = new Date();
   const oneYearAgo = new Date(nowDate.getTime() - 365 * 86_400_000).toISOString().slice(0, 10);
   const todayIso = nowDate.toISOString().slice(0, 10);
+  const rawRecipient = company.name.replace(/[^A-Za-z0-9 &'-]/g, ' ').replace(/\s+/g, ' ').trim();
   const cleanRecipient = company.name.replace(/\b(INC\.?|CORP\.?|CORPORATION|LTD\.?|LLC|PLC|CO\.?|HOLDINGS?)\b/gi, '').replace(/[^A-Za-z0-9 &'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const awardQuery = cleanRecipient.length >= 3 ? cleanRecipient : rawRecipient;
 
   const [parsedBatches, usaRes, fundamentals] = await Promise.all([
     mapConcurrent(form4Jobs, 5, async (job) => {
@@ -548,7 +553,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       try { return parseOwnershipRows(r.text, company.cik, job); }
       catch { return null; }
     }),
-    cleanRecipient.length >= 3
+    awardQuery.length >= 3
       ? fetchJson('https://api.usaspending.gov/api/v2/search/spending_by_award/', {
           method: 'POST',
           timeoutMs: 6500,
@@ -557,7 +562,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           jsonBody: {
             fields: ['Award ID', 'Recipient Name', 'Award Amount', 'Awarding Agency', 'Start Date'],
             filters: {
-              recipient_search_text: [cleanRecipient],
+              recipient_search_text: [awardQuery],
               award_type_codes: ['A', 'B', 'C', 'D'],
               time_period: [{ start_date: oneYearAgo, end_date: todayIso }],
             },
@@ -567,7 +572,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
             page: 1,
           },
         })
-      : Promise.resolve({ ok: false, data: null }),
+      : Promise.resolve({ skipped: true }),
     fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling),
   ]);
 
@@ -603,7 +608,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const clusterBuySignal = !review && uniqueBuyers >= 2 && buyUsd >= 50_000;
 
   const federalContracts = federalAwardMatches(usaRes);
-  const partial = Boolean(missing || fundamentals.status !== 'ok' || federalContracts.status !== 'ok');
+  const awardsUnavailable = federalContracts.status === 'unavailable';
+  const partial = Boolean(missing || fundamentals.status !== 'ok' || awardsUnavailable);
 
   const item402Risk = recent8k.some((e) => e.is_accounting_nuke);
   const bullFlags = [];
@@ -612,7 +618,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
 
   if (missing) riskFlags.push('INSIDER_FILINGS_INCOMPLETE');
   if (fundamentals.status !== 'ok') riskFlags.push('SEC_XBRL_UNAVAILABLE');
-  if (federalContracts.status !== 'ok') riskFlags.push('USASPENDING_UNAVAILABLE');
+  if (awardsUnavailable) riskFlags.push('USASPENDING_UNAVAILABLE');
   if (amendments) riskFlags.push('AMENDMENTS_NOT_RECONCILED');
   if (joint) riskFlags.push('JOINT_REPORTING_OWNERS');
   const formLabel = buys.every(t => t.form_type === '4') ? 'FORM4' : 'OWNERSHIP';
@@ -675,7 +681,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       'sec_edgar_submissions',
       missing ? 'sec_edgar_form4_unavailable' : 'sec_edgar_form4_xml',
       fundamentals.status === 'ok' ? 'sec_xbrl_companyfacts' : 'sec_xbrl_unavailable',
-      federalContracts.status === 'ok' ? 'usaspending_awards' : 'usaspending_unavailable',
+      federalContracts.status === 'ok' ? 'usaspending_awards' : federalContracts.status === 'not_applicable' ? 'usaspending_not_applicable' : 'usaspending_unavailable',
     ],
   };
 }

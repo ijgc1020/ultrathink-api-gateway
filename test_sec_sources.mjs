@@ -179,3 +179,37 @@ test('Both coverage failures reach the REST preview, remain uncached and can rec
   assert.equal(calls.filter(s => s === 'facts').length,2);
   assert.equal(calls.filter(s => s === 'awards').length,2);
 });
+
+test('Short-name SEC issuers fall back to unstripped legal name or mark USAspending not_applicable without failing coverage', async t => {
+  const queries = [];
+  let companyName = '3M CO';
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.includes('/submissions/')) return Response.json({ ...submission, name: companyName, tickers: ['MMM'] });
+    if (url.pathname.includes('/companyfacts/')) return Response.json(complete);
+    if (url.hostname === 'api.usaspending.gov') {
+      queries.push(JSON.parse(init.body).filters.recipient_search_text);
+      return Response.json(empty);
+    }
+    throw new Error('unexpected ' + input);
+  });
+  const mmm = await engineEquityDd({ ticker: cik });
+  assert.deepEqual(queries, [['3M CO']]);
+  assert.equal(mmm.federal_contracts_12m.status, 'ok');
+  assert.equal(mmm.partial, undefined);
+  assert.equal(isCacheablePayload(mmm), true);
+  assert.ok(!mmm.risk_flags.includes('USASPENDING_UNAVAILABLE'));
+
+  companyName = 'RH';
+  queries.length = 0;
+  const rh = await engineEquityDd({ ticker: cik });
+  assert.deepEqual(queries, []);
+  assert.equal(rh.federal_contracts_12m.status, 'not_applicable');
+  assert.equal(rh.federal_contracts_12m.count, 0);
+  assert.equal(rh.federal_contracts_12m.match_basis, 'recipient_name_search');
+  assert.equal(rh.federal_contracts_12m.recipient_identity_verified, false);
+  assert.equal(rh.partial, undefined);
+  assert.equal(isCacheablePayload(rh), true);
+  assert.ok(rh.sources_checked.includes('usaspending_not_applicable'));
+  assert.ok(!rh.risk_flags.includes('USASPENDING_UNAVAILABLE'));
+});

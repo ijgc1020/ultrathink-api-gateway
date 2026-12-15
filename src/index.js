@@ -27,7 +27,7 @@ import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement }
 import { cachedDynamic, cachedStatic, FAVICON_SVG } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
-import { BASE_HEADERS, checkAuth, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, hasProEntitlement, jsonResponse, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
+import { BASE_HEADERS, checkAuth, checkNotModified, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, fnv1aEtag, hasProEntitlement, jsonResponse, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
 import { buildA2aAgentCard, buildAgenticLinkHeader, compareTwoDomainsUcp, CURATED_MAP, markdownAgentResponse, normalizePublicDomain, renderCompareHtml, renderCompareOgSvg, renderEmbedWidgetJs, renderPageMarkdown, pageFormat, wantsMarkdownForAgents } from './viral_agentic.js';
 import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBundle } from './wave2_gap_tools.js';
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
@@ -95,7 +95,7 @@ const MCP_TOOL_DEFS = [
   ['repair_eudr_geojson', 'Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons.', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object' }, input: { type: 'string' } }, false],
   ['generate_bfsg_statement', 'Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES).', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)], { url: { type: 'string' }, company: { type: 'string' }, email: { type: 'string' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'] } }, true],
   ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs), { hts: { type: 'string' }, keyword: { type: 'string' }, ...DUTY_NUMBERS, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }, true],
-  ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string' } }, false],
+  ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform === 'manual' ? 'woocommerce' : a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string', enum: ['woocommerce', 'manual', 'custom', 'nextjs', 'magento'] } }, false],
   ['generate_eu_gpsr_safety_block', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & EU Responsible Person safety blocks (HTML, Liquid, Markdown).', async (a) => [buildEuGpsrBlock(a)], documents.get('/v1/gpsr-generator'), false],
   ['sanitize_shopify_hts_csv', 'Audit & sanitize Shopify products_export.csv for stripped leading zeros and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string' } }, false],
   ['check_eudr_forest_risk', 'Pre-screen farm CSV/KML/GeoJSON plots against live Copernicus Sentinel-2 (2020 vs 2026) & EU 2025/1093 tier.', async (a) => [await screenEudrDeforestationRisk(a.input || a.geojson || a, a.commodity || 'coffee', a.operator || 'EU Operator GmbH')], { input: { type: 'string' }, commodity: { type: 'string' }, operator: { type: 'string' } }, true],
@@ -787,11 +787,23 @@ export default {
       if (path === '/favicon.svg') return cachedStatic(request, 'fav', () => FAVICON_SVG, 'image/svg+xml', CC_ASSET);
       if (path === '/widget.js') return cachedStatic(request, `wjs:${origin}`, () => renderEmbedWidgetJs(origin), 'application/javascript', CC_ASSET);
       if (path === '/downloads/ultrathink-google-ucp-geo.zip') {
-        wooArchive ??= wordpressArchive(renderWooCommercePluginPhp());
-        return new Response(request.method==='HEAD' ? null : wooArchive, {headers:{
-          'content-type':'application/zip', 'x-content-type-options':'nosniff', 'cache-control':'public, no-cache',
-          'content-disposition':'attachment; filename="ultrathink-google-ucp-geo.zip"',
-        }});
+        if (!wooArchive) {
+          const php = renderWooCommercePluginPhp();
+          const bytes = wordpressArchive(php);
+          const etag = fnv1aEtag('zip:' + php);
+          const headers = {
+            ...BASE_HEADERS,
+            'content-type': 'application/zip',
+            'cache-control': 'public, no-cache',
+            etag,
+            'x-edge-cache': 'STATIC-MEM',
+            'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.zip"',
+          };
+          wooArchive = { bytes, etag, headers };
+        }
+        const notMod = checkNotModified(request, wooArchive.etag, wooArchive.headers);
+        if (notMod) return notMod;
+        return new Response(request.method==='HEAD' ? null : wooArchive.bytes, { headers: wooArchive.headers });
       }
       if (path === '/downloads/ultrathink-google-ucp-geo.php') return cachedStatic(request, 'wpphp', renderWooCommercePluginPhp, 'text/plain', 'public, no-cache', { 'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"' });
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {

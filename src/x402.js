@@ -519,13 +519,6 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
   return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,headers);
 }
 
-function normalizeNetwork(net) {
-  const n = String(net || '').trim();
-  if (n === 'base' || n === 'eip155:8453') return BASE_NETWORK;
-  if (n === 'solana' || n === SOLANA_NETWORK) return SOLANA_NETWORK;
-  return n;
-}
-
 function addressesEqual(network, a, b) {
   if (!a || !b) return false;
   if (network === BASE_NETWORK) return String(a).toLowerCase() === String(b).toLowerCase();
@@ -675,6 +668,11 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
         redirect: 'manual',
         signal: controller.signal,
       });
+      if (endpoint === '/verify' && res.status >= 500) {
+        res.body?.cancel().catch(() => {});
+        lastErr = `facilitator_http_${res.status}`;
+        continue;
+      }
       const data = await facilitatorReply(res);
       return { ok: res.status === 200, status: res.status, facilitator: fac.name, data };
     } catch (err) {

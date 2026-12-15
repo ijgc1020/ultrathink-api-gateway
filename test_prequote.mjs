@@ -15,7 +15,7 @@ const mint='So11111111111111111111111111111111111111112';
 const failed=[
   ['token-verdict',{address:'invalid'}],['token-verdict',{address:evm,chain:'solana'}],
   ['token-verdict',{mint,chain:'eth'}],['company-compliance-dd',{url:'not a url'}],
-  ['web-extract',{url:'not a url'}],['equity-dd',{ticker:'0000000000'}],
+  ['web-extract',{url:'not a url'}],['equity-dd',{ticker:'0000000000'}],['equity-dd',{ticker:'0000-USD'}],
   ['company-compliance-dd',{q:'mistral',url:'not a url'}],
   ...['BR','PL','CZ'].flatMap(country=>['abc','0000000000','00000000000000','00000000']
     .map(q=>['company-compliance-dd',{q,country}])),
@@ -69,13 +69,16 @@ test('the plugin ZIP carries identical PHP and a distinct filtered catalog profi
   const php=await (await call(base+'php')).text();
   const zip=await call(base+'zip');
   assert.equal(zip.headers.get('content-type'),'application/zip');
+  assert.ok(zip.headers.get('strict-transport-security')&&zip.headers.get('access-control-allow-origin')&&zip.headers.get('etag'));
+  const zip304=await call(base+'zip',{headers:{'if-none-match':zip.headers.get('etag')}});
+  assert.equal(zip304.status,304);
   assert.deepEqual(new Uint8Array(await zip.arrayBuffer()),wordpressArchive(php));
   assert.equal((await (await call(base+'zip',{method:'HEAD'})).arrayBuffer()).byteLength,0);
   const row=(await (await call('/v1/woo-ucp-pack?url=store.example')).json()).data[0];
   const service='com.eurocompliancestudio.woocommerce';
   const {ucp}=row.plugin_manifest;
   assert.ok(php.includes(JSON.stringify(row.plugin_manifest)));
-  assert.ok(php.includes('woocommerce_coming_soon')&&php.includes('->is_visible()'));
+  assert.ok(php.includes('woocommerce_coming_soon')&&php.includes('->is_visible()')&&php.includes("header('X-Content-Type-Options: nosniff');"));
   assert.equal(ucp.services[service][0].endpoint,'https://store.example/ultrathink/v1');
   assert.equal(row.ucp_manifest.ucp.services[service][0].endpoint,'https://store.example/wp-json/wc/store/v1');
   const schema=await (await call(new URL(ucp.capabilities[service+'.catalog'][0].schema).pathname)).json();
@@ -93,6 +96,11 @@ test('all WooCommerce form choices work with native GET submission and scripting
     assert.equal(r.status,200,platform);
     assert.equal((await r.json()).data[0].platform,platform==='manual'?'woocommerce':platform);
   }
+  const mcpManual=await (await call('/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:9,method:'tools/call',
+    params:{name:'generate_woocommerce_ucp_pack',arguments:{url:'https://store.example',platform:'manual'}}})})).json();
+  assert.ok(!mcpManual.result.isError);
+  const mcpBody=JSON.parse(mcpManual.result.content[0].text);
+  assert.equal((mcpBody.data?.[0] ?? mcpBody[0] ?? mcpBody).platform,'woocommerce');
 });
 test('repeated quotes isolate recipients, fee payer, origin and rejections across all aliases',async()=>{
   const quote='/v1/x402/equity-dd?ticker=AMD&limit=8';

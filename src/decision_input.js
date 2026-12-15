@@ -51,7 +51,7 @@ export function decisionInput(spec, input, mode) {
   if (spec.inputSchema.ticker) {
     if (demo || mcp) args.ticker ||= 'NVDA';
     if (!args.ticker) return invalid('Specify ticker or CIK in ticker for SEC requests.');
-    if (!/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(args.ticker) || args.ticker.length > 20 || /^0+$|^\d{11,}$/.test(args.ticker)) {
+    if (!/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(args.ticker) || args.ticker.length > 20 || /^0+(?:-USD)?$|^\d{11,}$/.test(args.ticker)) {
       return invalid('Provide a US ticker or CIK.');
     }
     args.limit ??= spec.inputSchema.limit.default;

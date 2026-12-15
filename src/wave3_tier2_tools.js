@@ -36,6 +36,7 @@ add_action('init', function () {
   };
   $site = $plain(get_bloginfo('name'));
   header('Cache-Control: no-store');
+  header('X-Content-Type-Options: nosniff');
   if ($path === '/.well-known/ucp') {
     header('Content-Type: application/json; charset=utf-8');
     header('Access-Control-Allow-Origin: *');
