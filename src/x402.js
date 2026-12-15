@@ -1,3 +1,4 @@
+import { decisionInput, decisionKey } from './decision_input.js';
 /**
  * Dual-chain x402 v2 Protocol Middleware, Bazaar Schema Registry & Fail-Closed Facilitator Client.
  * Supports Base Mainnet USDC (eip155:8453) and Solana Mainnet USDC (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp).
@@ -254,7 +255,7 @@ export const X402_ENDPOINTS = [
     inputExample: { url: 'https://eurocompliancestudio.com', max_chars: 8000 },
     inputSchema: {
       url: { type: 'string', description: 'Public HTTPS URL to fetch and convert to clean Markdown.' },
-      max_chars: { type: 'integer', default: 12000, description: 'Maximum Markdown character length (500-50000).' },
+      max_chars: { type: 'integer', minimum: 500, maximum: 50000, default: 12000, description: 'Maximum Markdown character length (500-50000).' },
     },
     outputExample: {
       provider: 'ultrathink-labs',
@@ -581,23 +582,6 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
   return { ok: false, status: 503, facilitator: 'none', data: { isValid: false, success: false, invalidReason: lastErr } };
 }
 
-// Reject mismatched client filters before even attempting payment verification.
-function validateSecQuery(spec, url, executing) {
-  if (spec.path !== '/v1/x402/insider-trades' && spec.path !== '/v1/x402/equity-dd') return;
-  const seen = new Set();
-  for (const [key, value] of new URL(url).searchParams) {
-    if (!Object.hasOwn(spec.inputSchema, key)) return 'Unsupported SEC filter. Use ticker, limit, transaction_type or form_type.';
-    if (seen.has(key) || !value.trim()) return 'Supply each SEC parameter once with a nonempty value.';
-    seen.add(key);
-    const rule = spec.inputSchema[key];
-    if (key === 'limit' && (!/^[1-9][0-9]*$/.test(value) || Number(value) > rule.maximum)) {
-      return 'limit counts recent filings and must be an integer from 1 to ' + rule.maximum + '.';
-    }
-    if (rule.enum && !rule.enum.includes(value.trim().toUpperCase())) return 'Use form_type 4, 4/A, 5 or 5/A.';
-  }
-  if ((seen.size || executing) && !seen.has('ticker')) return 'Specify ticker or CIK in ticker for SEC requests.';
-}
-
 /**
  * Full x402 v2 guarded execution flow:
  * 1) Pro API key entitlement -> execute directly (charged_usdc: '0.0000')
@@ -615,9 +599,9 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   const proEntitled = hasProEntitlement(request, env);
   const rawSig = request.headers.get('payment-signature') || request.headers.get('x-payment') || '';
 
-  const queryError = validateSecQuery(spec, request.url, proEntitled || rawSig);
+  const {args, error:queryError} = decisionInput(spec, new URL(request.url).searchParams, proEntitled || rawSig ? 'execute' : 'quote');
   if (queryError) {
-    return jsonResponse({ error: queryError, code: 'INVALID_SEC_QUERY', charged: false, settled: false }, 400, { 'cache-control': 'no-store' });
+    return jsonResponse({ error: queryError, code: spec.inputSchema.ticker ? 'INVALID_SEC_QUERY' : 'INVALID_DECISION_QUERY', charged: false, settled: false }, 400, { 'cache-control': 'no-store' });
   }
   if (!proEntitled && !rawSig) {
     return paymentRequiredResponse(spec, origin, env);
@@ -669,13 +653,14 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }
     return result;
   };
-  const checked = async () => check(await executor());
+  const checked = async () => check(await executor(args));
   const t0 = Date.now();
   let result;
   let cacheStatus = 'BYPASS';
   try {
-    if (opts.cacheKey && opts.cacheTtlSec > 0) {
-      const cached = await runEdgeCached(opts.cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
+    const cacheKey = opts.cacheKey ?? decisionKey(spec,args);
+    if (cacheKey && opts.cacheTtlSec > 0) {
+      const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
       result = check(cached.data);
       cacheStatus = cached.cacheStatus;
     } else {
@@ -715,7 +700,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.2.5',
+    'x-ultrathink-version': '4.2.6',
     'x-feedback-code': feedbackCode,
   };
 

@@ -614,10 +614,15 @@ function quoteNumber(value) {
 }
 
 function bookLevels(rows, ascending) {
-  if (!Array.isArray(rows)) return [];
-  return rows.map(r => ({ price: quoteNumber(r?.price), size: quoteNumber(r?.size) }))
-    .filter(r => r.price > 0 && r.price < 1 && r.size > 0 && r.size <= Number.MAX_SAFE_INTEGER)
-    .sort((a, b) => ascending ? a.price - b.price : b.price - a.price);
+  // An empty side is genuine depth information. Dropping bad rows would invent a new best price.
+  return rows.map(row => {
+    const price = quoteNumber(row?.price);
+    const size = quoteNumber(row?.size);
+    if (!completeRecord(row) || !(price > 0 && price < 1 && size > 0 && size <= Number.MAX_SAFE_INTEGER)) {
+      marketUnavailable('Invalid Polymarket orderbook level.');
+    }
+    return { price, size };
+  }).sort((a, b) => ascending ? a.price - b.price : b.price - a.price);
 }
 
 // The size is cash spent at asks or proceeds at bids. Keep unrounded values for depth and fee decisions.
@@ -716,7 +721,7 @@ function compareSide(book, kalshi, buyPoly, baseFeeBps) {
   };
 }
 
-function compareVenues(book, kalshi, baseFeeBps, outcomes) {
+function compareVenues(book, noBook, kalshi, baseFeeBps, outcomes) {
   const result = {
     ...kalshi,
     indicative_direction: null, top_of_book_gross_spread_bps: null,
@@ -732,7 +737,7 @@ function compareVenues(book, kalshi, baseFeeBps, outcomes) {
   if (outcomes.length !== 2 || outcomes.map(x => String(x).toLowerCase()).join('/') !== 'yes/no') {
     return { ...result, comparison_status: 'OUTCOME_LABELS_DIFFER' };
   }
-  if (!book.summary.midpoint || !kalshi.yes_ask || !kalshi.yes_bid || kalshi.yes_bid >= kalshi.yes_ask) {
+  if (!book.summary.midpoint || !noBook.midpoint || !kalshi.yes_ask || !kalshi.yes_bid || kalshi.yes_bid >= kalshi.yes_ask) {
     return { ...result, comparison_status: 'INVALID_OR_ONE_SIDED_BOOK' };
   }
   result.comparisons = [true, false].map(buy => compareSide(book, kalshi, buy, baseFeeBps));
@@ -781,14 +786,16 @@ async function matchKalshiMarket(question, polyYesMid, endMs) {
   };
   const now = Date.now();
   if (now >= kalshiCache.expires || !kalshiCache.markets.length) {
-    const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
+    const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
     if (!completeJson(r) || !Array.isArray(r.data?.events)) return { ...empty, status: 'unavailable' };
     const flat = [];
     for (const ev of r.data.events) {
-      if (!completeRecord(ev) || !Array.isArray(ev.markets) || String(ev.event_ticker || '').startsWith('KXMVE')) continue;
+      if (!completeRecord(ev)) return { ...empty, status: 'unavailable' };
+      if (String(ev.event_ticker || '').startsWith('KXMVE')) continue;
+      if (!Array.isArray(ev.markets)) return { ...empty, status: 'unavailable' };
       for (const m of ev.markets) {
-        if (!completeRecord(m) || typeof m.ticker !== 'string' || !m.ticker.trim() || m.ticker.startsWith('KXMVE')) continue;
-        flat.push(m);
+        if (!completeRecord(m) || typeof m.ticker !== 'string' || !m.ticker.trim()) return { ...empty, status: 'unavailable' };
+        if (!m.ticker.startsWith('KXMVE')) flat.push(m);
       }
     }
     kalshiCache = { expires: now + KALSHI_CACHE_TTL_MS, markets: flat };
@@ -881,15 +888,22 @@ function preferredListings(rows) {
 export async function enginePredictionEdge({ query = '', slug = '', marketId = '' }) {
   let market = null;
   if (marketId) {
-    const r = await fetchJson(`https://gamma-api.polymarket.com/markets/${encodeURIComponent(String(marketId).trim())}`, { timeoutMs: 7000, cfCacheTtl: 30 });
+    const r = await fetchJson(`https://gamma-api.polymarket.com/markets/${encodeURIComponent(String(marketId).trim())}`, { requireFull200: true, timeoutMs: 7000, cfCacheTtl: 30 });
     if (r.status !== 404 && (!completeJson(r) || !r.data?.id)) marketUnavailable('Polymarket metadata unavailable.');
-    if (r.ok && String(r.data.id) === String(marketId).trim()) market = r.data;
+    if (r.ok) {
+      if ((!Number.isSafeInteger(r.data.id) && typeof r.data.id !== 'string') || String(r.data.id) !== String(marketId).trim()) {
+        marketUnavailable('Polymarket returned a different market ID.');
+      }
+      market = r.data;
+    }
   } else if (slug) {
-    const r = await fetchJson(`https://gamma-api.polymarket.com/markets?slug=${encodeURIComponent(String(slug).trim())}`, { timeoutMs: 7000, cfCacheTtl: 30 });
+    const r = await fetchJson(`https://gamma-api.polymarket.com/markets?slug=${encodeURIComponent(String(slug).trim())}`, { requireFull200: true, timeoutMs: 7000, cfCacheTtl: 30 });
     if (!completeJson(r) || !Array.isArray(r.data)) marketUnavailable('Polymarket metadata unavailable.');
-    market = r.data.find(m => m?.slug === String(slug).trim());
+    const matches = r.data.filter(m => m?.slug === String(slug).trim());
+    if (r.data.length && matches.length !== 1) marketUnavailable('Polymarket did not return a unique matching slug.');
+    market = matches[0];
   } else {
-    const r = await fetchJson('https://gamma-api.polymarket.com/markets?limit=150&active=true&closed=false&order=volume24hr&ascending=false', { timeoutMs: 7000, cfCacheTtl: 30 });
+    const r = await fetchJson('https://gamma-api.polymarket.com/markets?limit=150&active=true&closed=false&order=volume24hr&ascending=false', { requireFull200: true, timeoutMs: 7000, cfCacheTtl: 30 });
     if (!completeJson(r) || !Array.isArray(r.data)) marketUnavailable('Polymarket listings unavailable.');
     if (r.data.length) {
       const q = String(query || '').trim().toLowerCase();
@@ -917,7 +931,7 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
       }
       // Fallback: Polymarket Gamma public-search finds active topic markets (e.g. "ai") outside top-150 24h volume
       if (!market && q) {
-        const sr = await fetchJson(`https://gamma-api.polymarket.com/public-search?q=${encodeURIComponent(q)}`, { timeoutMs: 6000, retries: 0, cfCacheTtl: 60 }).catch(() => ({ ok: false, data: null }));
+        const sr = await fetchJson(`https://gamma-api.polymarket.com/public-search?q=${encodeURIComponent(q)}`, { requireFull200: true, timeoutMs: 6000, retries: 0, cfCacheTtl: 60 }).catch(() => ({ ok: false, data: null }));
         if (!completeJson(sr) || !Array.isArray(sr.data?.events)) marketUnavailable('Polymarket search unavailable.');
         if (sr.data.events.length) {
           const candidates = [];
@@ -942,7 +956,8 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
     return badRequest(`No active Polymarket market matched "${String(slug || marketId || query || '')}". Try a broader query like "bitcoin", "fed", or omit query for top active market.`);
   }
 
-  if (!completeRecord(market) || !normalizedTitle(market.question)) marketUnavailable('Incomplete Polymarket metadata.');
+  const idPresent = (typeof market.id === 'string' && market.id.trim()) || Number.isSafeInteger(market.id);
+  if (!completeRecord(market) || !idPresent || !normalizedTitle(market.question)) marketUnavailable('Incomplete Polymarket metadata.');
   if (market.active === false || market.closed || market.acceptingOrders === false || market.enableOrderBook === false) {
     return badRequest('This market is no longer open for orders.');
   }
@@ -956,15 +971,17 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
   const { clobTokenIds, outcomes, gammaPrices } = metadata;
 
   const [yesBookRes, noBookRes, feeRes, kalshiMatch] = await Promise.all([
-    fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[0])}`, { timeoutMs: 6000, retries: 0 }),
-    fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[1])}`, { timeoutMs: 6000, retries: 0 }),
-    fetchJson(`https://clob.polymarket.com/fee-rate?token_id=${encodeURIComponent(clobTokenIds[0])}`, { timeoutMs: 4000, retries: 0, cfCacheTtl: 120 }),
+    fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[0])}`, { requireFull200: true, timeoutMs: 6000, retries: 0 }),
+    fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[1])}`, { requireFull200: true, timeoutMs: 6000, retries: 0 }),
+    fetchJson(`https://clob.polymarket.com/fee-rate?token_id=${encodeURIComponent(clobTokenIds[0])}`, { requireFull200: true, timeoutMs: 4000, retries: 0, cfCacheTtl: 120 }),
     matchKalshiMarket(market.question, gammaPrices[0], endMs),
   ]);
 
   const validBook = (r, token) => completeJson(r) && Array.isArray(r.data?.asks) && Array.isArray(r.data?.bids)
     && (r.data.asset_id == null || r.data.asset_id === token);
-  if (!validBook(yesBookRes, clobTokenIds[0]) || !validBook(noBookRes, clobTokenIds[1])) {
+  const conditions = [market.conditionId, yesBookRes.data?.market, noBookRes.data?.market].filter(id => id != null);
+  if (!validBook(yesBookRes, clobTokenIds[0]) || !validBook(noBookRes, clobTokenIds[1]) ||
+      conditions.some(id => typeof id !== 'string' || !id.trim() || id.toLowerCase() !== conditions[0].toLowerCase())) {
     marketUnavailable('Polymarket CLOB orderbook unavailable or inconsistent.');
   }
   const rawFee = completeJson(feeRes) ? quoteNumber(feeRes.data?.base_fee) : null;
@@ -975,11 +992,15 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
   const noBook = summarizeClobBook(clobTokenIds[1], noBookRes.data, baseFeeBps).summary;
   const daysToRes = Number.isFinite(endMs) ? round((endMs - Date.now()) / 86_400_000, 2) : null;
   const eventSlug = market.events?.[0]?.slug || market.slug || market.id;
-  const kalshiEnriched = compareVenues(yes, kalshiMatch, baseFeeBps, outcomes);
+  const kalshiEnriched = compareVenues(yes, noBook, kalshiMatch, baseFeeBps, outcomes);
   const riskFlags = [];
   if (daysToRes !== null && daysToRes <= 2) riskFlags.push('NEAR_EXPIRY_RESOLUTION_RISK');
-  if (yesBook.spread_cents !== null && yesBook.spread_cents > 3) riskFlags.push(`WIDE_SPREAD (${yesBook.spread_cents}c / ${yesBook.spread_bps} bps)`);
-  const thin = [yesBook.buy_slippage, yesBook.sell_slippage].some(curve => {
+  const books = [yesBook, noBook];
+  const crossed = books.some(b => b.best_bid !== null && b.best_ask !== null && b.best_bid >= b.best_ask);
+  if (crossed) riskFlags.push('CROSSED_ORDERBOOK');
+  const widest = books.reduce((a, b) => b.spread_cents > a.spread_cents ? b : a);
+  if (widest.spread_cents > 3) riskFlags.push(`WIDE_SPREAD (${widest.spread_cents}c / ${widest.spread_bps} bps)`);
+  const thin = books.flatMap(b => [b.buy_slippage, b.sell_slippage]).some(curve => {
     const fill = curve.find(s => s.size_usd === 1000);
     return !fill?.full_fill || fill.slippage_bps === null || fill.slippage_bps > 250;
   });
@@ -990,13 +1011,14 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
     if (kalshiEnriched.comparison_status !== 'INDICATIVE') riskFlags.push(kalshiEnriched.comparison_status);
   }
   const verdict = daysToRes !== null && daysToRes <= 1 ? 'RESOLUTION_RISK'
-    : thin || yesBook.spread_cents > 3 ? 'THIN_BOOK' : 'INDICATIVE';
+    : thin || widest.spread_cents > 3 ? 'THIN_BOOK' : 'INDICATIVE';
 
 
   return {
     provider: 'ultrathink-labs',
     engine: 'x402-prediction-edge',
     verdict,
+    partial: crossed || baseFeeBps === null || kalshiMatch.status !== 'ok',
     market: {
       id: String(market.id || ''),
       slug: String(market.slug || ''),
@@ -1031,6 +1053,53 @@ function detectTokenChain(chainArg, address) {
   return { ok: false, error: 'Invalid token address. Supply a Solana base58 mint or EVM 0x40-hex address.' };
 }
 
+function dexUnavailable() {
+  throw Object.assign(new Error('DEX liquidity data unavailable or inconsistent for the selected token.'), { statusCode: 503 });
+}
+
+// A confirmed empty result is different from a failed lookup, a bad row or a mismatched token.
+function dexPairs(response, chain, matches) {
+  if (!completeJson(response) || !Object.hasOwn(response.data, 'pairs')) dexUnavailable();
+  const rows = response.data.pairs;
+  if (rows === null) return [];
+  if (!Array.isArray(rows)) dexUnavailable();
+  const pairs = [];
+  const ids = new Set();
+  let sameChain = false;
+  for (const row of rows) {
+    if (!completeRecord(row) || typeof row.chainId !== 'string' || !row.chainId.trim() ||
+        row.chainId !== row.chainId.trim()) dexUnavailable();
+    if (row.chainId.toLowerCase() !== chain) continue;
+    sameChain = true;
+    const tokens = [row.baseToken, row.quoteToken].filter(t => t != null);
+    if (!tokens.length || tokens.some(t => !completeRecord(t) || typeof t.address !== 'string' || !t.address.trim())) dexUnavailable();
+    if (!tokens.some(t => matches(t.address))) continue;
+    if (!completeRecord(row.liquidity) || quoteNumber(row.liquidity.usd) === null ||
+        Number(row.liquidity.usd) > Number.MAX_SAFE_INTEGER) dexUnavailable();
+    if (row.pairAddress != null) {
+      if (typeof row.pairAddress !== 'string' || !row.pairAddress.trim() || row.pairAddress !== row.pairAddress.trim()) dexUnavailable();
+      const id = chain === 'solana' ? row.pairAddress : row.pairAddress.toLowerCase();
+      if (ids.has(id)) dexUnavailable();
+      ids.add(id);
+    }
+    pairs.push(row);
+  }
+  if (sameChain && !pairs.length) dexUnavailable();
+  return pairs.sort((a, b) => Number(b.liquidity.usd) - Number(a.liquidity.usd));
+}
+
+// Missing activity fields are not proof of zero volume or zero trades.
+function poolTotal(pairs, read, count = false) {
+  let total = 0;
+  for (const pair of pairs) {
+    const value = quoteNumber(read(pair));
+    if (value === null || (count && !Number.isSafeInteger(value))) return null;
+    total += value;
+    if (total > Number.MAX_SAFE_INTEGER) return null;
+  }
+  return total;
+}
+
 /**
  * FLAGSHIP 3: /v1/x402/token-verdict
  */
@@ -1047,9 +1116,9 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 
   const lookupAddr = isSol ? addr : addr.toLowerCase();
   const [gpRes, dexRes, rcRes] = await Promise.all([
-    fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { timeoutMs: 6500, cfCacheTtl: 60 }),
-    fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { timeoutMs: 6500, cfCacheTtl: 60 }),
-    isSol ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { timeoutMs: 5500, cfCacheTtl: 60 }) : Promise.resolve({ ok: false, data: null }),
+    fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 }),
+    fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 }),
+    isSol ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { requireFull200: true, timeoutMs: 5500, cfCacheTtl: 60 }) : Promise.resolve({ ok: false, data: null }),
   ]);
 
   // Network and address are both part of identity. Solana mints are case-sensitive.
@@ -1063,15 +1132,10 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const gpHasData = Boolean(gp);
   const rcHasData = isSol && completeJson(rcRes) && Number.isFinite(rcRes.data.score) && rcRes.data.score >= 0
     && (rcRes.data.mint == null || matches(rcRes.data.mint));
-  const dexValid = completeJson(dexRes) && Object.hasOwn(dexRes.data,'pairs')
-    && (dexRes.data.pairs === null || Array.isArray(dexRes.data.pairs));
-  const allPairs = dexValid ? dexRes.data.pairs || [] : [];
-  const sameChain = allPairs.filter(p => completeRecord(p) && String(p.chainId || '').toLowerCase() === chainCfg.dexChain);
-  const pairs = sameChain.filter(p => matches(p.baseToken?.address) || matches(p.quoteToken?.address))
-    .sort((a, b) => Number(b.liquidity?.usd || 0) - Number(a.liquidity?.usd || 0));
+  const pairs = dexPairs(dexRes, chainCfg.dexChain, matches);
 
   if (!gpHasData && !rcHasData && !pairs.length) {
-    if (!gpResult || Object.keys(gpResult).length || !dexValid || sameChain.length ||
+    if (!gpResult || Object.keys(gpResult).length ||
         (isSol && !rcHasData && rcRes.status !== 404)) {
       throw Object.assign(new Error('Token intelligence unavailable. No matching sources. Payment not settled.'), {statusCode:503});
     }
@@ -1082,23 +1146,37 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const baseMatchedPair = pairs.find(p => matches(p.baseToken?.address));
   const isKnownUsdStable = KNOWN_USD_STABLECOINS.has(chainCfg.canonical + ':' + lookupAddr);
   const resolvedPriceUsd = quoteNumber(baseMatchedPair?.priceUsd);
-  const resolvedFdvUsd = baseMatchedPair?.fdv ? round(Number(baseMatchedPair.fdv), 2) : null;
+  const fdv = quoteNumber(baseMatchedPair?.fdv);
+  const resolvedFdvUsd = fdv !== null && fdv <= Number.MAX_SAFE_INTEGER ? round(fdv, 2) : null;
 
-  const totalLiq = round(pairs.slice(0, 10).reduce((s, p) => s + Number(p.liquidity?.usd || 0), 0), 2);
-  const vol24h = round(pairs.slice(0, 10).reduce((s, p) => s + Number(p.volume?.h24 || 0), 0), 2);
-  const oldestTs = pairs.reduce((min, p) => (p.pairCreatedAt && p.pairCreatedAt < min ? p.pairCreatedAt : min), Infinity);
+  const topPools = pairs.slice(0, 10);
+  const liquidity = poolTotal(topPools, p => p.liquidity.usd);
+  if (liquidity === null) dexUnavailable();
+  const totalLiq = round(liquidity, 2);
+  const volume = poolTotal(topPools, p => p.volume?.h24);
+  const vol24h = volume === null ? null : round(volume, 2);
+  const oldestTs = pairs.reduce((min, p) => {
+    const ts = quoteNumber(p.pairCreatedAt);
+    return ts > 0 && ts <= Date.now() && ts < min ? ts : min;
+  }, Infinity);
   const oldestAgeHours = Number.isFinite(oldestTs) ? round((Date.now() - oldestTs) / 3_600_000, 1) : null;
-  const buys24h = pairs.slice(0, 10).reduce((s, p) => s + Number(p.txns?.h24?.buys || 0), 0);
-  const sells24h = pairs.slice(0, 10).reduce((s, p) => s + Number(p.txns?.h24?.sells || 0), 0);
+  const buys24h = poolTotal(topPools, p => p.txns?.h24?.buys, true);
+  const sells24h = poolTotal(topPools, p => p.txns?.h24?.sells, true);
 
   const gpSafe = gp || {};
   const isHoneypot = gpSafe.is_honeypot === '1' || gpSafe.is_honeypot === 1;
-  // Include Solana Token-2022 transfer_fee bps alongside EVM buy_tax/sell_tax
-  const solTransferFeePct = isSol && gpSafe.transfer_fee?.current_fee_rate?.fee_basis_points
-    ? round(Number(gpSafe.transfer_fee.current_fee_rate.fee_basis_points) / 100, 2)
-    : 0;
-  const buyTaxPct = isSol ? solTransferFeePct : round(Number(gpSafe.buy_tax || 0) * 100, 2);
-  const sellTaxPct = isSol ? solTransferFeePct : round(Number(gpSafe.sell_tax || 0) * 100, 2);
+  // GoPlus represents EVM tax as a fraction and Solana transfer fees in basis points.
+  // GoPlus also returns an empty object for legacy Solana mints without the transfer-fee extension.
+  const fee = gpSafe.transfer_fee;
+  const noFee = fee == null || (completeRecord(fee) && !Object.keys(fee).length);
+  const solBps = noFee ? 0 : quoteNumber(fee?.current_fee_rate?.fee_basis_points);
+  const validSolFee = noFee || (completeRecord(fee) && completeRecord(fee.current_fee_rate)
+    && Number.isInteger(solBps) && solBps <= 10_000);
+  const validEvmTax = [gpSafe.buy_tax, gpSafe.sell_tax].every(n => quoteNumber(n) !== null && Number(n) <= 1);
+  const taxesKnown = gpHasData && (isSol ? validSolFee : validEvmTax);
+  const taxPct = n => taxesKnown ? round(isSol ? solBps / 100 : Number(n) * 100, 2) : null;
+  const buyTaxPct = taxPct(gpSafe.buy_tax);
+  const sellTaxPct = taxPct(gpSafe.sell_tax);
   const enabled = v => v === 1 || v === '1';
   const mintActive = isSol ? enabled(gpSafe.mintable?.status) : enabled(gpSafe.is_mintable);
   const freezeActive = isSol
@@ -1106,7 +1184,8 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     : (enabled(gpSafe.is_blacklisted) || enabled(gpSafe.transfer_pausable));
   const isProxy = enabled(gpSafe.is_proxy);
   const hiddenOwner = enabled(gpSafe.hidden_owner) || enabled(gpSafe.can_take_back_ownership);
-  const holderCount = Number(gpSafe.holder_count || 0) || null;
+  const reportedCount = quoteNumber(gpSafe.holder_count);
+  const holderCount = Number.isSafeInteger(reportedCount) ? reportedCount : null;
   const top10Pct = Array.isArray(gpSafe.holders) && gpSafe.holders.length
     && gpSafe.holders.slice(0,10).every(h => quoteNumber(h?.percent) !== null && Number(h.percent) <= 1)
     ? round(gpSafe.holders.slice(0, 10).reduce((s, h) => s + Number(h.percent || 0) * 100, 0), 2)
@@ -1118,26 +1197,16 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const contractKnown = gpHasData && (isSol
     ? [gpSafe.mintable?.status,gpSafe.freezable?.status,gpSafe.closable?.status].every(knownFlag)
     : [gpSafe.is_honeypot,gpSafe.is_mintable,gpSafe.is_blacklisted,gpSafe.transfer_pausable].every(knownFlag));
-  const taxesKnown = gpHasData && (isSol ? gpSafe.transfer_fee == null || gpSafe.transfer_fee?.current_fee_rate == null ||
-      quoteNumber(gpSafe.transfer_fee.current_fee_rate.fee_basis_points) !== null
-    : [gpSafe.buy_tax,gpSafe.sell_tax].every(n => quoteNumber(n) !== null));
   const isEstablishedInstitutional = (isKnownUsdStable || (totalLiq >= 10_000_000 && (holderCount || 0) >= 100_000))
-    && !isHoneypot && sellTaxPct === 0 && (rcScore === null || rcScore <= 10);
+    && !isHoneypot && (sellTaxPct === 0 || (isKnownUsdStable && !taxesKnown)) && (rcScore === null || rcScore <= 10);
 
   const hardVetoes = [];
   const warnings = [];
   const positiveSignals = [];
   let score = 100;
 
-  // FAIL-CLOSED when security oracle returned no data!
-  if (!gpHasData && !rcHasData) {
-    warnings.push('SECURITY_ORACLE_NO_RECORD');
-    score = Math.min(score, 55);
-  }
-  if (!contractKnown || !taxesKnown) {
-    warnings.push('INCOMPLETE_CONTRACT_CHECKS');
-    score = Math.min(score, 55);
-  }
+  if (!gpHasData && !rcHasData) warnings.push('SECURITY_ORACLE_NO_RECORD');
+  if (!contractKnown || !taxesKnown) warnings.push('INCOMPLETE_CONTRACT_CHECKS');
   if (isHoneypot) { hardVetoes.push('HONEYPOT_DETECTED'); score -= 80; }
   if (sellTaxPct >= 15 || buyTaxPct >= 15) { hardVetoes.push(`EXTREME_TAX (buy=${buyTaxPct}%, sell=${sellTaxPct}%)`); score -= 45; }
   else if (sellTaxPct > 2 || buyTaxPct > 2) { warnings.push(`ELEVATED_TAX (buy=${buyTaxPct}%, sell=${sellTaxPct}%)`); score -= 12; }
@@ -1162,6 +1231,8 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   if (contractKnown && !isHoneypot && !freezeActive && !mintActive) positiveSignals.push(isSol ? 'NO_ACTIVE_MINT_OR_FREEZE_AUTHORITY' : 'NO_HONEYPOT_OR_MINT_FREEZE_TRAPS');
   if (oldestAgeHours !== null && oldestAgeHours >= 720) positiveSignals.push('ESTABLISHED_POOL_AGE_30D_PLUS');
 
+  // Cap confidence after grading observed risks. Missing fields alone must not turn a warning into a veto.
+  if (!contractKnown || !taxesKnown) score = Math.min(score, 55);
   const safetyScore = clampInt(score, 50, 0, 100);
   const verdict = (hardVetoes.length > 0 || safetyScore < 45)
     ? 'AVOID'
@@ -1169,8 +1240,8 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
       : 'CLEAR';
 
   const liqToFdvPct = resolvedFdvUsd && resolvedFdvUsd > 0 ? round((totalLiq / resolvedFdvUsd) * 100, 3) : null;
-  const volToLiqRatio = totalLiq > 0 ? round(vol24h / totalLiq, 3) : null;
-  const buySellRatio24h = (buys24h + sells24h) > 0 ? round(buys24h / (buys24h + sells24h), 4) : null;
+  const volToLiqRatio = vol24h !== null && totalLiq > 0 ? round(vol24h / totalLiq, 3) : null;
+  const buySellRatio24h = buys24h !== null && sells24h !== null && (buys24h + sells24h) > 0 ? round(buys24h / (buys24h + sells24h), 4) : null;
   const riskBreakdown = {
     contract_score: !contractKnown ? null : clampInt(100 - (isHoneypot ? 80 : 0) - (hiddenOwner ? 30 : 0) - (freezeActive ? (isEstablishedInstitutional ? 10 : 35) : 0) - (mintActive ? (isEstablishedInstitutional ? 5 : 18) : 0) - (isProxy ? (isEstablishedInstitutional ? 5 : 10) : 0), 50, 0, 100),
     liquidity_score: clampInt(totalLiq >= 1_000_000 ? 100 : totalLiq >= 100_000 ? 80 : totalLiq >= 10_000 ? 55 : 15, 50, 0, 100),
@@ -1182,6 +1253,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     provider: 'ultrathink-labs',
     engine: 'x402-token-verdict',
     verdict,
+    partial: !contractKnown || !taxesKnown || (isSol && !rcHasData),
     safety_score: safetyScore,
     risk_breakdown: riskBreakdown,
     chain: chainCfg.canonical,
@@ -1221,7 +1293,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     warnings,
     positive_signals: positiveSignals,
     sources_checked: [
-      gpHasData ? 'goplus_security' : 'goplus_no_record',
+      gpHasData ? 'goplus_security' : gpResult && !Object.keys(gpResult).length ? 'goplus_no_record' : 'goplus_unavailable',
       pairs.length ? 'dexscreener' : 'dexscreener_no_pairs_on_chain',
       ...(isSol ? [rcHasData ? 'rugcheck' : 'rugcheck_unavailable'] : []),
     ],
@@ -1587,16 +1659,23 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
   if (selfDoc?.page?.ok) {
     res = { ok: true, status: 200, url: selfDoc.page.url, text: selfDoc.page.text, headers: new Headers({ server: 'cloudflare' }) };
   } else {
-    res = await safeFetchText(rawUrl, { timeoutMs: 9000, maxBytes: 1_200_000 });
+    res = await safeFetchText(rawUrl, { timeoutMs: 9000, maxBytes: 1_200_000, requireFull200: true });
     if (res.blocked_ssrf) return badRequest(`Blocked SSRF: ${res.error || 'private or forbidden host'}`);
     if (!res.ok) {
-      const err = new Error(`Target URL fetch failed (HTTP ${res.status || 0}: ${res.error || 'unreachable'}).`);
+      const reason = res.status === 206 || res.headers?.has('content-range') ? 'partial response' : res.error || 'unreachable';
+      const err = new Error(`Target URL fetch failed (HTTP ${res.status || 0}: ${reason}).`);
       err.statusCode = 503;
       throw err;
     }
   }
 
   const html = res.text || '';
+  const mime = res.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  const recognized = ['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown', 'text/x-markdown'].includes(mime);
+  const inferredHtml = !mime && /^\s*<(?:!doctype\s+html|html|head|body|article|main|p|h1)\b/i.test(html);
+  if ((!recognized && !inferredHtml && !selfDoc?.page?.ok) || html.includes('\0') || /^\s*%PDF-/.test(html)) {
+    return badRequest('Unsupported content. Supply a public HTML, plain text or Markdown page.');
+  }
   const { title, metaDesc, canonical, openGraph } = extractHeadMetadataLinear(html, res.url);
 
   const jsonLd = [];
@@ -1612,8 +1691,13 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
     ldPos = bodyEnd + 9;
   }
 
-  const emails = [...new Set((html.slice(0, 250_000).match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,12}/g) || [])
-    .filter((e) => !/\.(?:png|jpg|jpeg|svg|webp|gif|css|js)$/i.test(e)))].slice(0, 15);
+  const emails = [];
+  // Bound both parts and begin at a delimiter to avoid rescanning long, unbroken strings.
+  const emailPattern = /(?:^|[^a-zA-Z0-9._%+-])([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,12})\b/g;
+  for (const [, email] of html.slice(0, 250_000).matchAll(emailPattern)) {
+    if (!/\.(?:png|jpg|jpeg|svg|webp|gif|css|js)$/i.test(email) && !emails.includes(email)) emails.push(email);
+    if (emails.length === 15) break;
+  }
   const linksCount = countLinksLinear(html);
 
   const tech = [];
@@ -1624,7 +1708,10 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
   if (lowHtml.includes('googletagmanager.com') || lowHtml.includes('gtag(')) tech.push('Google Analytics/GTM');
   if (lowHtml.includes('js.stripe.com')) tech.push('Stripe');
 
-  const markdown = htmlToCleanMarkdown(html, safeMax);
+  const plain = ['text/plain', 'text/markdown', 'text/x-markdown'].includes(mime)
+    && !/^\s*<(?:!doctype\s+html|html|head|body|article|main|p|h1)\b/i.test(html);
+  const markdown = plain ? html.trim().slice(0, safeMax) : htmlToCleanMarkdown(html, safeMax);
+  if (!markdown.trim()) throw Object.assign(new Error('No readable text found at the target URL.'), { statusCode: 503 });
   const wordCount = markdown ? markdown.split(/\s+/).filter(Boolean).length : 0;
   const estimatedTokens = Math.ceil(markdown.length / 4);
   const headings = extractHeadingsLinear(markdown);

@@ -74,7 +74,7 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v424/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://cache.ultrathink.internal/v426/${hashedKey}`, { method: 'GET' });
 }
 
 export function isCacheablePayload(data) {
@@ -228,6 +228,7 @@ export function isFreeDemoAllowed(kind, params = {}) {
     return DEMO_COMPLIANCE_QUERIES.has(q);
   }
   if (kind === 'web') {
+    if (params.max_chars > 12000) return false;
     const rawUrl = String(params.url || '').trim();
     if (!rawUrl) return false;
     return isSafeDemoUrl(rawUrl, DEMO_WEB_HOSTS);

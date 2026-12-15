@@ -1,6 +1,8 @@
 /** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v4.2 (50 live endpoints, memoized). */
 
 import { documents } from './document_schemas.js';
+import { X402_ROUTE_MAP } from './x402.js';
+import { DEMO_COMPLIANCE_QUERIES, DEMO_EQUITY_TICKERS, DEMO_PREDICTION_QUERIES, DEMO_TOKEN_ADDRESSES } from './edge_cache.js';
 import { memoSet } from './utils.js';
 
 const p = (name, type = 'string', def, en) => {
@@ -14,7 +16,104 @@ const JSON_BODY = { required: true, content: { 'application/json': { schema: { t
 const TEXT_BODY = { required: true, content: { 'text/plain': { schema: { type: 'string' } }, 'application/json': { schema: { type: 'object' } } } };
 const STD_RES = { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Unauthorized' } };
 
-/** [path, method, operationId, summary, params?, reqBody?, extraRes?] */
+const ref = name => ({ $ref: '#/components/schemas/'+name });
+const text = { type:'string' };
+const numeric = { type:'number' };
+const nullableNumber = { type:['number','null'] };
+const integer = { type:'integer' };
+const flag = { type:'boolean' };
+const list = items => ({ type:'array', items });
+const record = (properties, required) => ({ type:'object', properties, ...(required ? {required} : {}) });
+const response = (description, name, headers) => ({
+  description, content:{'application/json':{schema:ref(name)}}, ...(headers ? {headers} : {}),
+});
+const encoded = description => ({ description, schema:{type:'string',contentEncoding:'base64',contentMediaType:'application/json'} });
+const receipt = {
+  provider:text, engine:text, latency_ms:numeric, cache_status:text, timestamp_utc:{type:'string',format:'date-time'},
+  receipt_sha256:{type:'string',pattern:'^[0-9a-f]{64}$',description:'Response digest. Check PAYMENT-RESPONSE for settlement.'},
+  schema_version:text, fields_guaranteed:flag, partial:flag,
+};
+const schemas = {
+  DecisionResult:record(receipt,['provider','engine','timestamp_utc','receipt_sha256']),
+  SecResult:record({
+    ...receipt, verdict:{type:'string',description:'Research label. Review risk flags and source coverage independently.'},
+    signal_score:integer, risk_flags:list(text), bull_flags:list(text), sources_checked:list(text),
+    company:record({ticker:text,cik:text,name:text}),
+    fundamentals:record({
+      status:text, period_end:{type:['string','null']}, latest_annual_report_date:{type:['string','null']},
+      xbrl_data_stale:{type:['boolean','null']}, xbrl_filing_lag_days:nullableNumber,
+      revenue_latest_usd:nullableNumber, operating_margin_pct:nullableNumber,
+    }),
+    cluster_summary:record({
+      filings_parsed:integer, filings_unavailable:integer, scope:text,
+      open_market_buy_count:integer, open_market_sell_count:integer,
+      open_market_buy_usd:numeric, open_market_sell_usd:numeric, net_insider_usd:numeric,
+      unique_buyers:integer, unique_sellers:integer, cluster_buy_signal:flag, insider_buy_sell_ratio:nullableNumber,
+    }),
+    insider_trades:list(record({
+      ticker:text, name:text, title:text, table:text, transaction_code:text, transaction_type:text,
+      transaction_date:{type:['string','null']}, transaction_shares:numeric,
+      transaction_price_per_share:nullableNumber, transaction_value_usd:nullableNumber,
+      shares_owned_after:nullableNumber, filing_url:text, filing_date:text,
+    })),
+    recent_8k_events:list(record({form:text,filing_date:text,filing_url:text,items:list(text)})),
+    item_402_restatement_risk:flag, activist_13d_13g:list(record({form:text,filing_date:text,filing_url:text})),
+    federal_contracts_12m:record({status:text,count:integer,top5_awards_usd:numeric}),
+  }, X402_ROUTE_MAP.get('/v1/x402/equity-dd').requiredOutputKeys),
+  Challenge:record({
+    x402Version:{type:'integer',const:2}, error:text, resource:record({url:text,description:text,mimeType:text}),
+    accepts:list(record({
+      network:text, scheme:{type:'string',const:'exact'}, asset:text, payTo:text,
+      amount:{type:'string',pattern:'^[0-9]+$',description:'Atomic USDC units. 20000 equals 0.020 USDC.'},
+      maxTimeoutSeconds:integer, extra:{type:'object'},
+    },['scheme','network','asset','payTo','amount'])),
+    extensions:record({bazaar:{type:'object'}}),
+  },['x402Version','accepts','resource']),
+  DecisionError:record({error:text,code:text,charged:flag,settled:flag},['error']),
+  SettlementUnknown:record({
+    error:text, code:{type:'string',const:'SETTLEMENT_UNKNOWN'}, charged:{type:'null'}, settled:{type:'null'},
+  },['error','code','charged','settled']),
+  DemoLimit:record({
+    error:text, payment_required:{type:'boolean',const:true}, price_usdc:numeric, next_step:text,
+    x402_endpoint:{type:'string',format:'uri',description:'Base route for a separate unsigned quote request.'},
+    request_url:{type:'string',format:'uri',description:'Optional URL with normalized arguments. If absent, use the original arguments on x402_endpoint.'},
+    request_fields:list(text), x402_catalog:{type:'string',format:'uri'},
+  },['error','payment_required','x402_endpoint','request_fields','price_usdc']),
+};
+
+const secScope = 'The limit counts recent ownership filings. A filing may contain zero or many transactions. The transaction filter affects the trade list. Cluster totals use the full filing sample and include private P/S transactions. Omit unused filters. Name, date and cursor filters are unsupported.';
+function queryParameters(spec, demo = false) {
+  return Object.entries(spec.inputSchema).map(([name,{description,...schema}]) => {
+    const param = {name,in:'query',schema,description};
+    if (name === 'ticker' && demo) Object.assign(schema,{default:'NVDA',enum:[...DEMO_EQUITY_TICKERS]});
+    if (name === 'transaction_type') param.description = 'Use one SEC code for an exact match, e.g. S for sales or F for tax withholding. Other text may match multiple descriptions.';
+    if (name === 'max_chars' && demo) {
+      Object.assign(schema,{maximum:12000,default:6000});
+      param.description = 'Maximum Markdown length in characters for the free REST sample.';
+    }
+    if (name === 'url' && demo) schema.default = 'https://eurocompliancestudio.com';
+    if (spec.inputExample[name] !== undefined) param.example = spec.inputExample[name];
+    if (!demo && (name === 'ticker' || name === 'address' || (name === 'url' && spec.path.endsWith('/web-extract')))) param.required = true;
+    return param;
+  });
+}
+
+function decisionResponses(paid, sec) {
+  const result = sec ? 'SecResult' : 'DecisionResult';
+  return {
+    200: response('JSON record. Check source status and partial coverage.',result,paid ? {
+      'PAYMENT-RESPONSE':encoded('Settlement receipt when paid via x402. Absent with Pro access.'),
+    } : undefined),
+    400: response('Invalid request. Correct the input before retrying.','DecisionError'),
+    402: paid ? response('Unsigned quote or rejected authorization. Inspect the challenge before proceeding.','Challenge',{
+      'PAYMENT-REQUIRED':encoded('x402 v2 payment challenge. Review the network, asset, amount and payee.'),
+    }) : response('Outside the free demo. No PAYMENT-REQUIRED header. Request an unsigned quote on the indicated x402 route with the same arguments.','DemoLimit'),
+    ...(paid ? {502:response('Settlement outcome unknown. Reconcile before retrying.','SettlementUnknown')} : {}),
+    503: response(paid ? 'Verification or required data unavailable. Settlement skipped.' : 'Demo data unavailable.','DecisionError'),
+  };
+}
+
+/** [path, method, operationId, summary, params?, requestBody?] */
 const ENDPOINTS = [
   ['/v1/auth-check', 'get', 'checkProAuth', 'Check whether supplied X-API-Key or RapidAPI proxy secret has Pro entitlement'],
   ['/v1/ats-jobs', 'get', 'getAtsJobs', 'Direct ATS Jobs (Greenhouse, Lever & Ashby)', [p('companies', 'string', 'greenhouse:stripe,ashby:linear'), p('keywords'), p('remote_only', 'boolean'), p('limit', 'integer', 20)]],
@@ -30,14 +129,14 @@ const ENDPOINTS = [
   ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [p('symbols', 'string', '2330,2317,2454,2382,6669'), p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
   ['/v1/tariff-hts-lookup', 'get', 'lookupTariffHts', 'Dated USITC tariff schedule and UK HMRC code search. Check edition, classification and Chapter 99 references.', [p('keyword', 'string', 'laptop'), p('country', 'string', 'US', ['US', 'UK']), p('limit', 'integer', 15)]],
   ['/v1/eu-ted-tenders', 'get', 'getEuTedTenders', 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)', [p('countries'), p('keyword'), p('days', 'integer', 14), p('limit', 'integer', 15)]],
-  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Pan-EU & LATAM KYB Registry (FR INSEE, PL Biala Lista, CZ ARES, NO Brreg, BR CNPJ, GLEIF LEI, EU VIES VAT)', [p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q', 'string', 'mistral'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
+  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Company registry or VAT lookup. Check the named source and its coverage, including any fallback to GLEIF.', [p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q', 'string', 'mistral'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
   ['/v1/france-bodacc-events', 'get', 'getFranceBodaccEvents', 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events', [p('q'), p('family'), p('department'), p('limit', 'integer', 15)]],
   ['/v1/spain-boe-gazette', 'get', 'getSpainBoeGazette', 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders', [p('date'), p('keyword'), p('limit', 'integer', 25)]],
   ['/v1/china-modelscope-radar', 'get', 'getChinaModelScopeRadar', 'China Alibaba ModelScope Open-Weights AI Model Releases', [p('q'), p('sort', 'string', 'GmtModified'), p('limit', 'integer', 15)]],
   ['/v1/eu-ctis-trials', 'get', 'getEuCtisTrials', 'EU Clinical Trials Information System (CTIS) Public Trial Search', [p('keyword', 'string', 'oncology'), p('limit', 'integer', 15)]],
   ['/v1/global-recalls', 'get', 'getGlobalProductRecalls', 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)', [p('q'), p('gtin'), p('source', 'string', 'ALL', ['ALL', 'FR', 'US', 'EU']), p('limit', 'integer', 15)]],
   ['/v1/eu-site-compliance', 'get', 'auditEuSiteCompliance', 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)', [p('url', 'string', 'https://apify.com')]],
-  ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Deterministic EN 16931 XRechnung/Factur-X XML Validator & EU EUDR TRACES CSV/KML/GeoJSON Auto-Repairer', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
+  ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Review invoice XML structure and arithmetic or inspect EUDR geometry. Check the output before submission.', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
   ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch Invoice review CSV & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], JSON_BODY, { 402: { description: 'Pro API Key Required' } }],
   ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [p('url', 'string', 'https://eurocompliancestudio.com')]],
   ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', '2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark Dataset (Top 100 Brands)'],
@@ -55,17 +154,17 @@ const ENDPOINTS = [
   ['/v1/cpsc-cpc', 'post', 'generateCpscCpc', "Prepare Draft US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 Tracking Label", [], JSON_BODY],
   ['/v1/epr-lucid-calc', 'post', 'calculateEuEprLucid', 'EU Packaging EPR Calculator (Germany VerpackG LUCID & France AGEC/CITEO Triman Annual kg & Fee Estimate)', [], JSON_BODY],
   ['/v1/x402/catalog', 'get', 'getX402Catalog', 'Machine-Readable Dual-Chain (Base + Solana USDC) x402 v2 Discovery Catalog & Bazaar Schemas'],
-  ['/v1/x402/equity-dd', 'get', 'getX402EquityDd', 'x402 v2 ($0.02 Base+Solana USDC): Fused SEC EDGAR Form 4 Insider Clusters, 8-K Item 4.02 Risk, 13D/13G, USAspending Contracts & Verdict', [{ ...p('ticker'), required:true, example:'NVDA' }, { name:'limit', in:'query', description:'Maximum recent ownership filings. A filing can include multiple transactions.', schema:{ type:'integer', minimum:1, maximum:8, default:5 } }, p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
-  ['/v1/x402/insider-trades', 'get', 'getX402InsiderTrades', 'x402 v2 ($0.02 Base+Solana USDC): SEC Insider Trades by Filing, Cluster Scoring and 8-K Risk', [{ ...p('ticker'), required:true, example:'AAPL' }, { name:'limit', in:'query', description:'Maximum recent ownership filings. A filing can include multiple transactions.', schema:{ type:'integer', minimum:1, maximum:10, default:5 } }, p('transaction_type'), p('form_type', 'string', undefined, ['4', '4/A', '5', '5/A'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
-  ['/v1/x402/prediction-edge', 'get', 'getX402PredictionEdge', 'x402 v2 ($0.015 Base+Solana USDC): Polymarket CLOB Orderbook Depth, 5-Size VWAP Slippage ($100-$10k), Dynamic Taker Fee & indicative Kalshi comparison', [p('query', 'string', 'bitcoin'), p('slug'), p('market_id')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
-  ['/v1/x402/token-verdict', 'get', 'getX402TokenVerdict', 'x402 v2 ($0.02 Base+Solana USDC): Dual-Chain Solana + Base/EVM Pre-Trade Token Safety & Liquidity Verdict (GoPlus + DexScreener + RugCheck)', [p('address', 'string', 'So11111111111111111111111111111111111111112'), p('chain', 'string', 'solana', ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'])], undefined, { 402: { description: 'x402 v2 Payment Required ($0.02 USDC on Base or Solana)' } }],
-  ['/v1/x402/company-compliance-dd', 'get', 'getX402CompanyComplianceDd', 'x402 v2 ($0.05 Base+Solana USDC): Pan-EU / LATAM / Global KYB + France BODACC Insolvency + Live EU Site Compliance & Google UCP Dossier', [p('q', 'string', 'mistral'), p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('url'), p('vat_country'), p('vat_number')], undefined, { 402: { description: 'x402 v2 Payment Required ($0.05 USDC on Base or Solana)' } }],
-  ['/v1/x402/web-extract', 'get', 'getX402WebExtract', 'x402 v2 ($0.015 Base+Solana USDC): SSRF-Hardened URL to Clean Markdown, Headings, OpenGraph, JSON-LD, Contacts, Tech Stack & Prompt-Injection Scanner', [p('url', 'string', 'https://eurocompliancestudio.com'), p('max_chars', 'integer', 12000)], undefined, { 402: { description: 'x402 v2 Payment Required ($0.015 USDC on Base or Solana)' } }],
-  ['/v1/demo/equity-dd', 'get', 'getDemoEquityDd', 'FREE Sandbox Preview (NVDA/AAPL/MSFT/GOOGL/TSLA): Live SEC Form 4 Clusters, SEC XBRL Fundamentals, 8-K Risk & Verdict', [p('ticker', 'string', 'NVDA', ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'TSLA'])]],
-  ['/v1/demo/prediction-edge', 'get', 'getDemoPredictionEdge', 'FREE Sandbox Preview (bitcoin/eth/fed/ai): Live Polymarket CLOB 5-Size Slippage, Dynamic Taker Fee & Kalshi Cross-Venue Match', [p('query', 'string', 'bitcoin', ['bitcoin', 'eth', 'fed', 'ai'])]],
-  ['/v1/demo/token-verdict', 'get', 'getDemoTokenVerdict', 'FREE Sandbox Preview (SOL/USDC/WETH): Live Dual-Chain Solana + Base Token Safety & Liquidity Verdict', [p('address', 'string', 'So11111111111111111111111111111111111111112'), p('chain', 'string', 'solana', ['solana', 'base'])]],
-  ['/v1/demo/company-compliance-dd', 'get', 'getDemoCompanyComplianceDd', 'FREE Sandbox Preview (mistral/sap/spotify): Live Pan-EU KYB + BODACC Insolvency + Site Compliance Dossier', [p('q', 'string', 'mistral', ['mistral', 'sap', 'spotify']), p('country', 'string', 'FR')]],
-  ['/v1/demo/web-extract', 'get', 'getDemoWebExtract', 'FREE Sandbox Preview (eurocompliancestudio.com/example.com): Live Injection-screened URL to Clean Markdown', [p('url', 'string', 'https://eurocompliancestudio.com')]],
+  ['/v1/x402/equity-dd', 'get', 'getX402EquityDd', 'SEC annual facts, ownership filings, 8-K events and federal award matches'],
+  ['/v1/x402/insider-trades', 'get', 'getX402InsiderTrades', 'SEC ownership filings, transaction rows and cluster totals'],
+  ['/v1/x402/prediction-edge', 'get', 'getX402PredictionEdge', 'Polymarket depth, slippage estimates and indicative Kalshi comparison'],
+  ['/v1/x402/token-verdict', 'get', 'getX402TokenVerdict', 'Token risk and liquidity observations on supported chains'],
+  ['/v1/x402/company-compliance-dd', 'get', 'getX402CompanyComplianceDd', 'Company or VAT lookup with optional website checks'],
+  ['/v1/x402/web-extract', 'get', 'getX402WebExtract', 'Extract Markdown and metadata from a public website'],
+  ['/v1/demo/equity-dd', 'get', 'getDemoEquityDd', 'Free SEC filing sample for five tickers', queryParameters(X402_ROUTE_MAP.get('/v1/x402/equity-dd'),true)],
+  ['/v1/demo/prediction-edge', 'get', 'getDemoPredictionEdge', 'Free market depth and slippage sample', [p('query','string','bitcoin',[...DEMO_PREDICTION_QUERIES].filter(Boolean))]],
+  ['/v1/demo/token-verdict', 'get', 'getDemoTokenVerdict', 'Free token risk sample for wrapped SOL, Solana USDC, Base USDC and Base WETH', [p('address','string','So11111111111111111111111111111111111111112',[...DEMO_TOKEN_ADDRESSES]),p('chain','string',undefined,['solana','base'])]],
+  ['/v1/demo/company-compliance-dd', 'get', 'getDemoCompanyComplianceDd', 'Free company lookup sample', [p('q','string','mistral',[...DEMO_COMPLIANCE_QUERIES]),p('country','string','FR',X402_ROUTE_MAP.get('/v1/x402/company-compliance-dd').inputSchema.country.enum)]],
+  ['/v1/demo/web-extract', 'get', 'getDemoWebExtract', 'Free extraction sample for eurocompliancestudio.com and example.com', queryParameters(X402_ROUTE_MAP.get('/v1/x402/web-extract'),true)],
 ];
 
 export const OPENAPI_PATHS = ENDPOINTS.map(([path]) => path);
@@ -76,8 +175,8 @@ export function buildOpenApi(origin) {
   const hit = SPEC_MEMO.get(o);
   if (hit) return hit;
   const paths = {};
-  for (const [path, method, operationId, summary, parameters, requestBody, extraRes] of ENDPOINTS) {
-    const op = { operationId, summary, responses: { ...STD_RES, ...(extraRes || {}) } };
+  for (const [path, method, operationId, summary, parameters, requestBody] of ENDPOINTS) {
+    const op = { operationId, summary, responses: { ...STD_RES } };
     if (path === '/v1/compliance-batch') op.security = [{ ApiKeyAuth: [] }];
     else if (!path.startsWith('/v1/x402/') || path === '/v1/x402/catalog') op.security = [];
     if (parameters?.length) op.parameters = parameters;
@@ -85,9 +184,21 @@ export function buildOpenApi(origin) {
       op.requestBody = { required: true, content: { 'application/json': { schema: documents.get(path) } } };
     } else if (requestBody) op.requestBody = requestBody;
     if (method === 'get' && !path.startsWith('/v1/x402/')) op.responses[503] = { description: 'Required source unavailable. Retry later.' };
-    if (path.startsWith('/v1/x402/') && path !== '/v1/x402/catalog') {
-      op.responses[502] = { description: 'SETTLEMENT_UNKNOWN. Reconcile the transaction before retrying.' };
-      op.responses[503] = { description: 'Verification or required data unavailable. Settlement skipped.' };
+    const paid = X402_ROUTE_MAP.get(path);
+    if (paid || path.startsWith('/v1/demo/')) {
+      const sec = Boolean(paid?.inputSchema.ticker) || path === '/v1/demo/equity-dd';
+      op.responses = decisionResponses(paid,sec);
+      if (sec) op.description = secScope;
+      if (path === '/v1/demo/token-verdict') op.description = 'Leave both arguments out for wrapped SOL. When specifying a chain, also supply its matching address.';
+      if (paid) {
+        op.summary = summary+' · '+paid.priceUsd.toFixed(3)+' USDC';
+        op.parameters = queryParameters(paid);
+        op.security = [{ApiKeyAuth:[]},{PaymentSignature:[]},{}];
+        op.description = 'Send an unsigned GET without credentials for a quote. For execution, use a Pro key or an authorized x402 v2 client on Base or Solana. Preserve the original URL and query. Catalog examples are illustrative. Reconcile any signed timeout before retrying.' + (sec ? ' '+secScope : '');
+        if (path.endsWith('/company-compliance-dd')) op.description += ' Supply q, url or vat_number. Include vat_number when using vat_country.';
+        if (path.endsWith('/prediction-edge')) op.description += ' Use only one of slug and market_id.';
+      }
+      op.externalDocs = {url:o+'/benchmarks',description:'Try SEC research and preview unsigned quotes'};
     }
     if (path === '/v1/compliance-batch') op.responses[402] = { description: 'Pro subscription required.' };
     paths[path] = { [method]: op };
@@ -96,17 +207,19 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '4.2.5',
+      version: '4.2.6',
       contact: {
         name: 'Ultrathink Labs',
         email: 'ijgc1020pr@gmail.com',
         url: 'https://eurocompliancestudio.com',
       },
-      description: '50 Cloudflare Edge API endpoints (6 dual-chain Base+Solana x402 v2 APIs + 5 keyless Free Sandbox Demo routes + 39 compliance/data APIs) & 41 Remote MCP tools covering SEC XBRL + Form 4 Insider DD, Polymarket CLOB 5-size slippage + indicative Kalshi comparison, Solana+Base token safety, EU EN 16931/EUDR/CBAM/DPP/KYB, and injection-screened web extraction.',
+      description: '50 REST endpoints with five free demos and six x402 v2 routes. Explore SEC filings, market data, public registries and document checks. The MCP server offers 41 tools.',
     },
     servers: [{ url: o }],
     components: {
+      schemas,
       securitySchemes: {
+        PaymentSignature: { type:'apiKey', in:'header', name:'PAYMENT-SIGNATURE', description:'Base64 x402 v2 authorization for a reviewed quote. Omit when requesting a quote.' },
         ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
         BearerAuth: { type: 'http', scheme: 'bearer' },
       },

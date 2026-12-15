@@ -1,0 +1,194 @@
+import { escHtml } from './utils.js';
+import { BASE_NETWORK, BASE_USDC_ASSET, SOLANA_NETWORK, SOLANA_USDC_ASSET, getPayToConfig, X402_ROUTE_MAP } from './x402.js';
+
+// Embedded verbatim. Use browser primitives only, including after bundling.
+const trialScript = String.raw`(function trialApp() {
+  const id = name => document.getElementById(name);
+  const preview = id('preview'), quote = id('quote'), result = id('result'), price = id('price');
+  const tabs = Array.from(document.querySelectorAll('[data-ticker]'));
+  const config = JSON.parse(id('config').textContent);
+  const source = /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/(\d+)\/\d+\/[\d-]+-index\.html?$/;
+  const options = {credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'};
+  let ticker = 'NVDA', epoch = 0;
+  function node(tag,text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+  }
+  function output(data) {
+    const summary = data.cluster_summary, rows = data.insider_trades;
+    const cik = {NVDA:1045810,AAPL:320193,MSFT:789019,GOOGL:1652044,TSLA:1318605}[ticker];
+    if (!/^\d{10}$/.test(data.company?.cik) || Number(data.company.cik) !== cik ||
+        typeof data.company.name !== 'string' || !data.company.name.trim() ||
+        typeof data.timestamp_utc !== 'string' || !/^\d{4}-\d\d-\d\dT/.test(data.timestamp_utc)) throw Error();
+    if (data.tier !== 'free_sandbox_demo' || data.company?.ticker !== ticker ||
+        !Number.isInteger(summary?.filings_parsed) || summary.filings_parsed < 0 || summary.filings_parsed > 5 ||
+        !Number.isInteger(summary.filings_unavailable) || summary.filings_unavailable < 0 ||
+        !Array.isArray(rows) || rows.some(r => r.ticker !== ticker || Number(source.exec(r.filing_url)?.[1]) !== cik ||
+          typeof r.name !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(r.filing_date) ||
+          !/^[A-Z]$/.test(r.transaction_code) || !['non_derivative','derivative'].includes(r.table))) throw Error();
+    const partial = data.partial || summary.filings_unavailable > 0;
+    const status = node('p', partial ? 'Partial sample · Some filings could not be read.' : 'Free preview · SEC ownership filings');
+    status.className = partial ? 'warn' : 'eyebrow';
+    const heading = node('h2',ticker + ' · ' + data.company.name);
+    const figures = node('div','');
+    figures.className = 'figures';
+    const counts = code => rows.filter(r => r.table === 'non_derivative' && r.transaction_code === code).length;
+    for (const [label,value] of [['Filings read',summary.filings_parsed],['Transactions',rows.length],['P · Buys',counts('P')],['S · Sales',counts('S')]]) {
+      const pair = node('div','');
+      pair.append(node('strong',value),node('span',label));
+      figures.append(pair);
+    }
+    const detail = node('details','');
+    detail.append(node('summary',rows.length ? 'Inspect transaction sources (' + rows.length + ')' : 'No transaction rows in this sample'));
+    for (const row of rows) {
+      const link = node('a',row.filing_date + '  ·  ' + row.transaction_code + '  ·  ' + row.name + ' ↗');
+      link.href = row.filing_url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      detail.append(link);
+    }
+    const date = new Date(data.timestamp_utc);
+    if (!Number.isFinite(+date)) throw Error();
+    result.replaceChildren(status,heading,figures,detail,node('small','Response issued ' + date.toISOString().slice(0,16).replace('T',' ') + ' UTC. Check each filing date.'));
+  }
+  function select(button) {
+    epoch++;
+    ticker = button.dataset.ticker;
+    for (const tab of tabs) tab.setAttribute('aria-pressed',String(tab === button));
+    preview.disabled = quote.disabled = false;
+    preview.textContent = 'Preview ' + ticker;
+    quote.textContent = 'Check price for ' + ticker;
+    id('command').textContent = config.cli + ' equity ' + ticker + ' --free --json';
+    id('unsigned').textContent = config.cli + ' quote insider-trades ' + ticker + ' --json';
+    id('sample').href = '/v1/demo/equity-dd?ticker=' + ticker + '&limit=5';
+    result.replaceChildren(node('h2',ticker),node('p','Select Preview to load up to five recent filings for this issuer.'));
+    price.replaceChildren();
+  }
+  for (const tab of tabs) tab.addEventListener('click',() => select(tab));
+  async function request(isQuote) {
+    const token = epoch, btn = isQuote ? quote : preview, panel = isQuote ? price : result;
+    btn.disabled = true;
+    const controller = new AbortController();
+    const stop = setTimeout(() => controller.abort(),18000);
+    panel.replaceChildren(node('p',isQuote ? 'Checking the unsigned quote…' : 'Loading ' + ticker + ' filings…'));
+    try {
+      const path = isQuote ? config.path + '?ticker=' + ticker + '&limit=10' : id('sample').href;
+      const res = await fetch(path,{...options,signal:controller.signal});
+      if (res.headers.has('content-range')) throw Error();
+      const data = await res.json();
+      if (token !== epoch) return;
+      if (!isQuote) {
+        if (res.status !== 200) throw Error();
+        output(data);
+      } else {
+        const matches = item => item?.x402Version === 2 && item.resource?.url === location.origin + config.path &&
+          item.invalidReason == null && item.error === 'Payment Required' &&
+          Array.isArray(item.accepts) && item.accepts.length === 2 &&
+          config.terms.every(term => item.accepts.some(a => a.scheme === 'exact' && a.network === term.network &&
+            a.asset === term.asset && a.payTo === term.payTo && a.amount === config.amount));
+        if (res.status !== 402 || !matches(data) || !res.headers.has('payment-required')) throw Error();
+        for (const name of ['payment-required','x-payment-required']) {
+          const encoded = res.headers.get(name);
+          if (encoded != null && !matches(JSON.parse(atob(encoded)))) throw Error();
+        }
+        price.replaceChildren(node('strong',ticker + ' · ' + config.usdc + ' USDC per request'),
+          node('p','Base or Solana · Up to 10 filings. HTTP 402 received. No funds sent.'));
+      }
+    } catch {
+      if (token === epoch) panel.replaceChildren(node('p',isQuote ?
+        'Quote unavailable or terms changed. No funds sent. Try again.' :
+        'Could not verify the ' + ticker + ' sample. Try the preview again or open the JSON response.'));
+    } finally {
+      clearTimeout(stop);
+      if (token === epoch) btn.disabled = false;
+    }
+  }
+  preview.addEventListener('click',() => request(false));
+  quote.addEventListener('click',() => request(true));
+  document.querySelectorAll('[data-script]').forEach(el => el.hidden = false);
+})();`;
+
+const style = `
+*{box-sizing:border-box}body{margin:0;background:#f5f5ee;color:#132d2a;font:16px/1.54 system-ui,sans-serif}
+.wrap{max-width:1160px;padding-inline:clamp(18px,5vw,64px);margin:auto}
+header,footer,.row,.tabs,.links,.title{display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px}
+header,footer,.row,.title{justify-content:space-between}header{min-height:84px;padding-block:14px;border-bottom:1px solid #c8d1c9}
+.brand{display:flex;gap:10px;align-items:center;font-size:20px;letter-spacing:-.7px;text-decoration:none;font-weight:750}
+a{color:#075b50;text-underline-offset:.23em}a:hover{text-decoration-thickness:2px}
+nav a,footer a,.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
+nav a+a{margin-left:18px}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
+button{border:1px solid #879c93;padding:10px 17px;border-radius:9px;background:transparent;color:inherit;transition:background .16s,transform .16s}
+button:hover{background:#e0e7dc}button:active{transform:translateY(1px)}button:disabled{cursor:progress;opacity:.75}
+button[aria-pressed=true],.primary{background:#103c36;color:#fff;border-color:#103c36}.primary:hover{background:#1b5148}
+:focus-visible{outline:3px solid #cb5600;outline-offset:4px}.skip{position:absolute;left:-200vw}.skip:focus{left:10px;top:10px;background:white;padding:8px}
+main{padding-block:clamp(38px,6vw,74px) 48px}h1,h2,h3,p{margin:0}h1,h2{letter-spacing:-.045em;line-height:1.07;text-wrap:balance}
+h1{font-size:clamp(38px,5.7vw,68px);max-width:15ch;margin-block:16px 22px;font-weight:630}
+h2{font-size:clamp(26px,3vw,36px);font-weight:640}h3{font-size:17px}
+.lead{font-size:clamp(17px,1.7vw,20px);max-width:54ch;color:#38544f}
+.eyebrow,th{font:600 12px/1.5 ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.09em}
+.grid{display:grid;grid-template-columns:1fr 1.05fr;gap:clamp(24px,4vw,50px);align-items:center}
+.grid>*{min-width:0}.tabs{gap:6px;margin:28px 0 14px}.tabs button{font-size:14px;padding:9px 11px}
+.sheet{color:#f1f8ef;background:#103c36;border-radius:19px;padding:clamp(20px,3.1vw,39px);overflow-wrap:anywhere;box-shadow:0 15px 30px -26px #133f39}
+.sheet a,.sheet .eyebrow,.sheet summary{color:#c7f49f}.sheet small,.sheet p.note,.figures span{color:#d0ded9}
+.sheet h2{margin-block:14px 22px}.sheet small{display:block;font-size:13px;margin-top:12px}.sheet details a{display:block;padding:11px 0}
+.figures{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#40625b;border-block:1px solid #40625b}
+.figures div{padding:12px 0;background:#103c36}.figures div:nth-child(even){padding-left:22px}
+.figures strong{display:block;font-size:39px;font-weight:540;font-variant-numeric:tabular-nums;line-height:1.18}
+.figures span,.note{font-size:14px}.note{margin-top:16px;color:#425c57}.warn{color:#ffdf99}summary{padding-block:13px}
+section+section{border-top:1px solid #c8d1c9;margin-top:46px;padding-top:38px}
+section h2+p,.row p{margin-top:12px;max-width:57ch}.row{gap:24px}.row button{white-space:normal}
+#price:not(:empty){border-left:3px solid #227f5c;margin-top:22px;padding:12px 16px;background:#e4efdf}
+code{display:block;overflow-wrap:anywhere;font:14px/1.65 ui-monospace,Consolas,monospace;margin:9px 0 23px;padding:16px;background:#e8ebe4;border-radius:9px}
+summary{overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:16px}
+td,th{border-bottom:1px solid #cdd5cd;text-align:right;padding:12px 6px}td:first-child,th:first-child{text-align:left}
+footer{padding:20px 0 32px;border-top:1px solid #c8d1c9}footer a{overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:870px){.grid{grid-template-columns:1fr}.tabs{margin-top:22px}header{min-height:70px}h1{max-width:18ch}}
+@media(max-width:480px){nav a+a{margin-left:12px}header{gap:0 12px}.brand{font-size:18px}.tabs button{flex:1 0 29%}th{font-size:11px}td{font-size:14px}td,th{padding:10px 3px}.links{gap:4px 16px}section+section{margin-top:30px;padding-top:26px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+`;
+
+export function trialHtml(env,rows,method) {
+  const spec = X402_ROUTE_MAP.get('/v1/x402/insider-trades');
+  const pay = getPayToConfig(env);
+  const cli = 'npx -y github:ijgc1020/ultrathink-decision-desk';
+  const config = {cli,path:spec.path,amount:spec.amountAtomic,usdc:spec.priceUsd,terms:[
+    {network:BASE_NETWORK,asset:BASE_USDC_ASSET,payTo:pay.base},
+    {network:SOLANA_NETWORK,asset:SOLANA_USDC_ASSET,payTo:pay.solana},
+  ]};
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEC filing preview and API benchmarks | Ultrathink Agent Decision Desk</title>
+<meta name="description" content="Inspect SEC ownership filings, open the sources and check an unsigned x402 quote. Includes free examples and measured API response times.">
+<link rel="canonical" href="https://eurocompliancestudio.com/benchmarks"><style>${style}</style></head>
+<body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
+<header><a href="/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
+<nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav></header>
+<main id="main"><section class="grid">
+<div><p class="eyebrow">Agent Decision Desk / SEC</p><h1>Read the filings behind the trades.</h1>
+<p class="lead">Preview up to five recent ownership filings for free. See which transactions were purchases or sales, then open the original SEC records.</p>
+<div class="tabs" role="group" aria-label="Issuer" data-script hidden>${['NVDA','AAPL','MSFT','GOOGL','TSLA'].map(t=>`<button data-ticker="${t}" aria-pressed="${t==='NVDA'}">${t}</button>`).join('')}</div>
+<div class="links"><button class="primary" id="preview" data-script hidden>Preview NVDA</button><a id="sample" href="/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">Open free JSON ↗</a></div>
+<p class="note">No account or wallet needed. The preview and price check cannot sign a payment.</p></div>
+<div class="sheet"><div id="result" role="status" aria-live="polite" aria-atomic="true">
+<p class="eyebrow">Saved example · 15 Dec 2026 UTC</p><h2>NVDA · NVIDIA CORP</h2>
+<div class="figures"><div><strong>5</strong><span>Filings read</span></div><div><strong>8</strong><span>Transactions</span></div><div><strong>0</strong><span>P · Buys</span></div><div><strong>3</strong><span>S · Sales</span></div></div>
+<small>The other five rows used code F for payment of an exercise price or tax liability. <a href="https://www.sec.gov/Archives/edgar/data/1045810/000124382126000011/0001243821-26-000011-index.htm">View one filing ↗</a></small></div>
+<p class="note">P and S count non-derivative transactions, including private trades. One filing can contain several rows. <a href="https://www.sec.gov/files/form4.pdf#page=11">SEC code guide ↗</a></p></div></section>
+<section id="terms"><div class="row"><div><h2>Check the price first</h2><p>The insider trades endpoint covers other SEC issuers and up to 10 filings for ${spec.priceUsd} USDC per request. Choose Base or Solana in your own payment client.</p></div>
+<button id="quote" data-script hidden>Check price for NVDA</button></div><div id="price" role="status" aria-live="polite"></div></section>
+<section id="integrate"><h2>Try it in your terminal</h2><p>Run the free preview, then request the unsigned terms. Neither command sends a payment signature.</p>
+<h3 style="margin-top:22px">Free equity preview</h3><code id="command">${cli} equity NVDA --free --json</code>
+<h3>Insider trades quote</h3><code id="unsigned">${cli} quote insider-trades NVDA --json</code>
+<p>Verify the amount, asset, network and recipient before signing. If settlement is uncertain, check the transaction before retrying.</p>
+<div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
+<details><summary>Published recipients</summary>Base<code>${escHtml(pay.base)}</code>Solana<code>${escHtml(pay.solana)}</code></details></section>
+<section id="timings"><h2>API benchmarks</h2><p>${escHtml(method)}</p>
+<table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>
+<tbody>${rows.map(r=>`<tr><td><a href="${r.ours.replace('/x402/','/demo/')}">${escHtml(r.vertical)}</a></td><td>${r.miss_ms} ms</td><td>${r.hit_median_ms} ms</td></tr>`).join('')}</tbody></table>
+<div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
+</main><footer><span>Ultrathink Agent Decision Desk</span><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></footer></div>
+<script type="application/json" id="config">${JSON.stringify(config).replaceAll('<','\\u003c')}</script>
+<script>${trialScript}</script></body></html>`;
+}

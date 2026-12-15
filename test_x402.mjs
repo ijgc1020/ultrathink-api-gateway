@@ -165,7 +165,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.5');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.6');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -469,7 +469,7 @@ test('Astra v4.1.0 regressions: KYB 503 outage never caches or settles, clean 20
   try {
     // 1. All upstream registries return 503 -> must fail closed with 503, NEVER cache, NEVER call /settle
     globalThis.fetch = async () => Response.json({ error: 'registry outage' }, { status: 503 });
-    const req = new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } });
+    const req = new Request(`${ORIGIN}${spec.path}?q=Mistral&country=FR`, { headers: { 'payment-signature': validHeader } });
     const runOutage = async () => {
       calls.length = 0;
       const r = await handleX402Request(req, OPEN_ENV, ORIGIN, spec, () => engineCompanyComplianceDd({ q: 'Mistral', country: 'FR' }), {

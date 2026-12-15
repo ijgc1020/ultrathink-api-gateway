@@ -48,7 +48,10 @@ export function buildMcpDiscoveryJson(origin, tools) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
     schema_version: '2026-01', name: 'Ultrathink Labs — EuroCompliance & Global Edge MCP',
-    description: 'Stateless zero-storage EU compliance (XRechnung/Factur-X EN 16931, EUDR Sentinel-2 & GeoJSON, CBAM, DPP, BFSG/DSGVO), Google UCP & GEO auditor, and 40 pure-HTTP cross-nation government, compliance & x402 Agent Decision Desk tools.',
+    description: `${tools.length} MCP tools for SEC filings, market data, public registries, document review and storefront checks. Try equity_dd_verdict with NVDA for free.`,
+    sec_trial_url: `${o}/benchmarks`,
+    x402_catalog_url: `${o}/.well-known/x402`,
+    usage: 'Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
     endpoint: `${o}/mcp`, transport: 'streamable-http-jsonrpc', openapi_url: `${o}/openapi.json`,
     llms_txt_url: `${o}/llms.txt`, ucp_url: `${o}/.well-known/ucp`, a2a_agent_card_url: `${o}/.well-known/agent-card.json`,
     privacy_policy_url: `${o}/privacy`, terms_url: `${o}/terms`,

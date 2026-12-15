@@ -8,25 +8,25 @@ export const INDEXNOW_KEY = 'ut2026indexnow8f4c9a1e7b3d5a2c';
 /** [slug, lang, tab, badge, title, desc, h1, capsule, faqs] */
 const PSEO_RAW = [
   ['/ucp-validator', 'en', 4, 'ucp', 'Free Google UCP Validator (/.well-known/ucp) & Manifest Generator | EuroCompliance Studio',
-    'Validate any domain for Google Universal Commerce Protocol (/.well-known/ucp), Gemini Shopping AP2 readiness, /llms.txt, and AI crawler access — plus auto-generate a spec-compliant UCP manifest.',
+    'Review the public UCP profile, /llms.txt and crawler rules for a storefront. Download a draft manifest to adapt to your own services.',
     'Google UCP (/.well-known/ucp) Validator & Manifest Generator',
-    'A Google Universal Commerce Protocol (UCP) validator checks whether your store publishes a valid JSON business profile at /.well-known/ucp with ucp.version, HTTPS service transports, reverse-domain capabilities, and JWK signing keys so Google AI Mode and Gemini Shopping agents can discover and transact with your catalog.',
-    [['Where must the Google UCP manifest be hosted?', 'Host your unauthenticated JSON business profile at https://yourdomain.com/.well-known/ucp over HTTPS with Content-Type application/json.'], ['What fields are required in /.well-known/ucp?', 'The root ucp object requires a YYYY-MM-DD version string, a services map with HTTPS endpoints/transports (rest, mcp, or a2a), capabilities using reverse-domain names like dev.ucp.shopping.checkout, and optional root JWK signing keys.'], ['Does this UCP validator store my domain data?', 'No. All UCP, /llms.txt, and robots.txt checks run statelessly at the Cloudflare Edge with zero server storage.']]],
+    'The checker looks at the structure of the published profile and its capabilities. Confirm that your service URLs work and test checkout independently before publishing a generated draft.',
+    [['Where does the checker look for a profile?', 'It requests /.well-known/ucp on your public domain.'], ['Are checks cached?', 'Public results may be cached. Submit only a public website.']]],
   ['/ucp-checker', 'en', 4, 'ucp', 'Google Universal Commerce Protocol (UCP) & Gemini Shopping Readiness Checker',
     'Test your ecommerce store in seconds for Google UCP, Gemini Shopping readiness, /llms.txt, and GPTBot/Google-Extended rules. Free edge audit with embeddable trust badge.',
     'Gemini Shopping & Google UCP Readiness Checker',
-    'Gemini Shopping uses Google Universal Commerce Protocol (UCP) and the Agent Payments Protocol (AP2) to complete agentic purchases across Google Search AI Mode and the Gemini app. Check your /.well-known/ucp manifest, /llms.txt feed, and AI crawler permissions in under 500ms.',
+    'Inspect the published UCP profile, /llms.txt and crawler rules. Response time depends on the website and cache state. A complete check does not establish eligibility for a shopping platform.',
     [['How does Google UCP differ from /llms.txt?', '/llms.txt gives LLMs a Markdown directory of your site content, whereas /.well-known/ucp defines machine-executable commerce APIs, checkout capabilities, and cryptographic verification keys.'], ['Can Shopify stores use UCP and /llms.txt together?', 'Yes. Pair our free web checker with Ultrathink GEO & Recall Shield on Shopify for automated catalog /llms.txt generation and EU/US recall screening.']]],
   ['/llms-txt-generator', 'en', 4, 'geo', 'Free /llms.txt Generator & Validator for ChatGPT, Perplexity & Claude',
     'Verify if your domain has a valid /llms.txt file (not an HTML 404), inspect blocked AI crawlers, and generate clean AI-search readiness reports and trust badges.',
     'Free /llms.txt Validator & AI-Search (GEO) Readiness Scanner',
-    'An /llms.txt file is a root-level Markdown index that tells ChatGPT, Perplexity, Claude, and Gemini which authoritative documentation, pricing, and product URLs to cite. Validate your existing /llms.txt and detect accidental HTML soft-404 redirects instantly.',
+    'An /llms.txt file is a Markdown index of links to pages such as documentation, products and prices. Check whether the file is readable or returns an HTML error page instead.',
     [['Does /llms.txt improve ChatGPT and Perplexity citations?', 'An llms.txt file can point readers and compatible tools to useful pages. Each service decides which pages to crawl and cite. Check crawler permissions separately in robots.txt.'], ['Can I check llms.txt from Chrome?', 'Yes. Open a public webpage and click GEO & llms.txt SEO Auditor to inspect discovery files and generate a draft. Chrome restricts access to internal pages and the Web Store.']]],
   ['/ai-bot-robots-checker', 'en', 4, 'geo', 'Free AI Bot robots.txt Checker — GPTBot, ClaudeBot, PerplexityBot & Google-Extended',
-    'Check if your robots.txt accidentally blocks GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, or Google-Extended from citing your website in AI search answers.',
+    'Review crawler rules in a public robots.txt file for selected search and AI services.',
     'AI Bot robots.txt Crawler Access Checker',
-    'Many websites unknowingly block AI discovery crawlers via legacy robots.txt Disallow rules. Our RFC 9309 multi-block parser checks GPTBot, OAI-SearchBot, ClaudeBot, Anthropic-AI, PerplexityBot, and Google-Extended live in one click.',
-    [['Which AI bots matter for AI search traffic in 2026?', 'OAI-SearchBot and GPTBot power ChatGPT Search, PerplexityBot powers Perplexity, ClaudeBot powers Anthropic Claude, and Google-Extended controls Google Gemini AI grounding.'], ['How do I unblock AI search bots safely?', 'Add explicit Allow: / directives for OAI-SearchBot and PerplexityBot in your root /robots.txt while keeping private admin paths disallowed.']]],
+    'Check the crawler names and restrictions the scanner found. Confirm the applicable paths and user agents in the original robots.txt file.',
+    [['Will allowing a crawler guarantee citations?', 'No. Crawlers and search services decide whether to index or cite a page.']]],
   ['/xrechnung-viewer', 'de', 1, 'compliance', 'XRechnung 3.0.2 ansehen und Summen prüfen',
     'UBL- oder CII-Rechnung lesen, Beträge vergleichen und eine Prüf-CSV herunterladen.',
     'XRechnung ansehen und prüfen',
@@ -60,13 +60,13 @@ const PSEO_RAW = [
   ['/dmarc-spf-check', 'de', 3, 'compliance', 'Kostenloser DMARC & SPF DNS E-Mail-Sicherheits-Check (Google & Yahoo Regeln)',
     'Prüfen Sie live per DNS-over-HTTPS, ob Ihre Domain gültige _dmarc und SPF TXT-Einträge für sichere E-Mail-Zustellbarkeit veröffentlicht.',
     'DMARC & SPF DNS Checker für E-Mail-Zustellbarkeit',
-    'Ohne gültige SPF- und DMARC-DNS-Einträge blockieren Gmail, Yahoo und Microsoft geschäftliche E-Mails oder stufen Rechnungen als Spam ein. Unser Live-DNS-Scanner prüft Ihren _dmarc- und SPF-Record sekundenschnell.',
+    'Der Scanner sucht nach SPF- und DMARC-Einträgen im öffentlichen DNS. Die Zustellung einzelner Nachrichten lässt sich daraus nicht vorhersagen.',
     [['Wie funktioniert die Live-DNS-Prüfung?', 'Unser Cloudflare Edge Worker fragt live Cloudflare DNS-over-HTTPS (TXT-Records für _dmarc.domain und domain) ohne Zwischenspeicherung ab.']]],
-  ['/factur-x-validateur', 'fr', 1, 'compliance', 'Validateur & Lecteur Factur-X EN 16931 Gratuit (Sans Stockage) | Réforme 2026-2027',
-    'Validez vos factures électroniques Factur-X CII et UBL selon la norme EN 16931 (réforme française sept. 2026), vérifiez la TVA et les totaux, et exportez en CSV sans aucun stockage serveur.',
-    'Validateur & Lecteur Factur-X / EN 16931 Gratuit',
-    'En France, la réception obligatoire de factures électroniques (Factur-X, UBL, CII) démarre en septembre 2026 pour toutes les entreprises assujetties à la TVA. Validez instantanément vos XML Factur-X EN 16931 gratuitement et sans stockage serveur (100% conforme RGPD).',
-    [['Vos serveurs conservent-ils mes factures Factur-X ?', 'Jamais. La validation est 100% sans état (zero-storage) en mémoire vive et immédiatement détruite après la réponse.'], ['Quels profils Factur-X sont reconnus ?', 'Notre parseur reconnaît automatiquement les profils UN/CEFACT CII (Factur-X / ZUGFeRD) et OASIS UBL 2.1 (XRechnung / Peppol BIS 3.0).']]],
+  ['/factur-x-validateur', 'fr', 1, 'compliance', 'Vérifier les montants d’une facture Factur-X, CII ou UBL',
+    'Contrôlez les montants et la TVA de vos factures XML. Exportez une feuille de contrôle au format CSV.',
+    'Contrôler une facture Factur-X ou UBL',
+    'Comparez les montants extraits du fichier XML avec ceux de la facture originale. Avant l’envoi, utilisez un validateur complet du profil demandé.',
+    [['Quels formats sont pris en charge ?', 'Le lecteur accepte les fichiers XML CII et UBL. Pour une facture hybride Factur-X, utilisez le XML intégré au PDF.']]],
   ['/rdue-geojson-validateur', 'fr', 2, 'compliance', 'Contrôle de parcelles GeoJSON pour le RDUE',
     'Vérifiez les limites de vos parcelles, les anneaux et les surfaces en hectares.',
     'Parcelles GeoJSON et RDUE',
@@ -92,11 +92,11 @@ const PSEO_RAW = [
     'Parcelas EUDR y GeoJSON',
     'El cálculo conserva los anillos interiores y descuenta su superficie. Revisa el trazado y los requisitos del sistema de destino antes de presentar el archivo.',
     [['¿Qué formatos admite?', 'GeoJSON, tablas CSV y archivos KML sencillos. Si hay zonas excluidas, utiliza GeoJSON.']]],
-  ['/peppol-bis-validator', 'en', 1, 'compliance', 'Free Peppol BIS Billing 3.0 & EN 16931 UBL XML Validator (Zero Storage)',
-    'Validate Peppol BIS 3.0 and EN 16931 UBL 2.1 XML e-invoices instantly in your browser with zero server storage. Verify totals, tax math, VAT IDs, and download clean CSV/PDF.',
-    'Peppol BIS Billing 3.0 & EN 16931 UBL Validator',
-    'Peppol BIS Billing 3.0 is the pan-European UBL 2.1 e-invoicing profile mandated across Belgium, Germany, the Nordics, and EU public procurement. Validate your Peppol UBL XML math, currency, VAT IDs, and IBAN instantly with zero document retention.',
-    [['Does this validator support both UBL 2.1 and CII XML?', 'Yes — it validates OASIS UBL 2.1 (Peppol BIS 3.0 / XRechnung) and UN/CEFACT CII (Factur-X / ZUGFeRD) against core EN 16931 business rules.']]],
+  ['/peppol-bis-validator', 'en', 1, 'compliance', 'Review Peppol BIS invoice totals and UBL XML',
+    'Compare selected UBL invoice fields, tax amounts and totals before running a full Peppol profile check.',
+    'Review Peppol BIS invoice totals',
+    'Upload invoice XML to review selected fields and totals. Compare the amount due with the original invoice and run a full profile validator before submission.',
+    [['Which XML formats can I review?', 'The reader accepts UBL and CII invoices. The checks cover selected structure and arithmetic.']]],
   ['/en16931-xml-validator', 'en', 1, 'compliance', 'Review UBL and CII e-invoices',
     'Inspect EN 16931 invoice fields, compare totals and save a review worksheet.',
     'Review an electronic invoice',
@@ -107,16 +107,16 @@ const PSEO_RAW = [
     'Product recall lookup',
     'A barcode can appear on multiple lots. A matching record needs review. A missing result cannot establish product safety.',
     [['Which sources support barcodes?', 'This search uses RappelConso in France. The wider recalls API also offers keyword feeds from the US and EU.']]],
-  ['/factura-electronica-en16931', 'es', 1, 'compliance', 'Validador Gratuito de Factura Electrónica Europea EN 16931 (UBL / CII / Factur-X)',
-    'Valida y visualiza facturas electrónicas XML europeas EN 16931, comprueba IVA, totales, IBAN y exporta a PDF humano o CSV sin guardar archivos en el servidor.',
-    'Validador de Factura Electrónica Europea EN 16931 XML',
-    'Comprueba tus facturas electrónicas europeas EN 16931 (UBL 2.1, Peppol BIS 3.0, XRechnung y Factur-X CII) al instante y sin almacenamiento en servidor. Verifica cálculos de impuestos, divisas, identificadores fiscales y genera vista previa imprimible en PDF.',
-    [['¿Se guardan mis facturas XML?', 'No. Todo el procesamiento es sin estado (zero-storage) para proteger los datos fiscales y cumplir con el RGPD.']]],
-  ['/eu-vat-vies-checker', 'en', 5, 'compliance', 'Free Live EU VIES VAT Number & Pan-EU KYB Company Registry Verifier',
-    'Verify European VAT numbers live via EU VIES and look up corporate registry entities across France INSEE, Poland Biala Lista, Czech ARES, Norway Brreg, Brazil CNPJ & GLEIF LEI.',
-    'Live EU VIES VAT & Pan-European KYB Registry Checker',
-    'Verify counterparty VAT numbers and legal entity status before issuing B2B reverse-charge invoices. Query live EU VIES VAT validation alongside official national registries in France, Poland, Czechia, Norway, Brazil, and global GLEIF LEI via a single edge API.',
-    [['Does this query live government registries?', 'Yes — every lookup hits official government APIs in real time with sub-second Cloudflare Edge routing.']]],
+  ['/factura-electronica-en16931', 'es', 1, 'compliance', 'Revisión de importes de factura electrónica EN 16931 en UBL y CII',
+    'Revisa el IVA, los importes y los totales de tus facturas XML y descarga una hoja de revisión en CSV.',
+    'Revisar una factura electrónica en XML',
+    'Comprueba el importe pendiente y la divisa con la factura original. Antes de enviarla, utiliza un validador completo del perfil correspondiente.',
+    [['¿Qué formatos acepta?', 'El lector admite facturas XML en UBL o CII.']]],
+  ['/eu-vat-vies-checker', 'en', 5, 'compliance', 'EU VAT number lookup using VIES',
+    'Check a VAT number with its country prefix and review the VIES result. Use the registry API separately for company research.',
+    'Check an EU VAT number',
+    'VIES reports VAT registration status. Confirm company identity and relevant dates independently. An unavailable service leaves the result unresolved.',
+    [['How should I read an unavailable result?', 'Retry the lookup later. A service outage does not establish that a VAT number is invalid.']]],
   ['/us-hts-tariff-checker', 'en', 5, 'compliance', 'US HTS and UK tariff code search | EuroCompliance Studio',
     'Find candidate US and UK commodity codes by product or heading. Review available general rates and US Chapter 99 references.',
     'Search US and UK tariff codes',
@@ -161,39 +161,52 @@ export function buildSitemapXml(origin, extraPaths = []) {
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${corePaths.map(([p, prio, freq]) => `<url><loc>${o}${escXml(p)}</loc><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`).join('')}</urlset>`;
 }
 
+export function secDiscoveryGuide(origin) {
+  return `## SEC filing research
+
+- [Try the SEC demo and preview unsigned x402 quotes](${origin}/benchmarks)
+- [Free NVDA sample](${origin}/v1/demo/equity-dd?ticker=NVDA&limit=5) or MCP tool \`equity_dd_verdict\`. Free tickers are NVDA, AAPL, MSFT, GOOGL and TSLA.
+- For other issuers, use an eligible Pro key or request a quote from [equity research](${origin}/v1/x402/equity-dd?ticker=NVDA&limit=5) or [insider trades](${origin}/v1/x402/insider-trades?ticker=NVDA&limit=5). Both quote 0.020 USDC. Limits count ownership filings, up to 8 for equity and 10 for insider trades.
+- REST returns one SEC record. In MCP, check result.isError before parsing result.content[0].text. Successful calls return JSON with the record at data[0]. Tool errors can be plain text.
+- A demo HTTP 402 or MCP payment_required message points to a separate endpoint. Send an unsigned GET without credentials to request_url, or reuse your arguments on x402_endpoint. Review the PAYMENT-REQUIRED challenge before authorizing that URL and amount. Reconcile uncertain settlement before retrying.
+- Check reporting periods, missing filings and risk flags. Purchase and sale codes can include private transactions.`;
+}
+
 export function buildLlmsFullTxt(origin) {
   const pseoLines = Object.entries(PSEO_PAGES).map(([slug, p]) => `### ${p.h1}\n- URL: ${origin}${slug} (${p.lang.toUpperCase()})\n- Summary: ${p.capsule}\n`).join('\n');
   const gapLines = [...GAP_TOOLS.values()].map((t) => `- [${t.hub.replace(/^[^A-Za-z0-9]+/, '')}](${origin}${t.path}) — ${t.desc}`).join('\n');
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge MCP (Complete Reference)
 
-> Zero-storage stateless European compliance toolkit, Google Universal Commerce Protocol (UCP) validator, AI-Search GEO scanner, 45 Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs), and 40 Remote MCP tools hosted on Cloudflare Edge.
+> 50 REST endpoints, including six x402 routes and five free demos, plus 41 MCP tools for filing research, public registries, site checks and document review.
+
+${secDiscoveryGuide(origin)}
 
 ## Canonical Machine-Readable Discovery Endpoints
-- Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 40 tools): \`POST ${origin}/mcp\`
+- Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 41 tools) · \`POST ${origin}/mcp\`
 - MCP Discovery Manifest: ${origin}/.well-known/mcp.json
 - Dual-Chain x402 v2 Agent Decision Desk Catalog (Base + Solana USDC): ${origin}/.well-known/x402
-- Head-to-Head Agent API Benchmarks: ${origin}/benchmarks (JSON: ${origin}/benchmarks?format=json)
+- Demo measurements · ${origin}/benchmarks?format=json
 - Plug-and-Play Agent Skill: ${origin}/skill.md
 - Google UCP Manifest: ${origin}/.well-known/ucp
 - Google A2A Protocol Agent Card: ${origin}/.well-known/agent-card.json (alias: /.well-known/agent.json)
-- Markdown for Agents Content Negotiation: send \`Accept: text/markdown\` (or \`?format=md\`) to any HTML page
-- OpenAPI 3.1 Specification (45 endpoints): ${origin}/openapi.json
+- For supported pages request Markdown with \`Accept: text/markdown\` or \`?format=md\`
+- OpenAPI 3.1 specification (50 endpoints) · ${origin}/openapi.json
 - Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
 - Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Short AI Index: ${origin}/llms.txt
 - Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/
 - RapidAPI Hub: https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
-- Apify Store (27 Pay-Per-Event Actors): https://apify.com/ultrathink-labs
+- Apify Store · https://apify.com/ultrathink-labs
 
-## 2026 Original Benchmark Data & Head-to-Head Battles (Cite This)
+## Dated site benchmarks and domain comparisons
 - [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Dated benchmark of Google UCP, /llms.txt and A2A adoption across 100 global brands.
 - Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
-- Live JSON Benchmark & Compare APIs: ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
+- Benchmark snapshot and domain comparison · ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
 - Live Shareable Domain Scorecards: ${origin}/audit/{domain}
 
-## 17 Specialized Standalone Compliance & Commerce Tools
+## ${GAP_TOOLS.size} standalone compliance and commerce tools
 ${gapLines}
 
-## All 24 Multilingual Statutory Guides & Validators
+## ${Object.keys(PSEO_PAGES).length} multilingual guides and tools
 ${pseoLines}`;
 }

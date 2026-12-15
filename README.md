@@ -1,8 +1,15 @@
-# Ultrathink API Gateway · 4.2.5
+# Ultrathink API Gateway · 4.2.6
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
 [Service status](https://api.eurocompliancestudio.com/health) · [50 OpenAPI paths](https://api.eurocompliancestudio.com/openapi.json) · [41 MCP tools](https://api.eurocompliancestudio.com/.well-known/mcp.json) · [5 agent skills](skills) · [6 x402 routes](https://api.eurocompliancestudio.com/v1/x402/catalog)
+
+## Inspect the product before connecting a wallet
+
+[Preview SEC records and check an unsigned price](https://eurocompliancestudio.com/benchmarks). Preview requests inspect up to five recent filings. The insider trades quote covers up to ten. One filing can contain many rows. P and S can include private trades.
+
+Use the CLI with `--free` to stay in the sandbox, or use `quote` to see USDC terms without sending a payment signature. In the underlying API, repeat the exact selectors and filters when requesting a quote. The catalog includes examples. Never substitute the catalog example for your chosen issuer. Check the recipient, asset, amount and chain before authorizing. If settlement is unknown, confirm the previous transaction before trying again.
+
 
 ## Start with a free sample
 
@@ -41,6 +48,7 @@ Use `https://api.eurocompliancestudio.com/mcp` for Streamable HTTP. For a client
 For stdio clients, use the [Claude Desktop bridge configuration](examples/claude-desktop-config.json). It launches the separate [Decision Desk CLI and SDK](https://github.com/ijgc1020/ultrathink-decision-desk) with `mcp --free`. Install Node.js with npm and Git first. The gateway package itself is private. The CLI commands below obtain the companion package from GitHub.
 
 ```bash
+npx -y github:ijgc1020/ultrathink-decision-desk quote insider-trades NVDA --json
 npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json
 npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin --free
 npx -y github:ijgc1020/ultrathink-decision-desk compliance Mistral FR --free

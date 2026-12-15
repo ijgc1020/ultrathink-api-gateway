@@ -3,7 +3,7 @@ import { ATLAS } from './atlas.js';
 import { labels, documentPanel } from './workbench.js';
 import { DESK_CLIENT } from './desk_client.js';
 import { STUDIO_CONTROLS } from './studio_controls.js';
-import { buildFaqJsonLdObj, PSEO_PAGES, renderPseoFooterContent } from './pseo_catalog.js';
+import { buildFaqJsonLdObj, PSEO_PAGES, renderPseoFooterContent, secDiscoveryGuide } from './pseo_catalog.js';
 import { APIFY_URL, CLIENT_UTIL_JS, IC, RAPIDAPI_PRICING_URL, renderPage } from './ssr_kit.js';
 import { STUDIO_CSS } from './studio_style.js';
 import { GAP_TOOLS, HUB_GRID_HTML } from './tool_catalog.js';
@@ -16,12 +16,13 @@ const I18N = {
   es: { lang:'es', title:'EuroCompliance Studio — Factura Electrónica y EUDR TRACES', desc:'Revisa importes de facturas UBL y CII, parcelas GeoJSON y sitios de comercio electrónico.' },
 };
 const API_LINKS = [
+  ['pri', '/benchmarks', 'Free SEC trial and unsigned quotes'],
   ['pri', '/v1/ucp-audit?url=https://eurocompliancestudio.com', 'Google UCP Audit API'],
   ['pri', '/v1/ucp-compare?a=allbirds.com&amp;b=amazon.com', 'UCP Brand vs Brand API'],
   ['pri', '/v1/taiwan-monthly-revenue?symbols=2330,2317,2454,2382,6669', 'Taiwan Semi Monthly Rev (TSMC)'],
   ['', '/v1/tariff-hts-lookup?keyword=laptop&amp;country=US', 'USITC 10-Digit HTS Tariff'],
   ['', '/v1/eu-ted-tenders?countries=DEU,FRA&amp;limit=5', 'EU TED v3 Tenders'],
-  ['', '/v1/eu-kyb-registry?country=FR&amp;q=mistral', 'France INSEE KYB'],
+  ['', '/v1/eu-kyb-registry?country=FR&amp;q=mistral', 'French company search'],
   ['', '/v1/eu-kyb-registry?vat_country=IE&amp;vat_number=6388047V', 'EU VIES VAT Check'],
   ['', '/v1/france-bodacc-events?limit=5', 'France BODACC Insolvencies'],
   ['', '/v1/spain-boe-gazette?limit=5', 'Spain BOE Gazette'],
@@ -127,11 +128,12 @@ export function renderLlmsTxt(origin) {
   const gapLinks = [...GAP_TOOLS.values()].map((t) => `- [${t.hub}](${origin}${t.path})`).join('\n');
   return `# Ultrathink Labs — EuroCompliance Studio & Global Edge Data API
 
-> Free stateless zero-storage EU statutory compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931 validator, generator & invoice review CSV, EUDR TRACES GeoJSON & Copernicus Sentinel-2 pre-screen, EU CBAM XML, EU DPP GS1, BFSG/DSGVO/DMARC scanner), Google UCP (/.well-known/ucp) & Google A2A validator, 45 Edge API endpoints (including 6 dual-chain Base+Solana x402 v2 Agent Decision Desk APIs), and 40 Remote MCP tools. Supports Markdown for Agents via \`Accept: text/markdown\` or \`?format=md\`.
+> 50 REST endpoints and 41 MCP tools for SEC research, public data, storefront checks and document review. Five demos are free. Six paid routes support x402 on Base and Solana.
+
+${secDiscoveryGuide(origin)}
 
 ## Core Interactive Tools & Benchmarks (EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)
-- [Ultrathink Agent Decision Desk Benchmarks (x402 v2)](${origin}/benchmarks)
 - [Plug-and-Play Agent Skill (/skill.md)](${origin}/skill.md)
 - [Dual-Chain x402 v2 Discovery Catalog](${origin}/.well-known/x402)
 - [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard)
@@ -143,7 +145,7 @@ export function renderLlmsTxt(origin) {
 - [XRechnung 3.0.2 & ZUGFeRD Viewer (DE)](${origin}/xrechnung-viewer)
 - [Factur-X Validateur EN 16931 (FR)](${origin}/factur-x-validateur)
 - [EUDR TRACES-NT GeoJSON Auto-Repairer](${origin}/eudr-geojson-validator)
-- [40 Remote MCP Tools Directory](${origin}/mcp-tools-directory)
+- [41 remote MCP tools](${origin}/mcp-tools-directory)
 ${gapLinks}
 
 ## Machine-Readable APIs, UCP, A2A & MCP

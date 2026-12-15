@@ -274,7 +274,9 @@ test('MCP sample cache respects RPC identifiers, field order, character limits a
   const longer=await read(9,{url,max_chars:4000});
   assert.equal(longer.cache_status,'MISS');
   assert(longer.data[0].markdown.length>first.data[0].markdown.length);
-  assert.equal((await read(10,{url,other:'ignored'})).cache_status,'BYPASS');
+  assert.equal((await mcp('safe_web_extract',{url,other:'ignored'})).isError,true);
+  globalThis.fetch.mock.mockImplementation(async () => new Response('<!doctype html><title>Query</title><main><p>Public content for a page with query parameters.</p></main>',{headers:{'content-type':'text/html'}}));
+  assert.equal((await read(10,{url:url+'?variant=private'})).cache_status,'BYPASS');
   const gate=await mcp('company_compliance_dd',{q:'mistral',vat_number:'123'});
   assert.equal(JSON.parse(gate.content[0].text).payment_required,true);
 });

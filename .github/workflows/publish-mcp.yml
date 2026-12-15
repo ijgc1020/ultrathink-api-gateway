@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '22'
       - name: Check tariff, browser and RSS contracts
-        run: node --test --test-concurrency=1 test_hts.mjs test_news.mjs test_feeds.mjs test_studio_tariff.mjs
+        run: node --test --test-concurrency=1 test_discovery.mjs test_journey.mjs test_decision_coverage.mjs test_hts.mjs test_news.mjs test_feeds.mjs test_studio_tariff.mjs
       - name: Run Gateway Adversarial Test Suite
         run: node test_worker.mjs
       - name: Download mcp-publisher
