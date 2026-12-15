@@ -1,13 +1,13 @@
 import release from '../server.json' with { type:'json' };
 import { decisionInput, upgradeDetails } from './decision_input.js';
-import { readFilings, readNewsletter } from './public_feeds.js';
+import { readFilings, readNewsletter, readNews, readPodcasts } from './public_feeds.js';
 /**
  * Ultrathink Labs — Cloudflare Workers Edge Data Gateway + EuroCompliance Studio + x402 v2 Agent Decision Desk
  * REST, MCP, public discovery and Studio page routing.
  */
 
 import { TokenSourceUnavailable, engineCompanyComplianceDd, engineEquityDd, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './engines_agent_desk.js';
-import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineGoogleNews, enginePodcasts, engineSeoGeo, engineShopify } from './engines_core.js';
+import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineSeoGeo, engineShopify } from './engines_core.js';
 import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, KybSourceUnavailable, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
@@ -57,10 +57,10 @@ const MCP_TOOL_DEFS = [
   ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a, renderOwnHomepage), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }, true],
   ['ucp_commerce_audit', 'Audit a domain for Google UCP (/.well-known/ucp), A2A agent card, Markdown-for-Agents, /llms.txt, and AI bot access.', async (a) => [await auditUcpAndAgenticCommerce(a.url || 'https://eurocompliancestudio.com')], { url: { type: 'string', description: 'Public HTTPS URL' } }, true],
   ['ucp_compare', 'Compare two public domains head-to-head on Google UCP, A2A agent card, /llms.txt, and AI crawler permissions.', async (a) => [await compareTwoDomainsUcp(a.a || 'allbirds.com', a.b || 'amazon.com')], { a: { type: 'string' }, b: { type: 'string' } }, true],
-  ['google_news_intel', 'Fetch Google News articles and publishers for up to five comma-separated queries. Check partial coverage before relying on results.', (a) => engineGoogleNews(a), { queries: { type: 'string' }, when: { type: 'string' }, country: { type:'string' }, lang: { type:'string' }, limit: { type: 'integer' } }, true],
+  ['google_news_intel', 'Fetch Google News articles and publishers for up to five comma-separated queries. Check partial coverage before relying on results.', readNews, { queries: { type: 'string' }, when: { type: 'string' }, country: { type:'string' }, lang: { type:'string' }, limit: { type: 'integer' } }, true],
   ['enrich_domain_tech', 'Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string' } }, true],
   ['appstore_reviews', 'Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a), { appIds: { type: 'string' }, countries: { type: 'string' } }, true],
-  ['podcast_host_leads', 'Search Apple Podcasts and report public feed contacts when supplied.', (a) => enginePodcasts(a), { keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
+  ['podcast_host_leads', 'Search Apple Podcasts and report public feed contacts when supplied.', readPodcasts, { keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['shopify_catalog_apps', 'Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a), { stores: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['substack_archive', 'Read up to three public newsletter archives. Inspect coverage and source_issues before using partial results.', readNewsletter, { publications: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['sec_form4_cash_buys', 'Read priced non-derivative Form 4 code P purchases. These may be open market or private transactions.', readFilings, { limit: { type: 'integer' }, minUsd: { type: 'number', minimum:0, maximum:100000000, multipleOf:0.01 } }, true],
@@ -165,26 +165,10 @@ async function registryRows(input) {
 const GET_API_MAP = new Map([
   ['/v1/ats-jobs', (sp) => ['ats-direct-jobs-api', engineAtsJobs({ companies: parseCsv(sp.get('companies'), 'greenhouse:stripe,ashby:linear'), keywords: parseCsv(sp.get('keywords'), ''), remoteOnly: sp.get('remote_only') === 'true', limit: clampInt(sp.get('limit'), 20, 1, 100) })]],
   ['/v1/seo-geo-audit', (sp) => ['technical-seo-audit-pro', engineSeoGeo({ urls: parseCsv(sp.get('urls') || sp.get('url'), 'https://apify.com'), checkAux: sp.get('check_aux') !== 'false' }, renderOwnHomepage)]],
-  ['/v1/google-news', (sp) => {
-    // n8n 2.1.1 explicitly sends q= to request the documented example.
-    const values = sp.getAll('q');
-    const example = !values.length || (values.length===1 && values[0]==='');
-    const request = engineGoogleNews({
-      queries: example ? 'NVIDIA' : values.join(','), when:sp.get('when') ?? undefined,
-      country:sp.get('country') ?? undefined, lang:sp.get('lang') ?? undefined,
-      limit:clampInt(sp.get('limit'),15,1,50)
-    });
-    return ['google-news-intelligence',request.then(rows=>{
-      if (example) rows.exampleQuery='NVIDIA';
-      return rows;
-    }, err=>{
-      if (example && err instanceof FeedUnavailable) err.exampleQuery='NVIDIA';
-      throw err;
-    })];
-  }],
+  ['/v1/google-news', (sp,opts) => ['google-news-intelligence', readNews(sp,opts)]],
   ['/v1/enrich-domain', (sp) => ['website-contact-email-tech-extractor', engineEnrichDomain({ domains: parseCsv(sp.get('domains') || sp.get('domain'), 'apify.com') })]],
   ['/v1/appstore-reviews', (sp) => ['appstore-reviews-intelligence', engineAppStore({ appIds: parseCsv(sp.get('app_ids') || sp.get('app_id'), '1232780281'), countries: parseCsv(sp.get('countries'), 'us') })]],
-  ['/v1/podcast-leads', (sp) => ['podcast-leads-transcript-finder', enginePodcasts({ keywords: parseCsv(sp.get('keywords') || sp.get('q'), 'SaaS founders'), limit: clampInt(sp.get('limit'), 6, 1, 15) })]],
+  ['/v1/podcast-leads', (sp,opts) => ['podcast-leads-transcript-finder', readPodcasts(sp,opts)]],
   ['/v1/shopify-catalog', (sp) => ['shopify-store-catalog-intel', engineShopify({ stores: parseCsv(sp.get('stores') || sp.get('store'), 'colourpop.com'), limit: clampInt(sp.get('limit'), 20, 1, 50) })]],
   ['/v1/substack-posts', (sp, opts) => {
     const pubs = [...sp].filter(([k])=>k==='publications' || k==='pub').map(([,v])=>v);
@@ -255,9 +239,9 @@ async function publicToolSample(entry,args,kind,ctx,share) {
   },ctx);
 }
 
-// The archive and SEC feeds handle their own per-source sharing. User-provided
+// News, podcast, archive and SEC feeds handle their own per-source sharing. User-provided
 // documents, registry identifiers, duty estimates and generated bundles stay private.
-const privateRoutes = new Set(['/v1/sec-form4-buys','/v1/substack-posts','/v1/tariff-hts-lookup',
+const privateRoutes = new Set(['/v1/google-news','/v1/podcast-leads','/v1/sec-form4-buys','/v1/substack-posts','/v1/tariff-hts-lookup',
   '/v1/bfsg-statement','/v1/import-duty-calc','/v1/eu-kyb-registry','/v1/woo-ucp-pack','/v1/ai-attribution-kit']);
 function publicCoordinates(path,params) {
   if (privateRoutes.has(path)) return false;
@@ -376,6 +360,10 @@ async function handleMcp(request, env, origin, ctx) {
     try {
       const t0 = Date.now();
       const options = requestOptions(request,env,ctx);
+      if (new URL(request.url).search) {
+        options.anonymous=false;
+        options.cacheSeconds=0;
+      }
       const sample = freeSandbox ? await publicToolSample(entry,args,paidMeta.demoKind,ctx,options.anonymous) : null;
       const rows = sample ? [sample.data] : await entry[2](args,options);
       const failure = rows.find(r => r?.__httpError) || (rows.length && rows.every(r => r?.error) ? rows[0] : null);

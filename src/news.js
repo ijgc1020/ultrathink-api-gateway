@@ -72,6 +72,21 @@ function article(item) {
 
 /** Validate all items, including records beyond the requested output limit. */
 export function readNewsItems(xml, limit) {
+  return readFeed(xml,limit);
+}
+
+// A bounded podcast read covers channel metadata, never episode contacts.
+// Only allow a capped prefix after parsing the start of an actual episode.
+export function readPodcastContact(xml, capped = false) {
+  const header = Object.create(null);
+  readFeed(xml,0,header,capped);
+  if (!header.title) malformed();
+  const email = header['itunes:email'] || '';
+  return /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email) && email.length<=254 ? email : '';
+}
+
+function readFeed(xml, limit, podcast = null, capped = false) {
+  if (capped) xml=xml.replace(/\ufffd$/,'');
   if (!xml || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/.test(xml)) malformed();
   const token = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/([\w:.-]+)\s*>|<([\w:.-]+)|[^<]+/y;
   const attr = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
@@ -81,8 +96,8 @@ export function readNewsItems(xml, limit) {
   const close = name => {
     const frame = stack.pop();
     if (!frame || frame.name !== name) malformed();
-    if (frame.field) item[name] = frame.text.trim();
-    if (name === 'item') {
+    if (frame.field) frame.field[name] = frame.text.trim();
+    if (!podcast && name === 'item') {
       const row = article(item);
       if (rows.length < limit && !seen.has(row.link)) { rows.push(row); seen.add(row.link); }
       item = null;
@@ -117,7 +132,8 @@ export function readNewsItems(xml, limit) {
     if (!finish) malformed();
     cursor = end.lastIndex;
     if (!parent) {
-      if (root || name !== 'rss') malformed();
+      if (root || !(name==='rss' || (podcast && name==='feed'))) malformed();
+      if (name==='feed') channel=true;
       root = true;
     } else if (name === 'rss' || (parent.name === 'rss' && name !== 'channel')) malformed();
     if (name === 'channel') {
@@ -125,12 +141,17 @@ export function readNewsItems(xml, limit) {
       channel = true;
     }
     if (/^(error|errors|fault|partial|incomplete|truncated)$/i.test(name)) malformed();
-    if (name === 'item') {
-      if (parent?.name !== 'channel') malformed();
-      item = Object.create(null);
+    const header = parent?.name==='channel' || (parent?.name==='feed' && stack.length===1);
+    if (name==='item' && parent?.name!=='channel') malformed();
+    if (podcast && capped && header && (name==='item' || name==='entry')) return;
+    if (!podcast && name==='item') item=Object.create(null);
+    let field = !podcast && parent?.name==='item' && fields.has(name) ? item : null;
+    if (podcast) {
+      const owner = parent?.name==='itunes:owner' &&
+        (stack.at(-2)?.name==='channel' || (stack.at(-2)?.name==='feed' && stack.length===2));
+      if ((header && name==='title') || ((header || owner) && name==='itunes:email')) field = podcast;
     }
-    const field = parent?.name === 'item' && fields.has(name);
-    if (field && name in item) malformed();
+    if (field && name in field) malformed();
     if (field && name === 'source' && attrs.url !== undefined) item.sourceUrl = attrs.url.trim();
     stack.push({ name, field, text: '' });
     if (finish[1]) close(name);

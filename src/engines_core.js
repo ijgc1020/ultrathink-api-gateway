@@ -5,7 +5,7 @@ import {
   clampInt, fetchJson, fetchText, isValidLlmsTxt, mapConcurrent,
   parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
-import { articleUrl, readNewsItems, sourceIssue } from './news.js';
+import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
 
 const TECH_SIGNATURES = [
   ['Cloudflare', /cloudflare/i], ['Stripe', /js\.stripe\.com|stripe\.com/i], ['Shopify', /cdn\.shopify\.com/i],
@@ -324,28 +324,45 @@ export async function engineAppStore({ appIds = ['1232780281'], countries = ['us
 }
 
 /** 6. Apple Podcasts host email & RSS extractor — parallel + bounded RSS header read. */
+function completePodcastRecord(record) {
+  return completeRecord(record) &&
+    ['ok','complete','success'].every(key=>!(key in record) || record[key]===true) &&
+    ['isPartial','partial','truncated','incomplete','hasMore','has_more'].every(key=>!(key in record) || record[key]===false);
+}
+
 export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }) {
   const safeLimit = clampInt(limit, 6, 1, 15);
   const kws = toStringArray(keywords, ['SaaS founders']).slice(0, 3);
   const searchResults = await mapConcurrent(kws, 3, async (kw) => {
-    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, { cfCacheTtl: 300 });
-    if (!completeJson(r) || !validPage(r.data.results, r.data.resultCount) ||
-        r.data.results.some(p => !completeRecord(p) || !hasText(p.collectionName))) {
+    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, {requireFull200:true});
+    if (!completeJson(r) || !completePodcastRecord(r.data) || !validPage(r.data.results, r.data.resultCount) ||
+        r.data.results.some(p => !completePodcastRecord(p) || !hasText(p.collectionName))) {
       throw new FeedUnavailable('PODCASTS', r.status);
     }
     return r.data.results.slice(0, safeLimit).map((p) => ({ kw, p }));
   });
   const candidates = searchResults.flat().slice(0, safeLimit * 2);
   return mapConcurrent(candidates, 8, async ({ kw, p }) => {
-    let hostEmail = '', feedStatus = 'no_feed';
-    if (p.feedUrl) {
-      const rss = await safeFetchText(p.feedUrl, { timeoutMs: 4000, maxBytes: 24_576 });
-      feedStatus = rss.status === 200 && /<(?:rss|feed|channel)\b/i.test(rss.text) ? 'checked' : 'unavailable';
-      if (feedStatus === 'checked') hostEmail = (rss.text.match(/<itunes:email>([^<]+)<\/itunes:email>/i)?.[1] || '').trim();
+    const feedUrl = typeof p.feedUrl==='string' ? p.feedUrl : '';
+    let hostEmail = '', feedStatus = p.feedUrl ? 'unavailable' : 'no_feed';
+    if (feedUrl) {
+      const rss = await safeFetchText(feedUrl, { timeoutMs:4000, maxBytes:24_576 });
+      const redirected = rss.url!==feedUrl && (!rss.url?.startsWith('https://') || /[?#]/.test(rss.url));
+      const length = rss.headers?.get('content-length');
+      const short = length!=null && !rss.capped && !rss.headers.has('content-encoding') &&
+        Number(length)!==new TextEncoder().encode(rss.text).length;
+      if (rss.ok && rss.status===200 && !short && !redirected && !rss.headers.has('content-range') &&
+          rss.headers.get('cf-mitigated')!=='challenge' &&
+          !/^text\/html\b/i.test(rss.headers.get('content-type')||'')) {
+        try {
+          hostEmail=readPodcastContact(rss.text,rss.capped);
+          feedStatus='checked';
+        } catch { /* A search result can exist while the feed is malformed. */ }
+      }
     }
     return {
       keyword: kw, podcast_name: p.collectionName || '', host_name: p.artistName || '',
-      feed_status: feedStatus, partial: feedStatus === 'unavailable', host_email: hostEmail, feed_url: p.feedUrl || '', primary_genre: p.primaryGenreName || '',
+      feed_status: feedStatus, partial: feedStatus === 'unavailable', host_email: hostEmail, feed_url: feedUrl, feed_scope:'channel_metadata', primary_genre: p.primaryGenreName || '',
     };
   });
 }

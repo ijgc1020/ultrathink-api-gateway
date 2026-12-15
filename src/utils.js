@@ -187,7 +187,7 @@ export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
 export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
   new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...extraHeaders } });
 
-async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null) {
+async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null) {
   if (!body || typeof body.getReader !== 'function') return '';
   const reader = body.getReader(), chunks = [];
   let total = 0;
@@ -201,7 +201,13 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
         chunks.push(value);
       } else {
         const rem = maxBytes - total;
-        if (value.byteLength >= rem) { chunks.push(value.subarray(0, rem)); total += rem; await reader.cancel().catch(() => {}); break; }
+        if (value.byteLength >= rem) {
+          if (prefix) prefix.capped = true;
+          chunks.push(value.subarray(0, rem));
+          total += rem;
+          await reader.cancel().catch(() => {});
+          break;
+        }
         chunks.push(value); total += value.byteLength;
       }
     }
@@ -238,18 +244,19 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
     }
     const resp = await fetch(url, init);
     // A denied feed may never finish streaming. Keep its status without draining the body.
-    if ((requireFull200 && (resp.status !== 200 || resp.headers.has('content-range'))) ||
+    if ((requireFull200 && (resp.status !== 200 || resp.headers.has('content-range') || resp.headers.get('cf-mitigated')==='challenge')) ||
         (redirect === 'manual' && resp.status >= 300 && resp.status < 400)) {
       resp.body?.cancel?.().catch(() => {});
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
+    const prefix = {};
     const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200)
-      : resp.body ? await readStream(resp.body, maxBytes, false) : await resp.text();
+      : resp.body ? await readStream(resp.body, maxBytes, false, null, prefix) : await resp.text();
     if (text === null) {
       resp.body?.cancel?.().catch(() => {});
       return { ok:false, status:resp.status, text:'', headers:resp.headers, error:requireFull200 ? 'Incomplete or oversized response' : 'Response exceeded byte limit' };
     }
-    return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers };
+    return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers, ...prefix };
   } catch (err) {
     return { ok: false, status: 0, url, text: '', headers: null, error: String(err) };
   } finally {
