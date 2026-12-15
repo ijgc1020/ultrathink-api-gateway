@@ -13,7 +13,7 @@ import { clampInt, fetchJson, fetchText, mapConcurrent, round, safeFetchText } f
 const SEC_UA = 'UltrathinkLabs/4.0 (contact@eurocompliancestudio.com)';
 const TICKER_CACHE_TTL_MS = 3_600_000;
 const KALSHI_CACHE_TTL_MS = 12_000;
-const MAX_FORM4_FILINGS = 8;
+const MAX_FORM4_FILINGS = 10;
 const ORDER_SIZES_USD = [100, 500, 1000, 5000, 10000];
 const VALID_FORM_TYPES = new Set(['4', '4/A', '5', '5/A']);
 
@@ -350,7 +350,7 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
 }
 
 /**
- * FLAGSHIP 1: /v1/x402/equity-dd & drop-in /v1/x402/insider-trades
+ * FLAGSHIP 1: /v1/x402/equity-dd & /v1/x402/insider-trades
  */
 export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionType = '', formType = '', engineName = 'x402-equity-dd' }) {
   const cleanForm = String(formType || '').trim().toUpperCase();
@@ -361,7 +361,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   if (!resolved) {
     return badRequest(`Unknown or invalid US ticker/CIK: "${String(ticker || '')}". Supply a valid SEC ticker like NVDA, AAPL, MSFT, or 10-digit CIK.`);
   }
-  const safeLimit = clampInt(limit, 5, 1, MAX_FORM4_FILINGS);
+  const safeLimit = clampInt(limit, 5, 1, engineName === 'x402-insider-trades' ? MAX_FORM4_FILINGS : 8);
   const subRes = await fetchJson(`https://data.sec.gov/submissions/CIK${resolved.cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 9000,
@@ -503,14 +503,13 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const missing = form4Jobs.length - validBatches.length + missingDocuments;
   const allTrades = validBatches.flat();
   const rawTxFilter = String(transactionType || '').trim().toLowerCase();
-  const mappedCode = TX_ENUM_ALIASES[rawTxFilter] || '';
+  const mappedCode = /^[a-z]$/.test(rawTxFilter) ? rawTxFilter.toUpperCase()
+    : Object.hasOwn(TX_ENUM_ALIASES, rawTxFilter) ? TX_ENUM_ALIASES[rawTxFilter] : '';
   const spacedFilter = rawTxFilter.replaceAll('_', ' ');
   const insiderTrades = rawTxFilter
-    ? allTrades.filter((t) =>
-        (mappedCode && t.transaction_code === mappedCode)
-        || t.transaction_code.toLowerCase() === rawTxFilter
-        || t.transaction_type.toLowerCase().includes(spacedFilter),
-      )
+    ? allTrades.filter((t) => mappedCode
+      ? t.transaction_code === mappedCode
+      : t.transaction_type.toLowerCase().includes(spacedFilter))
     : allTrades;
 
   const nonDeriv = allTrades.filter((t) => t.table === 'non_derivative');

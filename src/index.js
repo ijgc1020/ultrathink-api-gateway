@@ -85,7 +85,7 @@ const MCP_TOOL_DEFS = [
   ['get_ai_attribution_kit', 'Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string' } }, false],
   ['generate_cpsc_cpc', "Prepare a draft US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 tracking label.", async (a) => [buildCpscCpc(a)], documents.get('/v1/cpsc-cpc'), false],
   ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer' }, paperCardboardGrams: { type: 'number' }, plasticGrams: { type: 'number' }, glassGrams: { type: 'number' }, aluminumGrams: { type: 'number' }, woodGrams: { type: 'number' }, shipsToGermany: { type: 'boolean' }, shipsToFrance: { type: 'boolean' } }, false],
-  ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 purchase clusters including private transactions, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox)' }, limit: { type: 'integer' }, transaction_type: { type: 'string' } }, true],
+  ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 purchase clusters including private transactions, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox)' }, limit: { type: 'integer', minimum: 1, maximum: 8 }, transaction_type: { type: 'string' }, form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'] } }, true],
   ['prediction_market_edge', 'Polymarket CLOB Slippage & Kalshi Edge (FREE sandbox for bitcoin/eth/fed/ai; any market $0.015 x402 Base/Solana or Pro): 5-size VWAP curve ($100-$10k), orderbook imbalance, dynamic taker fee & Kalshi match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market keyword (bitcoin/eth/fed/ai free in sandbox)' }, slug: { type: 'string' }, market_id: { type: 'string' } }, true],
   ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'] } }, true],
   ['company_compliance_dd', 'Pan-EU / LATAM / Global KYB + Site Regulatory Dossier (FREE sandbox for mistral/sap/spotify; any company $0.05 x402 Base/Solana or Pro): FR INSEE/BODACC insolvency, GLEIF LEI, VIES VAT, BFSG/DSGVO & UCP.', async (a) => [await engineCompanyComplianceDd({ renderOwnHomepage, q: a.q || a.query || a.company || '', country: a.country || '', url: a.url || a.domain || '', vatCountry: a.vat_country || a.vatCountry || '', vatNumber: a.vat_number || a.vatNumber || a.vat || '' })], { q: { type: 'string', description: 'Company name, SIREN, or LEI (mistral/sap/spotify free in sandbox)' }, country: { type: 'string', description: 'Name/ID search in FR, PL, CZ, NO, BR or GLOBAL. Use vat_country for VAT lookup.' }, url: { type: 'string' }, vat_country: { type: 'string' }, vat_number: { type: 'string' } }, true],
@@ -223,7 +223,7 @@ async function handleMcp(request, env, origin, ctx) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.2.4' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.2.5' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
@@ -315,7 +315,7 @@ async function handleComplianceBatch(request, env) {
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '4.2.4', runtime: 'cloudflare-workers-edge',
+    status: 'ok', provider: 'ultrathink-labs', version: '4.2.5', runtime: 'cloudflare-workers-edge',
     engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, demo_endpoints: 5, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
@@ -393,8 +393,8 @@ export default {
           },
           '/v1/x402/insider-trades': {
             ttl: 180,
-            key: JSON.stringify(['ins', (sp.get('ticker') || 'AAPL').toUpperCase(), clampInt(sp.get('limit'), 5, 1, 8), (sp.get('transaction_type') || '').toLowerCase(), (sp.get('form_type') || '').toUpperCase()]),
-            fn: () => engineEquityDd({ ticker: sp.get('ticker') || 'AAPL', limit: clampInt(sp.get('limit'), 5, 1, 8), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-insider-trades' }),
+            key: JSON.stringify(['ins', (sp.get('ticker') || 'AAPL').toUpperCase(), clampInt(sp.get('limit'), 5, 1, 10), (sp.get('transaction_type') || '').toLowerCase(), (sp.get('form_type') || '').toUpperCase()]),
+            fn: () => engineEquityDd({ ticker: sp.get('ticker') || 'AAPL', limit: clampInt(sp.get('limit'), 5, 1, 10), transactionType: sp.get('transaction_type') || '', formType: sp.get('form_type') || '', engineName: 'x402-insider-trades' }),
           },
           '/v1/x402/prediction-edge': {
             ttl: 12,
@@ -502,7 +502,7 @@ export default {
             'cache-control': isCacheablePayload(cached.data) ? 'public, max-age=0, must-revalidate' : 'no-store',
             'server-timing': `engine;dur=${cached.computeMs}, cache;desc="${cached.cacheStatus}"`,
             'x-ultrathink-cache': cached.cacheStatus,
-            'x-ultrathink-version': '4.2.4',
+            'x-ultrathink-version': '4.2.5',
             'x-feedback-code': `ut-${stamped.receipt_sha256.slice(0, 12)}`,
           });
         } catch (err) {

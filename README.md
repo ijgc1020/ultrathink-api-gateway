@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.4
+# Ultrathink API Gateway · 4.2.5
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -111,11 +111,13 @@ The six GET routes below support x402 v2 with USDC on Base or Solana. An eligibl
 | Route | Main input | USDC per call |
 | --- | --- | ---: |
 | `/v1/x402/equity-dd` | `ticker` or CIK in `ticker` | 0.020 |
-| `/v1/x402/insider-trades` | `ticker`, optional `limit` from 1 to 8 | 0.020 |
+| `/v1/x402/insider-trades` | `ticker`, optional `limit` from 1 to 10 filings | 0.020 |
 | `/v1/x402/prediction-edge` | `q`, `slug` or `market_id` | 0.015 |
 | `/v1/x402/token-verdict` | `chain` and `address` | 0.020 |
 | `/v1/x402/company-compliance-dd` | `q` and `country`, or a VAT pair | 0.050 |
 | `/v1/x402/web-extract` | `url`, optional `max_chars` from 500 to 50,000 | 0.015 |
+
+**Moving an SEC workflow?** Both paid SEC routes require ticker for execution. An unsigned request without parameters still returns a quote. Optional fields are limit, transaction_type and form_type. Single-letter transaction codes match exactly. The limit is a filing count, default 5. Equity accepts 1 to 8 filings and insider trades accepts 1 to 10. A filing can contain zero or many transactions. The transaction filter applies to the trade list. Cluster totals use the full filing sample. Omit unused parameters. Unsupported filters (including name, filing dates and cursor), blank values, duplicate keys and invalid limits or forms return HTTP 400 before verification. Clients that need pagination or date ranges should keep their existing data source.
 
 - **402** can indicate a missing or rejected payment. Inspect the response and `PAYMENT-REQUIRED` header. A challenge alone is no proof of payment. Never log a `PAYMENT-SIGNATURE` or API key.
 - **400, 413 and 503** indicate invalid input, an oversized request or unavailable coverage. Read the specific error. A `VERIFICATION_UNAVAILABLE` response indicates settlement was skipped.

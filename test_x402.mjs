@@ -165,7 +165,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.4');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.5');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -293,7 +293,7 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
     if (url.endsWith('/settle')) return new Response(JSON.stringify({ success: true, transaction: '0xtxhash123', network: BASE_NETWORK, payer: '0x1111' }), { status: 200 });
     return new Response('{}', { status: 404 });
   };
-  const res1 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockOkFetch });
+  const res1 = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockOkFetch });
   assert.equal(res1.status, 200);
   assert.equal(calls.length, 2);
   const payResp = JSON.parse(fromBase64Utf8(res1.headers.get('payment-response')));
@@ -304,19 +304,19 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
 
   const errCalls = [];
   const mockErrFetch = async (url) => { errCalls.push(url); return new Response(JSON.stringify({ isValid: true, payer: '0x1111' }), { status: 200 }); };
-  const res2 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => { throw new Error('upstream down'); }, { fetchImpl: mockErrFetch });
+  const res2 = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => { throw new Error('upstream down'); }, { fetchImpl: mockErrFetch });
   assert.equal(res2.status, 503);
   assert.equal(errCalls.length, 1, '/settle must NOT be called when engine throws');
 
   const mockSettleFail = async (url) => url.endsWith('/verify')
     ? new Response(JSON.stringify({ isValid: true, payer: '0x1111' }), { status: 200 })
     : new Response(JSON.stringify({ success: false, errorReason: 'insufficient_funds' }), { status: 200 });
-  const res3 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, secret_alpha: 'DO_NOT_LEAK' }), { fetchImpl: mockSettleFail });
+  const res3 = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, secret_alpha: 'DO_NOT_LEAK' }), { fetchImpl: mockSettleFail });
   assert.equal(res3.status, 402);
   assert(!(await res3.text()).includes('DO_NOT_LEAK'));
 
   const paid = (fn, fetchImpl, cacheKey) => handleX402Request(
-    new Request(ORIGIN + spec.path, {headers: {'payment-signature':validHeader}}),
+    new Request(ORIGIN + spec.path + '?ticker=NVDA', {headers: {'payment-signature':validHeader}}),
     OPEN_ENV, ORIGIN, spec, fn, {fetchImpl, cacheKey, cacheTtlSec:60});
   for (const bad of [{}, { ...spec.outputExample, signal_score:NaN },
     { ...spec.outputExample, company:null },{ ...spec.outputExample, company:{} },
@@ -395,7 +395,7 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
     assert(eq.insider_trades.length > 0, 'transaction_type=open_market_sale must match Code S trades');
   }
 
-  // 2. Drop-in Insider Trades (AAPL)
+  // 2. Insider Trades by Filing (AAPL)
   const ins = await (await call('/v1/x402/insider-trades?ticker=AAPL&limit=3', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[1].requiredOutputKeys) assert(k in ins, `Missing ${k}`);
 
@@ -670,4 +670,38 @@ test('token evidence belongs to the requested chain and exact mint, and missing 
   assert.equal(verified.verdict,'CLEAR');
   assert.deepEqual(verified.warnings,[]);
   assert.equal(verified.risk_breakdown.contract_score,100);
+});
+
+test('SEC paid routes reject unsupported filters before a quote, execution, or a payment attempt', async () => {
+  for (const [route, max] of [['equity-dd', 8], ['insider-trades', 10]]) {
+    const path = '/v1/x402/' + route;
+    for (const query of ['', '?ticker=MSFT&limit=' + max, '?ticker=0000320193&form_type=4%2Fa&transaction_type=S']) {
+      const res = await call(path + query);
+      assert.equal(res.status, 402);
+      const doc = await res.json();
+      const input = doc.extensions.bazaar.schema.properties.input.properties.queryParams;
+      assert.equal(input.properties.limit.maximum, max);
+      assert.deepEqual(input.required, ['ticker']);
+      assert.equal(input.additionalProperties, false);
+      assert(!/drop-in/i.test(doc.resource.description));
+    }
+    const invalid = ['limit=0', 'limit=' + (max + 1), 'limit=1.5', 'limit=2oops', 'form_type=8-K',
+      'name=Nobody', 'filing_date=2025-01-01', 'filing_date_gte=2025-01-01', 'cursor=next', 'ticker=TSLA',
+      '%74icker=MSFT', 'form_type=4&form_type=5','transaction_type=%20','limit=1&limit=2'];
+    for (const query of ['?limit=5','?ticker=', ...invalid.map(q => '?ticker=MSFT&' + q)]) {
+      for (const headers of [{}, {'payment-signature':'invalid-fixture'}, {'x-api-key':'qa-test-pro-key'}]) {
+        const res = await call(path + query, {headers}, PRO_ENV);
+        assert.equal(res.status, 400, path + query);
+        const d = await res.json();
+        assert.equal(d.code, 'INVALID_SEC_QUERY');
+        assert.equal(d.charged, false);
+        assert.equal(d.settled, false);
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+        assert(!res.headers.has('payment-required'));
+      }
+    }
+    assert.equal((await call(path,{headers:{'x-payment':'invalid-fixture'}})).status,400);
+    assert.equal((await call(path+'?cursor=old',{method:'POST'})).status,405);
+    assert.equal((await call(path+'?cursor=old',{method:'OPTIONS'})).status,204);
+  }
 });

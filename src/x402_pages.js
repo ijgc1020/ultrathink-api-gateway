@@ -195,8 +195,10 @@ Use ${o} for public data and document checks. Review source dates, missing field
 - Remote Streamable HTTP MCP (41 tools): \`POST ${o}/mcp\`
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
+SEC limits count filings. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.
+
 - **SEC Equity DD & Insider Clusters (\`$0.02\`):** \`GET ${o}/v1/x402/equity-dd?ticker=NVDA&limit=5\`
-- **Drop-In Insider Trades (\`$0.02\`):** \`GET ${o}/v1/x402/insider-trades?ticker=AAPL&limit=5\`
+- **Insider Trades by Filing (\`$0.02\`):** \`GET ${o}/v1/x402/insider-trades?ticker=AAPL&limit=5\`
 - **Polymarket CLOB Slippage & Kalshi Edge (\`$0.015\`):** \`GET ${o}/v1/x402/prediction-edge?query=bitcoin\`
 - **Solana & Base Token Safety Verdict (\`$0.02\`):** \`GET ${o}/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112\`
 - **Pan-EU / LATAM / Global KYB + Site Compliance (\`$0.05\`):** \`GET ${o}/v1/x402/company-compliance-dd?q=mistral&country=FR&url=https://mistral.ai\`

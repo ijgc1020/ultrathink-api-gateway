@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible Live Benchmark Suite for Ultrathink Agent Decision Desk v4.2.4
+ * Reproducible Live Benchmark Suite for Ultrathink Agent Decision Desk v4.2.5
  *
  * Measures:
  *  1. First vs repeat latency with actual cache labels across all 5 Free Sandbox endpoints
@@ -14,7 +14,7 @@
 
 const BASE = process.env.ULTRATHINK_BASE_URL || 'https://api.eurocompliancestudio.com';
 const AS_JSON = process.argv.includes('--json');
-const HEADERS = { 'user-agent': 'Ultrathink-Bench/4.2.4', accept: 'application/json' };
+const HEADERS = { 'user-agent': 'Ultrathink-Bench/4.2.5', accept: 'application/json' };
 
 const PROBES = [
   { name: 'health', path: '/health', repeats: 3 },
@@ -69,6 +69,6 @@ for (const probe of PROBES) {
 if (AS_JSON) {
   console.log(JSON.stringify({ base_url: BASE, timestamp: new Date().toISOString(), results }, null, 2));
 } else {
-  console.log(`\nUltrathink Agent Decision Desk v4.2.4 — Reproducible Live Edge Benchmark (${BASE})`);
+  console.log(`\nUltrathink Agent Decision Desk v4.2.5 — Reproducible Live Edge Benchmark (${BASE})`);
   console.table(results);
 }
