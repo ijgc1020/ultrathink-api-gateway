@@ -4,7 +4,7 @@ description: Inspect annual SEC company facts, Form 4 transactions and recent 8-
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.3.2"
+  version: "4.4.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
@@ -26,11 +26,17 @@ For MCP, send this request to `https://api.eurocompliancestudio.com/mcp` with `C
 
 Check the HTTP status, JSON-RPC `error` and `result.isError`. On MCP success, parse `result.content[0].text` as JSON and read `data[0]`. The REST demo returns the record directly. If access requires payment, stop and report the requirement.
 
+## Export source-linked transactions
+
+To turn an original gateway SEC response or a successful Decision Desk JSON reply into a table, use `ultrathink-decision-desk trades-csv < saved-result.json > transactions.csv` with Decision Desk 1.5 or later. The conversion runs locally. Check the exit code and the coverage column before consuming the file. A checksum detects edits and does not prove origin or payment.
+
 ## Read the result
 
 - In `fundamentals` check `status`, `period_end`, `latest_annual_report_date`, `xbrl_data_stale` and `xbrl_filing_lag_days`. If the annual facts lag the latest filing, label the numbers with their actual year and inspect the newer report before quoting current figures.
 - Use `revenue_latest_usd` and `operating_margin_pct` only when present. A missing or misaligned annual period can leave the margin null.
 - Read `cluster_summary` alongside `insider_trades`. `insider_buy_sell_ratio` is the share of combined purchase and sale value accounted for by purchases. Distinguish purchases and sales from option exercises, awards and tax withholding.
+- Keep `form_type` and `filing_row` with the source link. Multiple owners can share a filing and an amendment can report a trade again. Inspect `filings_with_amendments` and `reporting_owner_names` before counting people or trades.
+- The summary covers all parsed rows before the transaction filter. `transactions_returned` counts the rows that matched. Side totals round after aggregation, so adding individual rounded values can differ by a cent.
 - Cite `filing_url` on individual transactions and events. Check `recent_8k_events`, `risk_flags` and `sources_checked` for context.
 
 The response covers a bounded filing sample. A missing value or unavailable source does not establish zero activity. Keep the summary descriptive and distinguish filed figures from calculated ratios.

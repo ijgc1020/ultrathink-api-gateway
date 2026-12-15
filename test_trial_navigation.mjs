@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
@@ -37,7 +38,7 @@ function browser(fetch=get) {
     getBoundingClientRect(){return this.box;},
     scrollIntoView({block,behavior}){this.scrolls.push([block,behavior]);},
   });
-  const ids=Object.fromEntries(['preview','quote','price','result','sample','config','unsigned','command'].map(k=>[k,el(k)]));
+  const ids=Object.fromEntries(['ledger','preview','quote','price','result','sample','config','unsigned','command'].map(k=>[k,el(k)]));
   ids.config.textContent=html.match(/id="config">([^<]+)<\/script>/)[1];
   ids.sample.href='/v1/demo/equity-dd?ticker=NVDA&limit=5';
   ids.quote.box.top=790;
@@ -55,20 +56,24 @@ function browser(fetch=get) {
     createRange:()=>({selectNodeContents(node){this.text=node.textContent;}}),
   };
   const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  runInNewContext(script,{window,document,fetch,navigator:{clipboard},location:{origin},atob,setTimeout,clearTimeout,AbortController});
+  runInNewContext(script,{window,document,fetch,crypto,TextEncoder,navigator:{clipboard},location:{origin},atob,setTimeout,clearTimeout,AbortController});
   return {...ids,window,tabs,copy,clipboard,selection};
 }
 
 test('Repeated rows share a filing link, preserving counts, owners and table distinctions',async()=>{
-  const row={ticker:'NVDA',filing_date:'2026-12-11',filing_url:source,name:'Owner',table:'non_derivative',transaction_code:'S'};
-  const sample={
-    company:{ticker:'NVDA',cik:'0001045810',name:'NVIDIA'},tier:'free_sandbox_demo',timestamp_utc:'2026-12-15T00:00:00Z',
+  const row={ticker:'NVDA',title:'Director',transaction_type:'Sale',transaction_shares:2,
+    transaction_price_per_share:5,transaction_value_usd:10,shares_owned_after:null,transaction_date:'2026-12-09',filing_date:'2026-12-11',filing_url:source,name:'Owner',table:'non_derivative',transaction_code:'S'};
+  const sample={provider:'ultrathink-labs',engine:'demo-equity-dd',schema_version:'1.0.0',fields_guaranteed:true,partial:true,
+    company:{ticker:'NVDA',cik:'0001045810',name:'NVIDIA'},tier:'free_sandbox_demo',timestamp_utc:'2026-12-15T00:00:00.000Z',
     cluster_summary:{filings_parsed:2,filings_unavailable:1},
     insider_trades:[row,row,{...row,name:'Second',table:'derivative'},{...row,filing_url:source.replaceAll('000011','000012')}],
   };
-  const {preview,result}=browser(async()=>Response.json(sample));
+  const {preview,result,ledger}=browser(async()=>Response.json({...sample,receipt_sha256:createHash('sha256').update(JSON.stringify(sample)).digest('hex')}));
   await preview.click();
   assert.match(result.children[0].textContent,/Partial/);
+  assert.equal(ledger.hidden,false);
+  assert.equal(ledger.children[1].id,'transactions');
+  assert.equal(ledger.children[1].children[1].children[1].children.length,4);
   const [,a,b]=result.children[3].children;
   assert.equal(result.children[3].children.length,3);
   assert.equal(a.href,source);
@@ -80,6 +85,7 @@ test('Repeated rows share a filing link, preserving counts, owners and table dis
   sample.insider_trades[0]={...row,filing_url:'https://example.com/'};
   await preview.click();
   assert.match(result.children[0].textContent,/Could not verify/);
+  assert.equal(ledger.hidden,true);
   sample.insider_trades=[];
   await preview.click();
   assert.match(result.children[3].textContent,/No transaction rows/);

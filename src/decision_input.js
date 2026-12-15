@@ -80,7 +80,7 @@ export function decisionInput(spec, input, mode) {
 
 export function decisionKey(spec,args) {
   if (args.vat_number || (args.url && /[?#@]/.test(args.url))) return '';
-  return JSON.stringify(['paid',spec.path,Object.keys(args).sort().map(k => [k,args[k]])]);
+  return JSON.stringify([spec.inputSchema.ticker ? 'paid-sec-440' : 'paid',spec.path,Object.keys(args).sort().map(k => [k,args[k]])]);
 }
 
 // Preserve the route and field names without reflecting VAT IDs or private URLs.

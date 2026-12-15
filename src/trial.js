@@ -1,3 +1,4 @@
+import { secTableScript } from './sec_table.js';
 import { escHtml } from './utils.js';
 import { BASE_NETWORK, BASE_USDC_ASSET, SOLANA_NETWORK, SOLANA_USDC_ASSET, getPayToConfig, X402_ROUTE_MAP } from './x402.js';
 
@@ -5,6 +6,7 @@ export const SEC_TRIAL_URL = 'https://eurocompliancestudio.com/benchmarks';
 
 // Embedded verbatim. Use browser primitives only, including after bundling.
 const trialScript = String.raw`(function trialApp() {
+${secTableScript}
   const id = name => document.getElementById(name);
   const preview = id('preview'), quote = id('quote'), result = id('result'), price = id('price');
   const tabs = Array.from(document.querySelectorAll('[data-ticker]'));
@@ -43,7 +45,111 @@ const trialScript = String.raw`(function trialApp() {
     }
     return detail;
   }
-  function output(data) {
+  const ledger = id('ledger');
+  const number = new Intl.NumberFormat('en-US',{maximumFractionDigits:12});
+  const money = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+  const format = (value,formatter) => value == null ? '—' : formatter.format(value);
+
+  async function checkPreview(record) {
+    if (record?.provider !== 'ultrathink-labs' || record.engine !== 'demo-equity-dd' ||
+        record.schema_version !== '1.0.0' || record.fields_guaranteed !== true ||
+        record.error || record.ok === false || record.success === false ||
+        (Object.hasOwn(record,'partial') && typeof record.partial !== 'boolean') ||
+        record.tier !== 'free_sandbox_demo' || record.company?.ticker !== ticker ||
+        new Date(record.timestamp_utc).toISOString() !== record.timestamp_utc) throw Error();
+    const {receipt_sha256:hash,...body} = record;
+    const input = new TextEncoder().encode(JSON.stringify(body));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',input));
+    if (Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('') !== hash) throw Error();
+    return prepareSecTable(record);
+  }
+
+  function resetLedger() {
+    ledger.hidden = true;
+    ledger.replaceChildren();
+  }
+
+  function renderLedger(data,exported) {
+    if (!exported.rows) return;
+    const symbol = data.company.ticker;
+    const top = node('div','');
+    top.className = 'row';
+    const title = node('div','');
+    const label = node('p',exported.partial ? 'Partial coverage' : 'SEC ownership filings');
+    label.className = 'eyebrow';
+    title.append(label,node('h2',symbol + ' transactions'),
+      node('p',exported.rows+' rows from '+exported.sources+' linked '+(exported.sources===1?'filing':'filings')+' · Checksum verified'));
+    const action = node('div','');
+    const button = node('button','Download CSV');
+    button.id='download';
+    button.className='primary';
+    button.type='button';
+    const state = node('span','');
+    state.setAttribute('role','status');
+    action.append(button,state);
+    top.append(title,action);
+    button.addEventListener('click',() => {
+      if (!button.isConnected) return;
+      let url;
+      try {
+        const a = node('a','');
+        url = URL.createObjectURL(new Blob(['\uFEFF',exported.csv],{type:'text/csv;charset=utf-8'}));
+        a.download = 'ultrathink-'+symbol+'-'+data.timestamp_utc.slice(0,10)+(exported.partial?'-partial':'')+'.csv';
+        a.href = url;
+        a.click();
+        state.textContent='Download requested';
+      } catch {
+        state.textContent='Download unavailable. Open the free JSON instead.';
+      } finally {
+        if (url) setTimeout(()=>URL.revokeObjectURL(url),30000);
+      }
+    });
+
+    const detail = node('details','');
+    detail.id='transactions';
+    detail.append(node('summary','Review transactions'));
+    const table = node('table','');
+    table.setAttribute('aria-label',symbol+' SEC transactions in source order');
+    const head = node('thead',''), line = node('tr',''), body = node('tbody','');
+    const headers=['Transaction','Reported by','Code','Shares','Price (USD)','Value (USD)','Filing'];
+    for (const name of headers) {
+      const th = node('th',name);
+      th.scope='col';
+      line.append(th);
+    }
+    head.append(line);
+    for (const t of data.insider_trades) {
+      const tr = node('tr','');
+      const values = [t.transaction_date || '—',t.name,t.transaction_code,
+        format(t.transaction_shares,number),format(t.transaction_price_per_share,number),
+        format(t.transaction_value_usd,money),''];
+      for (const [i,value] of values.entries()) {
+        const td = node('td',value);
+        td.dataset.label = headers[i];
+        if (i === 1) td.append(node('span',t.title+(t.ticker===symbol?'':' · Filed as '+t.ticker)));
+        if (i === 2) td.append(node('span',t.table === 'derivative' ? 'Derivative' : 'Non-derivative'));
+        if (i === 6) {
+          const link = node('a',t.filing_date+' ↗');
+          link.href = t.filing_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.setAttribute('aria-label','Open SEC filing for '+t.name+' filed '+t.filing_date);
+          td.append(link);
+          if (t.form_type) td.append(node('span','Form '+t.form_type));
+        }
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    table.append(head,body);
+    detail.append(table);
+    const note = node('p','Values are rounded by row. Totals in the JSON round once, so the last cent may differ. A dash means no value was reported. Amendments can repeat earlier trades.');
+    note.className='note';
+    ledger.replaceChildren(top,detail,note);
+    ledger.hidden=false;
+  }
+
+  function output(data,exported) {
     const summary = data.cluster_summary, rows = data.insider_trades;
     const cik = {NVDA:1045810,AAPL:320193,MSFT:789019,GOOGL:1652044,TSLA:1318605}[ticker];
     if (!/^\d{10}$/.test(data.company?.cik) || Number(data.company.cik) !== cik ||
@@ -52,7 +158,8 @@ const trialScript = String.raw`(function trialApp() {
     if (data.tier !== 'free_sandbox_demo' || data.company?.ticker !== ticker ||
         !Number.isInteger(summary?.filings_parsed) || summary.filings_parsed < 0 || summary.filings_parsed > 5 ||
         !Number.isInteger(summary.filings_unavailable) || summary.filings_unavailable < 0 ||
-        !Array.isArray(rows) || rows.some(r => r.ticker !== ticker || Number(source.exec(r.filing_url)?.[1]) !== cik ||
+        summary.filings_parsed + summary.filings_unavailable > 5 ||
+        !Array.isArray(rows) || rows.some(r => (r.ticker !== ticker && !(ticker === 'GOOGL' && r.ticker === 'GOOG')) || Number(source.exec(r.filing_url)?.[1]) !== cik ||
           typeof r.name !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(r.filing_date) ||
           !/^[A-Z]$/.test(r.transaction_code) || !['non_derivative','derivative'].includes(r.table))) throw Error();
     const partial = data.partial || summary.filings_unavailable > 0;
@@ -71,10 +178,12 @@ const trialScript = String.raw`(function trialApp() {
     const detail = filingSources(rows);
     const date = new Date(data.timestamp_utc);
     if (!Number.isFinite(+date)) throw Error();
+    renderLedger(data,exported);
     result.replaceChildren(status,heading,figures,detail,node('small','Response issued ' + date.toISOString().slice(0,16).replace('T',' ') + ' UTC. Check each filing date.'));
   }
   function select(button) {
     epoch++;
+    resetLedger();
     ticker = button.dataset.ticker;
     for (const tab of tabs) tab.setAttribute('aria-pressed',String(tab === button));
     preview.disabled = quote.disabled = false;
@@ -110,6 +219,7 @@ const trialScript = String.raw`(function trialApp() {
     const token = epoch, btn = isQuote ? quote : preview, panel = isQuote ? price : result;
     const initialY = window.scrollY;
     if (isQuote) price.className='';
+    else resetLedger();
     btn.disabled = true;
     const controller = new AbortController();
     const stop = setTimeout(() => controller.abort(),18000);
@@ -122,7 +232,9 @@ const trialScript = String.raw`(function trialApp() {
       if (token !== epoch) return;
       if (!isQuote) {
         if (res.status !== 200) throw Error();
-        output(data);
+        const exported = await checkPreview(data);
+        if (token !== epoch) return;
+        output(data,exported);
       } else {
         const matches = item => item?.x402Version === 2 && item.resource?.url === location.origin + config.path &&
           item.invalidReason == null && item.error === 'Payment Required' &&
@@ -199,6 +311,31 @@ footer{padding:20px 0 32px;border-top:1px solid #c8d1c9}footer a{overflow-wrap:a
 .copy-state{font-size:13px;color:#075b50}.cli-head+code{margin-top:4px;user-select:all;text-wrap:balance}
 .sheet details a span{display:block;color:#d0ded9;font-size:14px}.sheet details a+a{border-top:1px solid #43635a}
 #price{scroll-margin-bottom:14px}#price.failed{border-color:#b45309;background:#fcedd1}
+#ledger{background:#e8efe5;border:1px solid #cad8ca;border-radius:18px;padding:clamp(16px,3vw,32px);margin-top:28px;overflow-wrap:anywhere}
+#ledger h2{font-size:clamp(23px,3vw,32px);margin:5px 0 0}
+#ledger .row{gap:14px}
+#ledger .row p{margin-block:5px}
+#ledger .row span{display:block;font-size:13px;margin-top:4px;max-width:25ch}
+#ledger details{border-block:1px solid #b5cbbd;margin-top:18px}
+#ledger summary{color:#075345}
+#ledger summary:hover{text-decoration:underline;text-underline-offset:4px}
+#ledger td{vertical-align:top;font-size:14px}
+#ledger td span{display:block;font-size:12px;color:#425c57}
+#ledger td a{min-height:44px;display:inline-flex;align-items:center;margin-block:-11px}
+#ledger tbody tr:hover{background:#f4f7ec}
+#ledger table{table-layout:fixed;margin-top:0}
+#ledger tr:last-child td{border-bottom:none}
+#ledger :is(td,th):nth-child(2){width:21%;text-align:left}
+#ledger :is(td,th):nth-child(3){width:12%;text-align:left}
+#ledger .note{margin-bottom:0}
+@media(max-width:920px){
+ #ledger table,#ledger tbody{display:block}
+ #ledger thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ #ledger tbody tr{display:block;padding:10px 0;border-top:1px solid #b5cbbd}
+ #ledger tbody td:nth-child(n){display:block;position:relative;width:auto;text-align:right;border:0;padding:5px 0 5px 41%;min-height:30px}
+ #ledger td::before{content:attr(data-label);position:absolute;left:0;top:6px;width:40%;text-align:left;color:#425c57;font-size:13px}
+ #ledger td:last-child{margin-block:8px}
+}
 [hidden]{display:none!important}
 @media(max-width:870px){.grid{grid-template-columns:1fr}.tabs{margin-top:22px}header{min-height:70px}h1{max-width:18ch}}
 @media(max-width:480px){nav a+a{margin-left:12px}header{gap:0 12px}.brand{font-size:18px}.tabs button{flex:1 0 29%}th{font-size:11px}td{font-size:14px}td,th{padding:10px 3px}.links{gap:4px 16px}section+section{margin-top:30px;padding-top:26px}}
@@ -216,14 +353,14 @@ export function trialHtml(env,rows,method) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SEC filing preview and API benchmarks | Ultrathink Agent Decision Desk</title>
-<meta name="description" content="Inspect SEC ownership filings, open the sources and check an unsigned x402 quote. Includes free examples and measured API response times.">
+<meta name="description" content="Inspect SEC ownership filings, download source-linked CSV rows and check an unsigned x402 quote. Includes free examples and measured API response times.">
 <link rel="canonical" href="${SEC_TRIAL_URL}"><style>${style}</style></head>
 <body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
 <header><a href="https://eurocompliancestudio.com/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
 <nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav></header>
 <main id="main"><section class="grid">
 <div><p class="eyebrow">Agent Decision Desk / SEC</p><h1>Read the filings behind the trades.</h1>
-<p class="lead">Preview up to five recent ownership filings for free. See which transactions were purchases or sales, then open the original SEC records.</p>
+<p class="lead">Preview up to five recent ownership filings for free. See purchases and sales, open each SEC record or download a source-linked CSV.</p>
 <div class="tabs" role="group" aria-label="Issuer" data-script hidden>${['NVDA','AAPL','MSFT','GOOGL','TSLA'].map(t=>`<button data-ticker="${t}" aria-pressed="${t==='NVDA'}">${t}</button>`).join('')}</div>
 <div class="links"><button class="primary" id="preview" data-script hidden>Preview NVDA</button><a id="sample" href="/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">Open free JSON ↗</a></div>
 <p class="note">No account or wallet needed. The preview and price check cannot sign a payment.</p></div>
@@ -232,6 +369,7 @@ export function trialHtml(env,rows,method) {
 <div class="figures"><div><strong>5</strong><span>Filings read</span></div><div><strong>8</strong><span>Transactions</span></div><div><strong>0</strong><span>P · Buys</span></div><div><strong>3</strong><span>S · Sales</span></div></div>
 <small>The other five rows used code F for payment of an exercise price or tax liability. <a href="https://www.sec.gov/Archives/edgar/data/1045810/000124382126000011/0001243821-26-000011-index.htm">View one filing ↗</a></small></div>
 <p class="note">P and S count non-derivative transactions, including private trades. One filing can contain several rows. <a href="https://www.sec.gov/files/form4.pdf#page=11">SEC code guide ↗</a></p></div></section>
+<section id="ledger" aria-label="Transaction export" hidden></section>
 <section id="terms"><div class="row"><div><h2>Check the price first</h2><p>The insider trades endpoint covers other SEC issuers and up to 10 filings for ${spec.priceUsd} USDC per request. Choose Base or Solana in your own payment client.</p></div>
 <button id="quote" data-script hidden>Check price for NVDA</button></div><div id="price" role="status" aria-live="polite"></div></section>
 <section id="integrate"><h2>Try it in your terminal</h2><p>Run the free preview, then request the unsigned terms. Neither command sends a payment signature.</p>

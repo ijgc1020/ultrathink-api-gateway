@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.3.2
+# Ultrathink API Gateway · 4.4.0
 
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 
@@ -9,6 +9,15 @@ Inspect SEC filings, compare market depth, look up company records and review in
 ## Inspect the product before connecting a wallet
 
 [Preview SEC records and check an unsigned price](https://eurocompliancestudio.com/benchmarks). Preview requests inspect up to five recent filings. The insider trades quote covers up to ten. One filing can contain many rows. P and S can include private trades.
+
+The preview includes a downloadable CSV with a link to the SEC filing for each row. Issuer symbols and reported symbols have separate columns. A blank price means unknown. An explicit zero stays zero. For an offline export, pass a saved, unmodified SEC response to [Decision Desk](https://github.com/ijgc1020/ultrathink-decision-desk) 1.5 or later.
+
+```sh
+ultrathink-decision-desk trades-csv < saved-result.json > transactions.csv
+```
+
+`filing_row` counts positions in one filing before filtering. `cluster_summary` covers all parsed transactions in the filing sample, including any excluded by your transaction filter. Aggregate amounts round once per side and can differ slightly from a sum of rounded rows. Review joint filings and amendments before attributing activity to a single person or counting unique trades. Partial exports label every returned row. A checksum cannot establish authorship or settlement.
+
 
 Use the CLI with `--free` to stay in the sandbox, or use `quote` to see USDC terms without sending a payment signature. In the underlying API, repeat the exact selectors and filters when requesting a quote. The catalog includes examples. Never substitute the catalog example for your chosen issuer. Check the recipient, asset, amount and chain before authorizing. If settlement is unknown, confirm the previous transaction before trying again.
 

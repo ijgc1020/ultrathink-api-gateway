@@ -232,7 +232,7 @@ async function publicToolSample(entry,args,kind,ctx,share) {
   const fields = Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0);
   const eligible = share && fields.every(([,value]) => String(value).length <= 128) &&
     (!args.url || /^https?:\/\/[a-z0-9.-]+\/?$/i.test(args.url));
-  const cacheKey = eligible ? JSON.stringify(['public',entry[0],fields]) : '';
+  const cacheKey = eligible ? JSON.stringify([kind === 'equity' ? 'public-sec-440' : 'public',entry[0],fields]) : '';
   return runEdgeCached(cacheKey,DEMO_TTL[kind],async()=>{
     const [record] = await entry[2](args);
     if (!record || record.error || record.__httpError) throw Object.assign(new Error(record?.error || 'No result.'), {statusCode:record?.status});

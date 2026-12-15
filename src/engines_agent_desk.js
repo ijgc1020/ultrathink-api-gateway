@@ -1,4 +1,4 @@
-import { tradeBlocks, pricedTrade, units, dollars } from './sec_transactions.js';
+import { ownershipFiling, units, dollars } from './sec_transactions.js';
 /**
  * Ultrathink Agent Decision Desk data engines.
  * Market comparisons use indicative depth-adjusted prices and estimated fees.
@@ -136,49 +136,45 @@ async function resolveSecTicker(rawInput) {
 }
 
 const preciseUsd = Symbol('unrounded SEC transaction');
-function parseForm4Block(trade, table, meta) {
-  const {code,block:blk,date} = trade;
-  const priced = table==='non_derivative' && ['P','S'].includes(code) ? pricedTrade(trade) : null;
-  const afterRaw = blk.match(/<sharesOwnedFollowingTransaction>\s*<value>([^<]+)</i)?.[1];
-  const shares = priced ? units(priced.quantity) : Number(blk.match(/<transactionShares>\s*<value>([^<]+)</i)?.[1]);
-  if (!Number.isFinite(shares) || shares <= 0) return null;
-  const price = priced ? units(priced.price) : Number(blk.match(/<transactionPricePerShare>\s*<value>([^<]+)</i)?.[1]);
-  const safePrice = Number.isFinite(price) && price>=0 ? price : null;
-  const valUsd = priced ? dollars(priced.value) : safePrice===null ? null : round(shares*safePrice,2);
-  const afterNum = afterRaw !== undefined ? Number(afterRaw) : NaN;
-  return {
-    ticker: meta.ticker,
-    name: meta.ownerName,
-    title: meta.title,
-    table,
-    transaction_type: TX_CODE_LABELS[code] || `Code ${code}`,
-    transaction_code: code,
-    [preciseUsd]: priced?.value,
-    transaction_shares: shares,
-    transaction_price_per_share: safePrice,
-    transaction_value_usd: valUsd,
-    shares_owned_after: Number.isFinite(afterNum) ? round(afterNum, 2) : null,
-    transaction_date: date || null,
-    filing_date: meta.filingDate,
-    filing_url: meta.filingUrl,
-  };
+// Different filters often read the same public accession. Compare the exact
+// response after a successful fetch. Never reuse a failure or a verdict.
+// Only this module sees the parsed object. The caller constructs fresh rows.
+const recentFilings = new Map();
+function readOwnership(xml, cik, job) {
+  const key = job.xmlUrl;
+  const hit = recentFilings.get(key);
+  if (hit && hit.cik === cik && hit.form === job.form && hit.xml === xml) return hit.parsed;
+  const parsed = ownershipFiling(xml, cik, job.form);
+  if (xml.length <= 16384 && parsed.rows.length <= 32) {
+    if (recentFilings.size >= 32 && !hit) recentFilings.delete(recentFilings.keys().next().value);
+    recentFilings.set(key,{xml,cik,form:job.form,parsed});
+  }
+  return parsed;
 }
 
-function parseForm4Xml(xml, fallbackTicker, filingDate, filingUrl) {
-  const ownerName = (xml.match(/<rptOwnerName>([^<]+)</i)?.[1] || 'Unknown Insider').trim();
-  const title = (xml.match(/<officerTitle>([^<]+)</i)?.[1]
-    || (/<isDirector>\s*(?:1|true)\s*<\/isDirector>/i.test(xml) ? 'Director' : '')
-    || (/<isTenPercentOwner>\s*(?:1|true)\s*<\/isTenPercentOwner>/i.test(xml) ? '10% Owner' : 'Insider')).trim();
-  const ticker = (xml.match(/<issuerTradingSymbol>([^<]+)</i)?.[1] || fallbackTicker).trim().toUpperCase();
-  const meta = { ticker, ownerName, title, filingDate, filingUrl };
-  const trades = [];
-  for (const [tag,table] of [['nonDerivativeTransaction','non_derivative'],['derivativeTransaction','derivative']]) {
-    for (const trade of tradeBlocks(xml,tag)) {
-      const parsed = parseForm4Block(trade,table,meta);
-      if (parsed) trades.push(parsed);
-    }
-  }
-  return trades;
+function parseOwnershipRows(xml, cik, job) {
+  const { ticker, names, title, rows } = readOwnership(xml, cik, job);
+  return rows.map((trade, index) => ({
+    ticker,
+    name: names.join(' / '),
+    title,
+    reporting_owner_names: [...names],
+    form_type: job.form,
+    filing_row: index + 1,
+    security_title: trade.securityTitle,
+    table: trade.table,
+    transaction_type: TX_CODE_LABELS[trade.code] || 'Code ' + trade.code,
+    transaction_code: trade.code,
+    acquired_disposed: trade.side,
+    [preciseUsd]: trade.amount,
+    transaction_shares: units(trade.quantity),
+    transaction_price_per_share: units(trade.price),
+    transaction_value_usd: trade.amount === null ? null : dollars(trade.amount),
+    shares_owned_after: units(trade.after),
+    transaction_date: trade.date,
+    filing_date: job.filingDate,
+    filing_url: job.filingUrl,
+  }));
 }
 
 function durationDays(start, end) {
@@ -469,15 +465,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const [parsedBatches, usaRes, fundamentals] = await Promise.all([
     mapConcurrent(form4Jobs, 5, async (job) => {
       const r = await fetchText(job.xmlUrl, { headers: { 'user-agent': SEC_UA }, timeoutMs: 7000, maxBytes: 400_000, cfCacheTtl: 600, retries: 0, requireFull200:true });
-      if (!r.ok || (r.text.match(/<ownershipDocument\b/gi)||[]).length!==1 ||
-          (r.text.match(/<\/ownershipDocument>/gi)||[]).length!==1) return null;
-      const document = r.text.match(/<ownershipDocument\b[^>]*>[\s\S]*?<\/ownershipDocument>/i)?.[0];
-      if (!document || !/<issuerTradingSymbol>\s*[^<\s]/i.test(document) || !/<rptOwnerName>\s*[^<\s]/i.test(document)) return null;
-      const issuer = [...document.matchAll(/<issuerCik>\s*(\d{1,10})\s*<\/issuerCik>/gi)];
-      const forms = [...document.matchAll(/<documentType>\s*([^<]+)<\/documentType>/gi)];
-      if (issuer.length!==1 || issuer[0][1].padStart(10,'0')!==company.cik ||
-          forms.length!==1 || forms[0][1].trim().toUpperCase()!==job.form) return null;
-      try { return parseForm4Xml(document, company.ticker, job.filingDate, job.filingUrl); }
+      if (!r.ok) return null;
+      try { return parseOwnershipRows(r.text, company.cik, job); }
       catch { return null; }
     }),
     cleanRecipient.length >= 3
@@ -504,6 +493,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
 
   const validBatches = parsedBatches.filter(Array.isArray);
   const missing = form4Jobs.length - validBatches.length + missingDocuments;
+  const amendments = form4Jobs.filter((job, i) => job.form.endsWith('/A') && Array.isArray(parsedBatches[i])).length;
   const allTrades = validBatches.flat();
   const rawTxFilter = String(transactionType || '').trim().toLowerCase();
   const mappedCode = /^[a-z]$/.test(rawTxFilter) ? rawTxFilter.toUpperCase()
@@ -522,9 +512,15 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const buyUsd = dollars(buys.reduce((sum, t) => sum + t[preciseUsd], 0n));
   const sellUsd = dollars(sells.reduce((sum, t) => sum + t[preciseUsd], 0n));
   for (const t of allTrades) delete t[preciseUsd];
-  const uniqueBuyers = new Set(buys.map((t) => t.name.toLowerCase())).size;
-  const uniqueSellers = new Set(sells.map((t) => t.name.toLowerCase())).size;
-  const clusterBuySignal = uniqueBuyers >= 2 && buyUsd >= 50_000;
+  // A joint filing does not identify a purchaser for every row. Do not assign
+  // amounts to every named party or infer a cluster from an amended report.
+  const singleOwnerCount = rows => new Set(rows.filter(t => t.reporting_owner_names.length === 1)
+    .map(t => t.name.toLowerCase())).size;
+  const uniqueBuyers = singleOwnerCount(buys);
+  const uniqueSellers = singleOwnerCount(sells);
+  const joint = [...buys, ...sells].some(t => t.reporting_owner_names.length > 1);
+  const review = Boolean(missing || amendments || joint);
+  const clusterBuySignal = !review && uniqueBuyers >= 2 && buyUsd >= 50_000;
 
   const usaRows = Array.isArray(usaRes?.data?.results) ? usaRes.data.results : [];
   const topAwards = usaRows.map((a) => ({
@@ -549,14 +545,17 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   let score = 62;
 
   if (missing) riskFlags.push('INSIDER_FILINGS_INCOMPLETE');
-  if (clusterBuySignal) { bullFlags.push(`FORM4_CODE_P_CLUSTER (${uniqueBuyers} insiders, $${buyUsd})`); score += 22; }
-  else if (buyUsd >= 25_000) { bullFlags.push(`FORM4_CODE_P_PURCHASE ($${buyUsd})`); score += 12; }
+  if (amendments) riskFlags.push('AMENDMENTS_NOT_RECONCILED');
+  if (joint) riskFlags.push('JOINT_REPORTING_OWNERS');
+  const formLabel = buys.every(t => t.form_type === '4') ? 'FORM4' : 'OWNERSHIP';
+  if (clusterBuySignal) { bullFlags.push(`${formLabel}_CODE_P_CLUSTER (${uniqueBuyers} insiders, $${buyUsd})`); score += 22; }
+  else if (!review && buyUsd >= 25_000) { bullFlags.push(`${formLabel}_CODE_P_PURCHASE ($${buyUsd})`); score += 12; }
   if (top5TotalUsd >= 1_000_000) { bullFlags.push(`FEDERAL_CONTRACTS_ACTIVE (top 5 = $${top5TotalUsd})`); score += 8; }
   if (activist13.some((a) => a.form.includes('13D'))) { bullFlags.push('ACTIVIST_13D_PRESENT'); score += 8; }
 
   if (item402Risk) { riskFlags.push('SEVERE_8K_RESTATEMENT_DELISTING_OR_BANKRUPTCY_ITEM'); score -= 45; }
-  if (sellUsd > buyUsd * 3 && sellUsd >= 5_000_000 && uniqueSellers >= 2) { riskFlags.push(`MULTI_INSIDER_CODE_S_SALES ($${sellUsd})`); score -= 12; }
-  else if (sellUsd > 0 && buyUsd === 0) { riskFlags.push(`ROUTINE_INSIDER_SELLING ($${sellUsd})`); score -= 4; }
+  if (!review && sellUsd > buyUsd * 3 && sellUsd >= 5_000_000 && uniqueSellers >= 2) { riskFlags.push(`MULTI_INSIDER_CODE_S_SALES ($${sellUsd})`); score -= 12; }
+  else if (!review && sellUsd > 0 && buyUsd === 0) { riskFlags.push(`ROUTINE_INSIDER_SELLING ($${sellUsd})`); score -= 4; }
   if (recent8k.filter((e) => e.items.includes('5.02')).length >= 3) { riskFlags.push('NOTE_MULTIPLE_8K_502_OFFICER_FILINGS'); score -= 3; }
   if (fundamentals?.xbrl_data_stale) {
     riskFlags.push(`XBRL_DATA_LAGS_LATEST_FILING (XBRL ${fundamentals.period_end} vs ${fundamentals.latest_annual_filing_form} ${fundamentals.latest_annual_report_date})`);
@@ -573,13 +572,18 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     provider: 'ultrathink-labs',
     engine: engineName,
     ...(missing ? {partial:true} : {}),
-    verdict: missing && verdict!=='AVOID' ? 'REVIEW' : verdict,
+    verdict: review && verdict!=='AVOID' ? 'REVIEW' : verdict,
     signal_score: signalScore,
     company,
     fundamentals,
     cluster_summary: {
       filings_parsed: validBatches.length,
       filings_unavailable: missing,
+      filing_limit: safeLimit,
+      filings_with_amendments: amendments,
+      transactions_parsed: allTrades.length,
+      transactions_returned: insiderTrades.length,
+      totals_scope: 'All parsed filings before transaction filtering. Each side rounds once after summing unrounded products. Amendments can repeat transactions. Owner counts use names on single-owner filings only.',
       scope: 'Non-derivative P/S codes include open market and private transactions. Legacy open_market fields cover both. Amounts reflect parsed filings only.',
       open_market_buy_count: buys.length,
       open_market_sell_count: sells.length,
