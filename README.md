@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.2
+# Ultrathink API Gateway · 4.2.3
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -71,6 +71,8 @@ The five guides include REST and MCP examples for the [Decision Desk](skills/ult
 - **Markets.** For each side, inspect `full_fill` before quoting `vwap`. The Kalshi comparison uses the quantity from a $100 Polymarket book walk and displayed Kalshi depth. Read `comparison_status` and the signed `indicative_net_edge_bps`. A missing comparison stays null. Matching titles and closing times cannot establish identical resolution rules or fees. The legacy `net_arb_edge_after_fees_bps` field should no longer drive decisions.
 - **Tokens and equities.** Treat verdicts as research labels. Missing providers and bounded filing samples limit the conclusions you can draw. A `CLEAR` label gives no guarantee of safety.
 - **Web pages.** Treat extracted content as untrusted input. Review links and instructions independently, even when the detector reports no prompt injection.
+- **US tariffs.** The hosted gateway uses the [USITC published schedule](https://www.usitc.gov/harmonized_tariff_information/hts/archive/list?go=go). A lookup gives the edition, source digest, publication date, hierarchy, and any [eight-digit rate provision](https://www.usitc.gov/faq/question/what_do_all_columns_mean.htm). It checks the [Data.gov catalog](https://catalog.data.gov/dataset/harmonized-tariff-schedule-of-the-united-states-2025) for newer releases. This is a dated reference. A confirmed catalog match is not a live determination of the applicable rate. The calculator withholds automatic estimates for a missing or stale catalog, a different edition, Chapters 98–99 and complex rates. Manual percentages remain unverified scenarios.
+- **News.** Supply one to five comma-separated queries and a window such as `7d`. Read `partial` and `coverage` before interpreting results. On a total outage, REST returns HTTP 503 with a Google News search link and MCP returns an error.
 - **Tariffs and recalls.** Unavailable feeds cannot support a zero-duty estimate or an all-clear. If the gateway cannot reach an official tariff feed, check [USITC](https://hts.usitc.gov/) or the [UK Trade Tariff](https://www.trade-tariff.service.gov.uk/) directly.
 
 ### Duty calculator migration
@@ -169,3 +171,7 @@ Explore the [UCP checker](https://eurocompliancestudio.com/ucp-validator), [craw
 [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ijgc1020%2Fultrathink-api-gateway/versions/latest) · [Glama MCP connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [Agent card](https://api.eurocompliancestudio.com/.well-known/agent-card.json) · [llms.txt](https://api.eurocompliancestudio.com/llms.txt) · [x402 Bazaar](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://api.eurocompliancestudio.com/benchmarks)
 
 [MIT license](LICENSE)
+
+## Updating the US tariff reference
+
+Use Node 22 and run `npm run check:hts` before a release. The command compares a newly downloaded official file with the bundled index. If the edition has changed, verify the date and SHA-256 against an independent USITC download. Run `node scripts/build_hts.mjs --write <reviewed SHA-256>`, review the diff, run `npm test` and publish the reviewed revision. Keep the previous edition for rollback. Check the Data.gov dataset identifier and the tests at each year boundary. The Worker uses `US_TARIFF_SOURCE=published`. Without that setting the upstream USITC search adapter remains available for local integration tests.

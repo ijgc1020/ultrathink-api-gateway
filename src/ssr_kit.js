@@ -55,8 +55,8 @@ const CMD_STATIC = [
   ['US CPSC CPC Generator', '/cpsc-cpc-generator', 'Trade', 'cpsc cpc children product certificate'],
   ['WooCommerce UCP Pack & Plugin', '/woocommerce-ucp-generator', 'UCP', 'woocommerce wordpress php ucp'],
   ['AI Crawler Attribution Kit', '/ai-crawler-analytics-kit', 'GEO', 'ga4 regex cloudflare worker nginx bots'],
-  ['36 Remote MCP Tools Directory', '/mcp-tools-directory', 'API', 'mcp json-rpc claude cursor gemini'],
-  ['OpenAPI 3.1 Specification (38 APIs)', '/openapi.json', 'API', 'openapi swagger rest endpoints'],
+  ['41 Remote MCP Tools', '/mcp-tools-directory', 'API', 'mcp json-rpc claude cursor gemini'],
+  ['OpenAPI 3.1 Specification (50 endpoints)', '/openapi.json', 'API', 'openapi swagger rest endpoints'],
   ['EU VIES VAT & KYB Checker', '/eu-vat-vies-checker', 'EU', 'vies vat insee bodacc kyb'],
   ['Global GTIN Recall Checker', '/gpsr-recall-checker', 'EU', 'rappelconso cpsc rasff gtin recall'],
   ['Integrations (Chrome, Shopify, n8n, Apify)', '/integrations', 'Guide', 'chrome shopify n8n apify install support'],
@@ -116,6 +116,12 @@ h1 code{white-space:normal;font-size:.76em;padding:2px 7px;vertical-align:.05em}
 .spec-split{display:grid;grid-template-columns:1fr 1.05fr;gap:var(--s5);align-items:start}
 .spec-split .card:has(#out){min-height:100%;background:var(--surf-2)}
 .spec-split pre{background:var(--surf-1);min-height:130px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tariff-results{overflow-wrap:anywhere}
+.tariff-line{border-bottom:1px solid var(--line);padding:var(--s3) 0}
+.tariff-results summary{cursor:pointer;color:var(--acc);padding:8px 0}
+#dutySummary dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 12px}
+#dutySummary dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#dutySummary .duty-value{font:600 clamp(22px,3vw,32px)/1.3 var(--f-mono);letter-spacing:-.04em}
 .card{background:var(--surf-1);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s5);margin-bottom:var(--s4);box-shadow:var(--sh-1)}
 .box{background:var(--surf-2);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s4);margin-top:var(--s3)}
 .row{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
@@ -174,8 +180,8 @@ pre{background:var(--surf-2);border:1px solid var(--line);border-radius:var(--r-
 .skel{height:14px;border-radius:4px;background:linear-gradient(90deg,var(--surf-2) 25%,var(--surf-3) 50%,var(--surf-2) 75%);background-size:200% 100%;animation:utSkel 1.2s ease-in-out infinite;margin:8px 0}.skel.lg{height:44px;border-radius:var(--r-md)}
 @keyframes utSkel{0%{background-position:200% 0}100%{background-position:-200% 0}}
 @keyframes utIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-#utToasts{position:fixed;right:var(--s4);bottom:max(var(--s4),env(safe-area-inset-bottom));z-index:var(--z-toast);display:flex;flex-direction:column;gap:var(--s2);pointer-events:none;max-width:360px}
-.toast{pointer-events:auto;display:flex;align-items:center;gap:var(--s2);padding:10px 14px;border-radius:var(--r-md);background:var(--fg);color:var(--bg);box-shadow:var(--sh-2);font-size:13px;font-weight:600;animation:utIn var(--dur) var(--ease)}
+#utToasts{position:fixed;right:var(--s4);bottom:max(var(--s4),env(safe-area-inset-bottom));z-index:var(--z-toast);pointer-events:none;max-width:min(360px,calc(100vw - 2 * var(--s4)))}
+.toast{overflow-wrap:anywhere;padding:10px 14px;border-radius:var(--r-md);background:var(--fg);color:var(--bg);box-shadow:var(--sh-2);font-size:13px;font-weight:600;animation:utIn var(--dur) var(--ease)}
 .toast.ok{border-left:3px solid var(--ok)}.toast.bad{border-left:3px solid var(--bad)}
 .cmd-bd{position:fixed;inset:0;z-index:var(--z-modal);background:rgba(13,14,17,.58);backdrop-filter:blur(5px);display:none;align-items:flex-start;justify-content:center;padding:12vh var(--s4) var(--s4)}
 .cmd-bd.open{display:flex;z-index:150}body:has(.cmd-bd.open){overflow:hidden}
@@ -201,7 +207,7 @@ footer a{color:var(--mut);text-decoration:none;font-weight:500}footer a:hover{co
 @media print{:root,html[data-theme=dark]{--bg:#fff;--fg:#000;--mut:#333;--surf-1:#fff;--surf-2:#fff;--acc:#000}.topbar,.row,.probar,.no-print,.crumb,footer,#utToasts,#cmdModal{display:none!important}body{background:#fff;color:#000}.wrap{padding:0;max-width:none}.card,.box{border:1px solid #ccc;background:#fff;color:#000;box-shadow:none}}`;
 
 export const CLIENT_UTIL_JS = `function esc(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
-function utToast(msg,kind=''){const host=document.getElementById('utToasts');if(!host)return;const d=document.createElement('div');d.className='toast '+kind;d.textContent=msg;host.appendChild(d);setTimeout(()=>{d.style.opacity='0';setTimeout(()=>d.remove(),200);},3000);}
+function utToast(msg,kind=''){const host=document.getElementById('utToasts');if(!host)return;const d=document.createElement('div');d.className='toast '+kind;d.textContent=msg;host.replaceChildren(d);setTimeout(()=>{d.style.opacity='0';setTimeout(()=>d.remove(),200);},3000);}
 function utSkel(n=3){return '<div class="skel lg"></div>'+Array.from({length:n},()=>'<div class="skel"></div>').join('');}
 function dlBlob(c,m,n){const safe=String(n||'download.txt').replace(/[^A-Za-z0-9._-]/g,'_');const u=URL.createObjectURL(new Blob([c],{type:m}));const a=document.createElement('a');a.href=u;a.download=safe;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);utToast('Downloaded '+safe,'ok');}
 function readIn(el,id){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{const x=document.getElementById(id);if(x){x.value=t;x.dispatchEvent(new Event('input',{bubbles:true}));}utToast('Loaded '+f.name,'ok');});}
@@ -275,7 +281,7 @@ export function renderPage({
     .map((o) => `<script type="application/ld+json">${safeJsonLd(o)}</script>`)
     .join('');
   const proBar = showProCta
-    ? `<section class="probar no-print"><div><strong>Need Bulk API Access or 36 Remote MCP Tools?</strong><div class="mut">Stateless Cloudflare Edge API (38 endpoints) on RapidAPI Hub &amp; Apify Store.</div></div><div class="row"><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}Get Pro API Key</a><a class="btn" href="/openapi.json" target="_blank">${IC.ext}OpenAPI 3.1</a></div></section>`
+    ? `<section class="probar no-print"><div><strong>Need bulk API access?</strong><div class="mut">Explore 50 REST endpoints and <a href="/mcp-tools-directory">41 MCP tools</a>.</div></div><div class="row"><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}Get Pro API Key</a><a class="btn" href="/openapi.json" target="_blank">${IC.ext}OpenAPI 3.1</a></div></section>`
     : '';
   const cmdModal = `<div id="cmdModal" class="cmd-bd no-print" role="dialog" aria-modal="true" aria-label="Quick tool switcher"><div class="cmd-dlg"><div class="cmd-hd">${IC.search}<input id="cmdIn" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdList" type="search" placeholder="Find a tool, report or API…" autocomplete="off" aria-label="Filter tools"/><kbd style="font:600 11px var(--f-mono);padding:3px 6px;border-radius:4px;border:1px solid var(--line);color:var(--mut)">ESC</kbd></div><div id="cmdList" class="cmd-list" role="listbox" aria-label="Results"></div><div class="cmd-ft"><span>↑↓ navigate · ↵ open</span><span>${CMD_STATIC.length} shortcuts</span></div></div></div><div id="utToasts" role="status" aria-live="polite" aria-atomic="true"></div>`;
   const finalScript = script || CLIENT_UTIL_JS;

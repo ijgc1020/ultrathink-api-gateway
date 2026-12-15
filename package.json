@@ -1,9 +1,10 @@
 {
   "name": "ultrathink-api-gateway",
-  "version": "4.2.2",
+  "version": "4.2.3",
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test --test-concurrency=1 test_release.mjs test_signals.mjs test_action.mjs test_document_integrity.mjs test_reliability.mjs test_feed_failures.mjs test_global_coverage.mjs test_decisions.mjs test_skill_contracts.mjs test_x402.mjs && node test_worker.mjs"
+    "check:hts": "node scripts/build_hts.mjs --check",
+    "test": "node --test --test-concurrency=1 test_release.mjs test_signals.mjs test_action.mjs test_document_integrity.mjs test_reliability.mjs test_feed_failures.mjs test_global_coverage.mjs test_decisions.mjs test_skill_contracts.mjs test_x402.mjs test_hts.mjs test_news.mjs test_studio_tariff.mjs && node test_worker.mjs"
   }
 }

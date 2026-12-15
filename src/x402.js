@@ -693,7 +693,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.2.2',
+    'x-ultrathink-version': '4.2.3',
     'x-feedback-code': feedbackCode,
   };
 

@@ -11,7 +11,8 @@ export function directoryPanels(route, ui, links) {
     <div class="row"><select aria-label="Tariff schedule" id="schedule"><option value="US">US · HTS</option><option value="UK">UK · HMRC</option></select>
       <input id="tariff" aria-label="Product or tariff code" type="text" placeholder="Product or tariff code" maxlength="100" required/>
       <button class="pri" id="tariffRun">Search</button></div>
-    <div id="tariffOut" class="mut" aria-live="polite">Find candidate headings. Verify the final classification with the source authority.</div>
+    <div id="tariffOut" class="tariff-results" aria-live="polite">Search by product or code. Verify the final classification with the source authority.</div>
+    <p><a href="/us-import-duty-calculator">Estimate base duty with a 10-digit code</a></p>
   </section>`;
   const vat = `<section class="lookup">
     <h2>EU VAT number · VIES</h2>
@@ -19,7 +20,7 @@ export function directoryPanels(route, ui, links) {
       <button class="pri" id="vatRun">Look up number</button></div>
     <div id="vatOut" class="mut" aria-live="polite">Include the two-letter country prefix. The number is sent to the public VIES service.</div>
   </section>`;
-  const api = `<section class="lookup"><h2>38 APIs · 36 MCP tools</h2><p>Remote MCP endpoint</p>
+  const api = `<section class="lookup"><h2>50 REST endpoints · 41 MCP tools</h2><p>Remote MCP endpoint</p>
     <div class="row"><code id="mcpEndpoint">https://api.eurocompliancestudio.com/mcp</code><button onclick="copyTxt(document.getElementById('mcpEndpoint').textContent)">Copy URL</button>
     <a class="btn" href="https://github.com/ijgc1020/ultrathink-labs-hub" target="_blank" rel="noopener">Examples &amp; workflows ↗</a></div>
     <div class="row">${links}</div></section>`;
@@ -28,18 +29,73 @@ export function directoryPanels(route, ui, links) {
   return [selected,...[...panels.values()].filter(panel => panel!==selected)].join('');
 }
 
-export const LOOKUP_CLIENT = String.raw`
+// Both public tariff pages render the same source attribution and candidate fields.
+export const TARIFF_CLIENT = String.raw`
+function isDatedEdition(schedule) {
+  return Boolean(schedule && schedule.status !== 'confirmed');
+}
+function tariffSource(country, schedule) {
+  const uk = country === 'UK';
+  const official = uk ? 'https://www.trade-tariff.service.gov.uk/' : 'https://hts.usitc.gov/';
+  const anchor = (url, label) => '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>';
+  let label = anchor(official, uk ? 'UK Trade Tariff' : 'US tariff schedule');
+  if (schedule?.edition) {
+    let edition = esc(schedule.edition);
+    try {
+      const url = new URL(schedule.archive || schedule.url);
+      const allowed = uk ? ['www.trade-tariff.service.gov.uk'] : ['www.usitc.gov','hts.usitc.gov','usitc.gov'];
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.port && allowed.includes(url.hostname)) {
+        edition = anchor(url.href, schedule.edition);
+      }
+    } catch { /* Keep the edition as text when there is no official source link. */ }
+    label += ' · ' + edition;
+  }
+  if (schedule?.published) label += ' · Published ' + esc(schedule.published);
+  if (schedule?.catalog_updated) label += ' · Catalog checked ' + esc(schedule.catalog_updated);
+  const warning = schedule?.status === 'superseded'
+    ? 'A newer edition is listed'+(schedule.latest_edition ? ' ('+esc(schedule.latest_edition)+')' : '')+'.'
+    : 'The latest edition could not be confirmed.';
+  return (isDatedEdition(schedule) ? '<p class="warn"><strong>Dated reference only.</strong> '+warning+
+    ' Automatic estimates are unavailable. Check the official schedule before using a rate.</p>' : '') +
+    '<p class="mut">'+label+'</p>';
+}
+function tariffCandidate(row) {
+  const code = row?.hts_code || row?.code;
+  if (!code && !row?.description) return '';
+  const notes = Array.isArray(row.footnotes) ? row.footnotes.filter(note => typeof note === 'string' && note.trim()) : [];
+  const parents = Array.isArray(row.classification_path) ? row.classification_path : [];
+  const provision = row.rate_provision && row.rate_provision !== code ? ' under '+esc(row.rate_provision) : '';
+  return '<article class="tariff-line">'+(row.match_type==='suggestion' ? 'Suggested code · ' : '')+
+    '<strong>'+esc(code || 'Heading')+'</strong>' +
+    (row.description ? ' · '+esc(row.description) : '') +
+    (row.general_duty ? '<div>General rate'+provision+' · '+esc(row.general_duty)+'</div>' : '') +
+    (row.declarable === false ? '<div class="mut">Check the more specific commodity codes under this heading.</div>' : '') +
+    (row.has_section_301_ch99_note ? '<div class="warn">Chapter 99 reference. Check which additional measures apply.</div>' : '') +
+    (parents.length ? '<details><summary>Classification path</summary><ol>'+parents.map(text => '<li>'+esc(text)+'</li>').join('')+'</ol></details>' : '') +
+    (notes.length ? '<details><summary>Schedule notes</summary><ul>'+notes.map(note => '<li>'+esc(note)+'</li>').join('')+'</ul></details>' : '') +
+    '</article>';
+}
+`;
+
+export const LOOKUP_CLIENT = TARIFF_CLIENT + String.raw`
 $('schedule').onchange = () => $('tariff').dispatchEvent(new Event('input'));
 wireCheck('tariff','tariffRun','tariffOut',async signal => {
-  const query=new URLSearchParams({country:$('schedule').value,keyword:$('tariff').value.trim(),limit:12});
+  const country=$('schedule').value;
+  const query=new URLSearchParams({country,keyword:$('tariff').value.trim(),limit:12});
   const out=$('tariffOut');
   out.innerHTML=utSkel(3);
-  const {data}=await getResult('/v1/tariff-hts-lookup?'+query,{},signal);
-  if(signal.aborted)return;
-  out.innerHTML = data?.length ? data.map(row => '<div class="plot"><b>'+esc(row.hts_code||row.code||'—')+
-    '</b> · '+esc(row.description||row.keyword||row.match_type||'')+
-    (row.general_duty ? '<br>General rate · '+esc(row.general_duty) : '')+'</div>').join('') :
-    'No tariff data returned. Check the keyword or retry later.';
+  try {
+    const {data,schedule}=await getResult('/v1/tariff-hts-lookup?'+query,{},signal);
+    if(signal.aborted)return;
+    const rows=Array.isArray(data) && data.map(tariffCandidate);
+    if (!rows || rows.includes('')) throw new Error('The schedule returned incomplete results. Try again.');
+    out.innerHTML = tariffSource(country,schedule || data[0]?.schedule) + (rows.length ?
+      '<strong>Candidate classifications</strong>' + rows.join('') :
+      'No matching codes in this schedule. Try a shorter product name or a different heading.');
+  } catch(error) {
+    if (signal.aborted) throw error;
+    out.innerHTML='<p class="err">'+esc(error.message)+'</p>'+tariffSource(country);
+  }
 });
 wireCheck('vat','vatRun','vatOut',async signal => {
   const id=$('vat').value.replace(/\s/g,'').toUpperCase(),out=$('vatOut');

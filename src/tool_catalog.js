@@ -1,4 +1,5 @@
 import { TOOL_STATE } from './tool_state.js';
+import { TARIFF_CLIENT } from './directory.js';
 /** Single Source of Truth for ALL 17 Specialized Standalone Gap-Breaker Tool Pages, OG Cards & Hub Grid (v5.0 — Spec-Sheet Master-Detail). */
 
 import { CLIENT_UTIL_JS, IC, renderPage } from './ssr_kit.js';
@@ -79,8 +80,78 @@ export const GAP_TOOLS = new Map([
     desc: 'Check commodity codes and estimate base duty on goods from a simple percentage rate.',
     h1: 'Estimate US or UK base duty',
     sub: 'Use a 10-digit code. If a rate is unavailable, look it up in the <a href="https://hts.usitc.gov/">US tariff schedule</a> or <a href="https://www.trade-tariff.service.gov.uk/">UK Trade Tariff</a> and enter the confirmed percentage. Estimates exclude additional duties, taxes and processing fees.',
-    body: `<div class="card"><div class="fgrid">${fld('hIn', '10-Digit HTS Code or Keyword', '<input id="hIn" value="8471.30.0100" placeholder="10-digit HTS or keyword"/>')}${fld('vIn', 'Goods Value (USD)', '<input id="vIn" type="number" value="3500"/>')}${fld('fIn', 'Freight (USD)', '<input id="fIn" type="number" value="250"/>')}${fld('qIn', 'Units (Qty)', '<input id="qIn" type="number" value="50"/>')}${fld('oIn', 'Country of Origin', '<select id="oIn"><option value="CN">China (CN)</option><option value="VN">Vietnam (VN)</option><option value="EU">European Union (EU)</option><option value="MX">Mexico (MX)</option><option value="IN">India (IN)</option></select>')}${fld('dIn', 'Destination Customs', '<select id="dIn"><option value="US">United States (USITC)</option><option value="UK">United Kingdom (HMRC)</option></select>')}${fld('rateIn','Confirmed rate (%) · optional','<input id="rateIn" type="number" min="0" step="any" placeholder="Blank for tariff lookup"/>')}</div><div class="row"><button class="pri" data-operation onclick="runTool(this,calcDuty)">Estimate base duty</button></div><pre id="out">Enter a 10-digit HTS code or keyword and click Calculate…</pre></div>`,
-    script: `const $=id=>document.getElementById(id);async function calcDuty(){$('out').textContent='Querying live USITC/HMRC tariff schedule…';const raw=$('hIn').value.trim();const qs=new URLSearchParams({[/^[0-9.]{4,14}$/.test(raw)?'hts':'keyword']:raw,value_usd:$('vIn').value,freight_usd:$('fIn').value,qty:$('qIn').value,origin:$('oIn').value,dest:$('dIn').value});if($('rateIn').value!=='')qs.set('base_rate_pct',$('rateIn').value);const r=await toolRequest('/v1/import-duty-calc?'+qs);const j=await r.json();$('out').textContent=JSON.stringify(j?.data?.[0]||j,null,2);utToast(j.data[0].estimate_available?'Base duty estimate ready':'Check the tariff code and rate',j.data[0].estimate_available?'ok':'bad');}`,
+    body: `<div class="spec-split"><div class="card"><div class="fgrid">
+${fld('hIn', '10-digit code or keyword', '<input id="hIn" value="8471.30.0100" placeholder="10-digit code or keyword"/>')}
+${fld('vIn', 'Goods value (USD)', '<input id="vIn" type="number" min="0.01" step="0.01" value="3500"/>')}
+${fld('fIn', 'Freight (USD)', '<input id="fIn" type="number" min="0" step="0.01" value="250"/>')}
+${fld('qIn', 'Units', '<input id="qIn" type="number" min="1" step="1" value="50"/>')}
+${fld('oIn', 'Country of origin', '<select id="oIn"><option value="CN">China (CN)</option><option value="VN">Vietnam (VN)</option><option value="EU">European Union (EU)</option><option value="MX">Mexico (MX)</option><option value="IN">India (IN)</option></select>')}
+${fld('dIn', 'Destination', '<select id="dIn"><option value="US">United States (USITC)</option><option value="UK">United Kingdom (HMRC)</option></select>')}
+${fld('rateIn','Confirmed rate (%) · optional','<input id="rateIn" type="number" min="0" step="any" placeholder="Blank for tariff lookup"/>')}
+</div><div class="row"><button class="pri" data-operation onclick="runTool(this,calcDuty)">Estimate base duty</button></div></div>
+<div class="card tariff-results"><div class="row" style="justify-content:space-between"><strong>Base duty estimate</strong>
+<button type="button" class="sm" data-output onclick="copyTxt(document.getElementById('out').textContent,'Copied JSON')">${IC.copy}Copy JSON</button></div>
+<div id="dutySummary" aria-live="polite"></div>
+<button id="dutyData" class="sm" type="button" aria-controls="out" aria-expanded="false" hidden>Show JSON</button>
+<pre id="out">Use a keyword to find codes or enter a 10-digit code to estimate base duty.</pre></div></div>`,
+    script: TARIFF_CLIENT + String.raw`
+const $=id=>document.getElementById(id);
+function showDutyJson(show) {
+  $('out').hidden=!show;
+  $('dutyData').setAttribute('aria-expanded',String(show));
+  $('dutyData').textContent=show?'Hide JSON':'Show JSON';
+}
+$('dutyData').onclick=()=>showDutyJson($('out').hidden);
+function dutySummary(row) {
+  const b=row.breakdown_usd, match=row.matched_tariff;
+  const manual=row.rate_source==='user_supplied';
+  const schedule=manual ? null : row.schedule || match?.schedule || row.alternatives?.[0]?.schedule;
+  const source=tariffSource(row.destination,schedule);
+  const dated=isDatedEdition(schedule);
+  const money=value=>value.toLocaleString('en-US',{style:'currency',currency:'USD'});
+  const warnings=(row.hts_validation?.warnings || [])
+    .filter(w=>!match?.has_section_301_ch99_note || !w.startsWith('Chapter 99 reference detected.'))
+    .filter(w=>!schedule || !w.startsWith('USITC '+schedule.edition+' published '))
+    .filter(w=>!dated || !/^(The published edition could not be confirmed|No unique simple rate)/.test(w))
+    .filter(w=>!manual || !w.startsWith('User-supplied rate.'))
+    .map(w=>'<p class="warn">'+esc(w)+'</p>').join('');
+  const disclaimer='<p class="mut">'+esc(row.disclaimer)+'</p>';
+  if (!row.estimate_available || dated) {
+    const candidates=[match,...(row.alternatives || [])].map(tariffCandidate).join('');
+    return '<h2>No estimate available</h2>'+source+warnings+
+      (candidates ? '<strong>Candidate classifications</strong>'+candidates : '<p>No matching codes in this schedule. Try a shorter keyword or check the code.</p>');
+  }
+  if (!b || ![b.base_duty_usd,b.customs_basis_usd,b.applied_base_rate_pct,b.subtotal_usd].every(Number.isFinite)) {
+    throw new Error('Incomplete estimate. Check the official schedule and retry.');
+  }
+  return (manual ? '<p class="warn">Scenario using your rate. The code and rate have not been verified.</p>' : '')+
+    '<div class="duty-value">'+money(b.base_duty_usd)+'</div>'+
+    '<dl><dt>Calculation basis</dt><dd>'+money(b.customs_basis_usd)+'</dd>'+
+    '<dt>'+(manual ? 'Your rate' : 'Base rate')+'</dt><dd>'+b.applied_base_rate_pct+'%</dd>'+
+    '<dt>Goods, freight and base duty</dt><dd>'+money(b.subtotal_usd)+'</dd></dl>'+
+    warnings+tariffCandidate(match)+source+disclaimer;
+}
+async function calcDuty() {
+  const task=toolTask, out=$('out'), raw=$('hIn').value.trim(), rate=$('rateIn').value;
+  $('dutySummary').replaceChildren();
+  $('dutyData').hidden=true;
+  out.hidden=false;
+  out.textContent=rate==='' ? 'Checking the tariff schedule…' : 'Calculating with your rate…';
+  const qs=new URLSearchParams({
+    [/^[0-9. ]+$/.test(raw)?'hts':'keyword']:raw,
+    value_usd:$('vIn').value,freight_usd:$('fIn').value,qty:$('qIn').value,
+    origin:$('oIn').value,dest:$('dIn').value
+  });
+  if (rate!=='') qs.set('base_rate_pct',rate);
+  const response=await toolRequest('/v1/import-duty-calc?'+qs);
+  const row=(await response.json()).data[0];
+  if (task!==toolTask) return;
+  $('dutySummary').innerHTML=dutySummary(row);
+  $('dutyData').hidden=false;
+  showDutyJson(false);
+  out.textContent=JSON.stringify(row,null,2);
+  utToast(row.estimate_available?'Base duty estimate ready':'Check the tariff code and rate',row.estimate_available?'ok':'bad');
+}`,
   }],
   ['/zugferd-pdf-extractor', {
     path: '/zugferd-pdf-extractor', lang: 'en', cat: 'Invoice', hub: 'ZUGFeRD PDF Extractor', kw: 'zugferd factur-x pdf extractor xml datev',

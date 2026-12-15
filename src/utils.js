@@ -177,7 +177,7 @@ export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
 export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
   new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...extraHeaders } });
 
-async function readStream(body, maxBytes, rejectOnOverflow) {
+async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null) {
   if (!body || typeof body.getReader !== 'function') return '';
   const reader = body.getReader(), chunks = [];
   let total = 0;
@@ -196,6 +196,7 @@ async function readStream(body, maxBytes, rejectOnOverflow) {
       }
     }
   } finally { reader.releaseLock?.(); }
+  if (expectedBytes !== null && expectedBytes !== total) return null;
   const merged = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
@@ -203,17 +204,20 @@ async function readStream(body, maxBytes, rejectOnOverflow) {
 }
 
 /** Stream-read an incoming HTTP request body with exact UTF-8 byte ceiling (blocks chunked OOM). */
-export async function readBoundedText(request, maxBytes = 1_048_576) {
+export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false) {
   const cl = Number(request.headers.get('content-length') || 0);
   if (Number.isFinite(cl) && cl > maxBytes) return null;
+  // Encoded wire lengths are not comparable with a decompressed stream.
+  const expected = checkLength && request.headers.has('content-length') && !request.headers.has('content-encoding') ? cl : null;
   if (!request.body || typeof request.body.getReader !== 'function') {
     const txt = await request.text();
-    return ENC.encode(txt).byteLength > maxBytes ? null : txt;
+    const size = ENC.encode(txt).byteLength;
+    return size > maxBytes || (expected !== null && size !== expected) ? null : txt;
   }
-  return readStream(request.body, maxBytes, true);
+  return readStream(request.body, maxBytes, true, expected);
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false } = {}) {
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(250, timeoutMs));
   try {
@@ -223,13 +227,18 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       init.cf = { cacheEverything: true, cacheTtlByStatus: { '200': cfCacheTtl, '201-599': -1 } };
     }
     const resp = await fetch(url, init);
-    if (redirect === 'manual' && resp.status >= 300 && resp.status < 400) {
+    // A denied feed may never finish streaming. Keep its status without draining the body.
+    if ((requireFull200 && (resp.status !== 200 || resp.headers.has('content-range'))) ||
+        (redirect === 'manual' && resp.status >= 300 && resp.status < 400)) {
       resp.body?.cancel?.().catch(() => {});
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
-    const text = requireComplete ? await readBoundedText(resp, maxBytes)
+    const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200)
       : resp.body ? await readStream(resp.body, maxBytes, false) : await resp.text();
-    if (text === null) return { ok:false, status:resp.status, text:'', headers:resp.headers, error:'Response exceeded byte limit' };
+    if (text === null) {
+      resp.body?.cancel?.().catch(() => {});
+      return { ok:false, status:resp.status, text:'', headers:resp.headers, error:requireFull200 ? 'Incomplete or oversized response' : 'Response exceeded byte limit' };
+    }
     return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers };
   } catch (err) {
     return { ok: false, status: 0, url, text: '', headers: null, error: String(err) };
@@ -240,10 +249,11 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
 
 export async function fetchText(url, options = {}) {
   const retries = options.retries ?? 1;
-  let last = await fetchTextOnce(url, { ...options, redirect: 'follow' });
+  const redirect = options.redirect === 'manual' ? 'manual' : 'follow';
+  let last = await fetchTextOnce(url, { ...options, redirect });
   if (last.status === 0 && retries > 0) {
     await new Promise((r) => setTimeout(r, 200));
-    last = await fetchTextOnce(url, { ...options, redirect: 'follow' });
+    last = await fetchTextOnce(url, { ...options, redirect });
   }
   return last;
 }

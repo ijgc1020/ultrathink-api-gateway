@@ -186,7 +186,8 @@ export async function generateBfsgStatement({ url = 'https://eurocompliancestudi
 }
 
 export function parseDutyRatePct(dutyStr) {
-  const s = String(dutyStr || '').trim();
+  if (typeof dutyStr !== 'string') return null;
+  const s = dutyStr.trim();
   if (/^free$/i.test(s)) return 0;
   const m = s.match(/^(\d+(?:\.\d+)?|\.\d+)\s*%$/);
   return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : null;
@@ -206,7 +207,7 @@ function fixedUnits(raw, places, name) {
 }
 
 export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,
-  origin='CN', dest='US', baseRatePct }) {
+  origin='CN', dest='US', baseRatePct }, source) {
   const goods = fixedUnits(valueUsd,2,'goods value'), freight = fixedUnits(freightUsd,2,'freight');
   const quantity = fixedUnits(qty,0,'quantity');
   if (!goods || !quantity || quantity > 1000000n) dutyInputError('Use a positive goods value and 1 to 1,000,000 whole units.');
@@ -215,22 +216,28 @@ export async function calculateImportDuty({ hts='', keyword='', valueUsd, freigh
   if (!['US','UK'].includes(safeDest) || !/^[A-Z]{2}$/.test(safeOrigin)) dutyInputError('Choose US or UK and supply a two-letter origin.');
   if (typeof hts !== 'string' || typeof keyword !== 'string') dutyInputError('Use a tariff code or search keyword.');
   const code = hts.trim(), digits = code.replace(/[. ]/g,''), term = code || keyword.trim();
-  if (!term || (code && !/^\d{4,10}$/.test(digits))) dutyInputError('Enter a tariff code or a search keyword.');
+  if (!term || (code && (!/^\d{4,10}$/.test(digits) || /^0+$/.test(digits) || !/^\d+(?:[. ]\d+)*$/.test(code)))) dutyInputError('Enter a tariff code or a search keyword.');
   const exact = digits.length === 10, manual = baseRatePct !== undefined;
   if (manual && !exact) dutyInputError('A supplied rate requires a complete 10-digit commodity code.');
   const official = safeDest === 'US' ? 'https://hts.usitc.gov/' : 'https://www.trade-tariff.service.gov.uk/';
   const warnings = [];
   if (digits.length === 9) warnings.push('SHOPIFY-CSV-ZERO-STRIP: Check the original product code for a missing leading zero.');
   if (!exact) warnings.push('Select and verify a 10-digit commodity code before estimating duty.');
-  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 });
+  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source);
   const candidates = matches.filter(m => String(m.hts_code || m.code || '').replace(/[. ]/g,'') === digits);
   const best = exact && candidates.length === 1 ? candidates[0] : null;
-  const pct = manual ? baseRatePct : parseDutyRatePct(best?.general_duty);
+  const specialChapter = safeDest==='US' && /^(98|99)/.test(digits);
+  const schedule = matches.schedule;
+  if (schedule) warnings.push('USITC ' + schedule.edition + ' published ' + schedule.published + '. Verify current applicability before filing.');
+  if (specialChapter) warnings.push('Chapters 98 and 99 have special conditions. No automatic duty estimate.');
+  if (schedule && schedule.status!=='confirmed') warnings.push('The published edition could not be confirmed as the latest listed. Check the official schedule.');
+  const canEstimate = !specialChapter && (!schedule || schedule.status==='confirmed');
+  const pct = manual ? baseRatePct : canEstimate ? parseDutyRatePct(best?.general_duty) : null;
   const report = {
     destination:safeDest, origin_country:safeOrigin, query:term, official_url:official,
     hts_validation:{ supplied_code:code || null, digits_count:digits.length, is_valid_10_digit:exact, warnings },
-    matched_tariff:best, alternatives:matches.slice(0,5), estimate_available:false, breakdown_usd:null,
-    rate_source:manual ? 'user_supplied' : best?.jurisdiction || null,
+    ...(schedule ? {schedule} : {}), matched_tariff:best, alternatives:matches.filter(m=>m!==best).slice(0,5), estimate_available:false, breakdown_usd:null,
+    rate_source:manual ? 'user_supplied' : pct!==null ? best?.jurisdiction || null : null,
     estimate_scope:'base_duty_only', partial:true,
     disclaimer:'Illustrative base duty in USD. Check classification, valuation, preferences, additional tariffs, taxes and processing fees separately before filing.',
   };

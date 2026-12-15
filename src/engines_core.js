@@ -2,8 +2,9 @@
 
 import {
   clampInt, fetchJson, fetchText, isValidLlmsTxt, mapConcurrent,
-  parseBlockedAiBots, parseRssItems, safeFetchJson, safeFetchText, sanitizeToken, toStringArray,
+  parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
+import { readNewsItems } from './news.js';
 
 const TECH_SIGNATURES = [
   ['Cloudflare', /cloudflare/i], ['Stripe', /js\.stripe\.com|stripe\.com/i], ['Shopify', /cdn\.shopify\.com/i],
@@ -183,24 +184,54 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
   });
 }
 
-/** 3. Google News RSS intelligence feed — parallel queries. */
-export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', country = 'US', lang = 'en', limit = 15 }) {
+/** 3. Google News RSS. Treat each query as a separate coverage obligation. */
+export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', country, lang = 'en', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
-  const cc = sanitizeToken(country, 'US', 4).toUpperCase();
-  const lg = sanitizeToken(lang, 'en', 4).toLowerCase();
-  const wh = sanitizeToken(when, '7d', 8);
-  const batches = await mapConcurrent(toStringArray(queries, ['NVIDIA']).slice(0, 5), 5, async (q) => {
-    const params = new URLSearchParams({q: q+' when:'+wh, hl: lg+'-'+cc, gl: cc, ceid: cc+':'+lg});
-    const r = await fetchText('https://news.google.com/rss/search?'+params, { maxBytes: 1_500_000, cfCacheTtl: 180, timeoutMs: 8500, retries: 0 });
-    const unavailable = () => new FeedUnavailable('GOOGLE_NEWS', r.status, 'https://news.google.com/search?'+params);
-    if (r.status !== 200 || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text) || !/<\/channel>\s*<\/rss>/i.test(r.text)) throw unavailable();
-    const items = parseRssItems(r.text, safeLimit);
-    if ((!items.length && /<item\b/i.test(r.text)) || items.some(it => !it.title || !it.link)) throw unavailable();
-    return items.map((it) => ({
-      query: q, title: it.title, source_name: it.source, source_url: it.sourceUrl, published_utc: it.pubDate, google_news_url: it.link,
-    }));
+  const list = typeof queries === 'string' ? queries.split(',') : queries;
+  if (!Array.isArray(list) || !list.length || list.length > 5 ||
+      list.some(q => typeof q !== 'string' || !q.trim() || q.length > 512 || /[\u0000-\u001f\u007f]/.test(q))) {
+    throw invalidInput('Supply one to five nonempty news queries, up to 512 characters each.');
+  }
+  const names = [...new Set(list.map(q => q.trim()))];
+  const locale = typeof lang === 'string' && /^([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}))?$/i.exec(lang.trim());
+  if (!locale) throw invalidInput('Use a language code such as en or fr-CA.');
+  const region = locale[3]?.toUpperCase();
+  const cc = country === undefined ? region || 'US' : typeof country === 'string' && country.trim().toUpperCase();
+  if (!cc || !/^[A-Z]{2}$/.test(cc) || (region && region !== cc)) throw invalidInput('Use a two-letter country matching your language edition.');
+  const lg = locale[1].toLowerCase() + (locale[2] ? '-' + locale[2][0].toUpperCase() + locale[2].slice(1).toLowerCase() : '');
+  const wh = typeof when === 'string' && when.trim().toLowerCase();
+  if (!wh || !/^(?:any|[1-9]\d{0,3}[hd])$/.test(wh)) throw invalidInput('Use a news window such as 12h, 7d or any.');
+  const batches = await mapConcurrent(names, 5, async query => {
+    const q = wh === 'any' ? query : query + ' when:' + wh;
+    const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
+    const r = await fetchText('https://news.google.com/rss/search?' + params, {
+      maxBytes: 1_500_000, timeoutMs: 4500, retries: 0, redirect: 'manual', requireFull200: true,
+    });
+    if (r.ok) {
+      try { return { query, rows: readNewsItems(r.text, safeLimit) }; }
+      catch { /* A malformed feed is unavailable, even if the first matching article looked valid. */ }
+    }
+    return { query, status: r.status, searchUrl: 'https://news.google.com/search?' + params };
   });
-  return batches.flat().slice(0, safeLimit);
+  const checked = batches.filter(b => b.rows);
+  if (!checked.length) throw new FeedUnavailable('GOOGLE_NEWS', batches[0].status, batches[0].searchUrl);
+  const out = [], seen = new Set();
+  // Round-robin keeps one busy source from monopolizing a multi-query limit.
+  for (let i = 0; i < safeLimit && out.length < safeLimit; i++) {
+    for (const { query, rows } of checked) {
+      const it = rows[i];
+      if (!it || seen.has(it.link)) continue;
+      seen.add(it.link);
+      out.push({ query, title: it.title, source_name: it.source, source_url: it.sourceUrl,
+        published_utc: it.pubDate, google_news_url: it.link });
+      if (out.length === safeLimit) break;
+    }
+  }
+  if (names.length > 1) out.coverage = {
+    checked: checked.map(b => b.query),
+    unavailable: batches.filter(b => !b.rows).map(b => b.query),
+  };
+  return out;
 }
 
 /** 4. B2B domain email, social, and tech-stack extractor (SSRF-safe, parallel). */

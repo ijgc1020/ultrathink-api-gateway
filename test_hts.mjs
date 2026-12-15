@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './src/index.js';
+import { engineTariffLookup } from './src/engines_global.js';
+import { calculateImportDuty } from './src/reddit_gap_tools.js';
+import { catalogStatus } from './src/hts.js';
+import { newestEdition } from './src/usitc_release.js';
+import index from './data/hts.json' with {type:'json'};
+
+const now = Date.parse('2026-12-15T00:00:00Z');
+const item = {contentUrl:index.url,encodingFormat:'application/json'};
+const catalog = (extra=[]) => '<script type="application/ld+json">'+JSON.stringify({
+  identifier:'https://hts.usitc.gov/', name:'Harmonized Tariff Schedule of the United States (2026)',
+  publisher:{name:'Office of Tariff Affairs and Trade Agreements'}, distribution:[item,...extra]
+})+'</script> Catalog Last Checked: <strong>December 08, 2026 at 10:34 PM</strong>';
+const lookup = keyword=>engineTariffLookup({keyword,limit:1},'published');
+const duty = hts=>calculateImportDuty({hts,valueUsd:100},'published');
+const call = (path, init={})=>worker.fetch(new Request('https://api.eurocompliancestudio.com'+path,init),
+  {GATEWAY_AUTH_MODE:'open',US_TARIFF_SOURCE:'published'},{});
+
+test('missing current release never falls through to an older JSON URL',()=>{
+  const html = '2026 HTS Revision 25 (December 14, 2026) 2026 HTS Revision 24 (December 7, 2026) <a href="'+item.contentUrl+'">';
+  assert.equal(newestEdition(html).url,null);
+});
+test('cross-year, incomplete, unrelated, outdated and future catalogues cannot verify a rate',()=>{
+  assert.equal(catalogStatus(catalog(),now).latest_edition,index.edition);
+  for (const body of ['',catalog().slice(0,120),catalog().replace('Trade Agreements','X'),
+    catalog().replace('December 08','December 22'),catalog().replace('December 08','November 30'),
+    catalog().replace('www.usitc.gov','example.com')]) assert.equal(catalogStatus(body,now),null);
+  assert.equal(catalogStatus(catalog().replace('December 08','December 31'),Date.UTC(2027,0)),null);
+});
+test('newer releases in any format invalidate the estimate',async t=>{
+  t.mock.method(Date,'now',()=>now);
+  const next = {contentUrl:index.url.replace('_24_json.json','_25_csv.csv'),encodingFormat:'text/csv'};
+  t.mock.method(globalThis,'fetch',async()=>new Response(catalog([next])));
+  const report=await duty('8471300100');
+  assert.equal(report.schedule.status,'superseded');
+  assert.equal(report.breakdown_usd,null);
+  assert.equal(report.estimate_available,false);
+});
+test('published index preserves units, inherited rates, chapter boundaries and missing matches',async t=>{
+  t.mock.method(Date,'now',()=>now+3600001);
+  const request=t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(new URL(url).host,'catalog.data.gov');
+    assert.equal(new URL(url).search,'');
+    return new Response(catalog());
+  });
+  const [leaf]=await lookup('0101.21.00.10');
+  assert.equal(leaf.rate_provision,'0101.21.00');
+  assert.equal(leaf.general_duty,'Free');
+  assert.deepEqual(leaf.units,['No.']);
+  assert.ok(leaf.classification_path.some(x=>x.includes('Purebred')));
+  assert.equal((await duty('2825600010')).breakdown_usd.base_duty_usd,3.7);
+  assert.equal((await duty('4202221500')).breakdown_usd.base_duty_usd,16);
+  for (const code of ['9801001010','99030101','42022215','1234567890']) {
+    assert.equal((await duty(code)).estimate_available,false,code);
+  }
+  assert.equal((await lookup('laptop'))[0].match_type,'suggestion');
+  assert.equal((await lookup('8471.30.0100'))[0].general_duty,'Free');
+  assert.equal((await lookup('no match [{.*}]')).length,0);
+  assert.equal(request.mock.calls.length,1);
+});
+test('expiry invalidates cached confirmation and returns explicit incomplete coverage on both protocols',async t=>{
+  let clock = Date.UTC(2026,11,21,23,59);
+  t.mock.method(Date,'now',()=>clock);
+  t.mock.method(globalThis,'fetch',async()=>new Response(catalog()));
+  assert.equal((await duty('8471300100')).estimate_available,true);
+  clock+=60000;
+  assert.equal((await duty('8471300100')).estimate_available,false);
+  const rest = await call('/v1/tariff-hts-lookup?keyword=1234567890');
+  assert.match(rest.headers.get('cache-control'),/no-store/);
+  const rpc = await call('/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:4,method:'tools/call',
+    params:{name:'tariff_hts_lookup',arguments:{keyword:'1234567890'}}})});
+  for (const body of [await rest.json(), JSON.parse((await rpc.json()).result.content[0].text)]) {
+    assert.equal(body.count,0);
+    assert.equal(body.schedule.status,'unconfirmed');
+    assert.equal(body.partial,true);
+  }
+});
+test('MCP discloses limits and keeps count equal to delivered rows',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>new Response('unavailable',{status:503}));
+  const rpc = await call('/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:5,method:'tools/call',
+    params:{name:'tariff_hts_lookup',arguments:{keyword:'84',limit:50}}})});
+  const body=JSON.parse((await rpc.json()).result.content[0].text);
+  assert.equal(body.count,body.data.length);
+  assert.equal(body.truncated,true);
+  assert.equal(body.available_count,50);
+});
+test('legacy response cannot hide rate conflicts beyond its presentation limit',async t=>{
+  const item={htsno:'4202.22.1500',general:'16%',description:'Sample'};
+  let body=[...Array(8).fill({...item,htsno:'0101210010'}),item];
+  t.mock.method(globalThis,'fetch',async()=>Response.json(body));
+  const run=()=>calculateImportDuty({hts:'4202221500',valueUsd:100});
+  assert.equal((await run()).breakdown_usd.base_duty_usd,16);
+  body=[...body,{...item,general:'Free'}];
+  await assert.rejects(run,{statusCode:503});
+  for (const bad of [{htsno:['4202221500']},{general:['Free']},{description:{}},{units:false},{footnotes:[{}]}]) {
+    body=[{...item,...bad}];
+    await assert.rejects(run,{statusCode:503});
+  }
+});
+test('invalid keywords fail before requesting any data',async t=>{
+  const request=t.mock.method(globalThis,'fetch',async()=>Response.json([]));
+  for (const term of ['', '  ',false,[],{},'X\nY','a'.repeat(121)]) await assert.rejects(()=>lookup(term),{statusCode:400});
+  assert.equal(request.mock.calls.length,0);
+});

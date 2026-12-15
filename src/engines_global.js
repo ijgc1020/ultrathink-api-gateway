@@ -1,3 +1,4 @@
+import { lookupPublished } from './hts.js';
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
 import { FeedUnavailable } from './engines_core.js';
@@ -17,7 +18,7 @@ const TW_SYMBOL_EN = {
   '2303': 'UMC (United Microelectronics)', '3231': 'Wistron Corporation', '2376': 'Gigabyte Technology', '2357': 'ASUSTeK Computer',
 };
 
-const SEC301_RE = /9903\.88|9903\.9|section 301/i;
+const SEC301_RE = /\b99\d\d\.|chapter 99|section 301/i;
 const asArray = (v) => (Array.isArray(v) ? v : v ? [v] : []);
 function sourceNumber(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -138,15 +139,21 @@ export class KybSourceUnavailable extends Error {
   }
 }
 
-const USITC_HEADERS = {
-  accept: 'application/json',
-  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-};
+function validTariffRecord(row) {
+  return completeRecord(row) && (hasText(row.htsno) || hasText(row.description)) &&
+    (row.htsno == null || (typeof row.htsno === 'string' && /^[\d. ]*$/.test(row.htsno))) &&
+    ['description','general','other','special'].every(k => row[k] == null || typeof row[k] === 'string') &&
+    (row.units == null || (Array.isArray(row.units) && row.units.every(x=>typeof x==='string'))) &&
+    (row.footnotes == null || (Array.isArray(row.footnotes) && row.footnotes.every(x=>hasText(x?.value))));
+}
 
 /** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
-export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }) {
+export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }, source) {
+  if (typeof country !== 'string' || !hasText(keyword) || keyword.length>120 || /[\x00-\x1f\x7f]/.test(keyword))
+    throw inputError('Enter a commodity code or a short search phrase.');
+  keyword = keyword.trim();
   const safeLimit = clampInt(limit, 15, 1, 50);
-  const cc = String(country || 'US').trim().toUpperCase();
+  const cc = country.trim().toUpperCase();
   if (!['US', 'UK', 'GB'].includes(cc)) {
     const error = new Error('Select the US or UK tariff schedule.');
     error.statusCode = 400;
@@ -158,29 +165,52 @@ export async function engineTariffLookup({ keyword = 'laptop', country = 'US', l
     if (!completeJson(r) || !completeRecord(attrs)) {
       throw new TariffSourceUnavailable(r.status, 'HMRC');
     }
-    if (attrs.type === 'exact_match' && attrs.entry?.id && attrs.entry?.endpoint) {
+    if (attrs.type === 'exact_match') {
+      if (!hasText(attrs.entry?.id) || !hasText(attrs.entry.endpoint)) throw new TariffSourceUnavailable(r.status,'HMRC');
       return [{ jurisdiction: 'UK_HMRC', code: attrs.entry.id, endpoint: attrs.entry.endpoint, match_type: attrs.type, keyword }];
     }
     const items = attrs.goods_nomenclature_match?.commodities;
-    if (!Array.isArray(items) || items.some(c => !c?._source?.goods_nomenclature_item_id)) {
+    if (!Array.isArray(items) || items.some(c => !completeRecord(c?._source) ||
+        !hasText(c._source.goods_nomenclature_item_id) || !hasText(c._source.description) ||
+        typeof c._source.declarable !== 'boolean')) {
       throw new TariffSourceUnavailable(r.status, 'HMRC');
     }
     return items.slice(0, safeLimit).map((c) => ({
       jurisdiction: 'UK_HMRC', hts_code: c._source?.goods_nomenclature_item_id || '',
-      description: c._source?.description || '', declarable: Boolean(c._source?.declarable),
+      description: c._source?.description || '', declarable: c._source.declarable,
     }));
   }
-  // Cache only successful gateway responses. An upstream denial must never
-  // become a successful empty search or a zero-rate duty calculation.
-  const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`, { headers: USITC_HEADERS });
-  if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(row =>
-    !completeRecord(row) || (typeof row.htsno !== 'string' && typeof row.description !== 'string'))) {
+  if (source === 'published') return lookupPublished(keyword,safeLimit);
+  const r = await fetchJson('https://hts.usitc.gov/reststop/search?keyword='+encodeURIComponent(keyword), { requireFull200:true });
+  if (!completeJson(r) || !Array.isArray(r.data) || !r.data.every(validTariffRecord)) {
     throw new TariffSourceUnavailable(r.status);
+  }
+  // Match the entire result set before applying the display limit.
+  const digits = keyword.replace(/[. ]/g,'');
+  if (/^\d{10}$/.test(digits)) {
+    const exact = r.data.filter(row => row.htsno?.replace(/[. ]/g,'')===digits);
+    if (exact.length>1) throw new TariffSourceUnavailable(r.status);
+    if (exact.length) {
+      const row = exact[0];
+      if (!row.general?.trim() && digits.slice(0,2)<'98') {
+        const parents = r.data.filter(item => item.htsno?.replace(/[. ]/g,'')===digits.slice(0,8));
+        if (parents.length===1 && parents[0].general?.trim()) {
+          const parent = parents[0];
+          row.general = parent.general;
+          row.other = parent.other;
+          row.special = parent.special;
+          row.rate_provision = parent.htsno;
+          row.footnotes = [...(parent.footnotes||[]),...(row.footnotes||[])];
+        }
+      }
+      r.data = [row,...r.data.filter(x=>x!==row)];
+    }
   }
   return r.data.slice(0, safeLimit).map((row) => {
     const fns = Array.isArray(row.footnotes) ? row.footnotes : [];
     return {
       jurisdiction: 'US_USITC', hts_code: row.htsno || '', description: row.description || '',
+      ...(row.rate_provision ? {rate_provision:row.rate_provision} : {}),
       general_duty: row.general || '', special_duty: row.special || '', column2_duty: row.other || '', units: row.units || [],
       has_section_301_ch99_note: fns.some((f) => SEC301_RE.test(f?.value || '')),
       footnotes: fns.map((f) => f?.value).filter(Boolean).slice(0, 3),

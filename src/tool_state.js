@@ -21,7 +21,12 @@ function resetTask(){
     toolResult.textContent='Run the check again to update the result.';
     toolResult.removeAttribute('aria-busy');
   }
-  for(const selector of ['#cpcView','#preview'])toolMain.querySelector(selector)?.replaceChildren();
+  for(const selector of ['#cpcView','#preview','#dutySummary'])toolMain.querySelector(selector)?.replaceChildren();
+  const dutyData=toolMain.querySelector('#dutyData');
+  if (dutyData) {
+    dutyData.hidden=true;
+    toolResult.hidden=false;
+  }
 }
 
 async function toolRequest(path,options={}) {

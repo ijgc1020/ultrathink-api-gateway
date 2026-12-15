@@ -177,7 +177,7 @@ export function renderTrustBadgeSvg(label, value, colorHex = '#047857') {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${tw}" height="22" role="img" aria-label="${sl}: ${sv}"><clipPath id="r"><rect width="${tw}" height="22" rx="4" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="${lw}" height="22" fill="#14161a"/><rect x="${lw}" width="${rw}" height="22" fill="${sc}"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" font-weight="700"><text x="${Math.round(lw / 2)}" y="15">${sl}</text><text x="${Math.round(lw + rw / 2)}" y="15">${sv}</text></g></svg>`;
 }
 
-export function renderOgCardSvg(title, subtitle = 'Zero-Storage EU Compliance · Google UCP Validator · 36 Remote MCP Tools', badge = 'ULTRATHINK LABS · EUROCOMPLIANCESTUDIO.COM') {
+export function renderOgCardSvg(title, subtitle = 'Zero-Storage EU Compliance · Google UCP Validator · 41 Remote MCP Tools', badge = 'ULTRATHINK LABS · EUROCOMPLIANCESTUDIO.COM') {
   const st = escHtml(String(title || 'EuroCompliance Studio').slice(0, 62));
   const ss = escHtml(String(subtitle || '').slice(0, 95));
   const sb = escHtml(String(badge || '').slice(0, 52));

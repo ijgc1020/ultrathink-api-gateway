@@ -18,7 +18,7 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '4.2.2');
+assert.equal(health.version, '4.2.3');
 assert.equal(health.engines, 50);
 assert.equal(health.mcp_tools, 41);
 assert.equal(health.x402_endpoints, 6);
@@ -48,7 +48,7 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '4.2.2');
+assert.equal(a2aCard.version, '4.2.3');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -288,18 +288,19 @@ const twClamp = await (await call('/v1/taiwan-monthly-revenue?limit=-1')).json()
 assert.equal(twClamp.count, 1, `limit=-1 bypass! Expected 1, got ${twClamp.count}`);
 const tw = await (await call('/v1/taiwan-monthly-revenue?symbols=2330,2317,2454')).json();
 assert(tw.count >= 2 && tw.data[0].monthly_revenue_twd_thousands > 0);
-// Live USITC smoke. The official guide uses copper as its reference query.
-// Only a confirmed access denial can skip this probe in local environments.
-const usitc = await call('/v1/tariff-hts-lookup?keyword=copper&country=US&limit=3');
+// Check the deployed source and the published data contract, including freshness.
+const publishedEnv = { ...OPEN_ENV, US_TARIFF_SOURCE:'published' };
+const usitc = await call('/v1/tariff-hts-lookup?keyword=copper&country=US&limit=3', {}, publishedEnv);
 const hts = await usitc.json();
-if (usitc.status === 503 && hts.code === 'USITC_UNAVAILABLE' && hts.upstream_status === 403) {
-  assert.notEqual(process.env.REQUIRE_LIVE_USITC, '1', 'Live USITC check required but access denied');
-  console.warn('SKIP live USITC lookup (HTTP 403). Offline tariff checks still run.');
-} else {
-  assert.equal(usitc.status, 200);
-  assert(hts.count >= 1 && hts.count <= 3);
-  assert.equal(hts.data[0].jurisdiction, 'US_USITC');
-}
+assert.equal(usitc.status, 200);
+assert.equal(hts.count, 3);
+assert.equal(hts.data[0].jurisdiction,'US_USITC');
+assert.equal(hts.schedule.status,'confirmed','Check the latest USITC edition and Data.gov availability');
+const laptop = await call('/v1/import-duty-calc?hts=8471300100&value_usd=3500',{},publishedEnv);
+const assessed = (await laptop.json()).data[0];
+assert.equal(assessed.schedule.edition,hts.schedule.edition);
+assert.equal(assessed.estimate_available,true);
+assert.equal(assessed.breakdown_usd.total_landed_cost_usd,null);
 const ted = await (await call('/v1/eu-ted-tenders?countries=DEU&limit=3')).json();
 assert(ted.count >= 1);
 const site = await (await call('/v1/eu-site-compliance?url=https://apify.com')).json();
@@ -746,5 +747,5 @@ const { parseBlockedAiBots } = await import('./src/utils.js');
 assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
 
 console.log(
-  `PASS EuroCompliance Gateway 4.2.2 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 4.2.3 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );
