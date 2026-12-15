@@ -1,3 +1,4 @@
+import { actorGuide } from './actor_directory.js';
 import { directoryPanels, LOOKUP_CLIENT } from './directory.js';
 import { ATLAS } from './atlas.js';
 import { labels, documentPanel } from './workbench.js';
@@ -131,6 +132,8 @@ export function renderLlmsTxt(origin) {
 > 50 REST endpoints and 41 MCP tools for SEC research, public data, storefront checks and document review. Five demos are free. Six paid routes support x402 on Base and Solana.
 
 ${secDiscoveryGuide(origin)}
+
+${actorGuide}
 
 ## Core Interactive Tools & Benchmarks (EN / DE / FR / ES)
 - [EuroCompliance Studio Home](${origin}/)

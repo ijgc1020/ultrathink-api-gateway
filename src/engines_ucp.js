@@ -1,3 +1,4 @@
+import { ACTOR_RESOURCE } from './actor_directory.js';
 /** Google UCP (/.well-known/ucp) Validator, Generator, MCP Discovery & SVG Trust/OG Cards (v3.1 — parallel 1-wave). */
 
 import { assertSafePublicHttpUrl, DEFAULT_PRO_CHECKOUT_URL, escHtml, isValidLlmsTxt, memoSet, parseBlockedAiBots, safeFetchText } from './utils.js';
@@ -51,11 +52,12 @@ export function buildMcpDiscoveryJson(origin, tools) {
     description: `${tools.length} MCP tools for SEC filings, market data, public registries, document review and storefront checks. Try equity_dd_verdict with NVDA for free.`,
     sec_trial_url: `${o}/benchmarks`,
     x402_catalog_url: `${o}/.well-known/x402`,
-    usage: 'Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
+    usage: 'Call resources/list and resources/read for the Apify directory. Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
     endpoint: `${o}/mcp`, transport: 'streamable-http-jsonrpc', openapi_url: `${o}/openapi.json`,
     llms_txt_url: `${o}/llms.txt`, ucp_url: `${o}/.well-known/ucp`, a2a_agent_card_url: `${o}/.well-known/agent-card.json`,
     privacy_policy_url: `${o}/privacy`, terms_url: `${o}/terms`,
     authentication: { type: 'none_or_api_key', pro_checkout: DEFAULT_PRO_CHECKOUT_URL },
+    resources: [ACTOR_RESOURCE],
     tool_count: tools.length,
     tools: tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true })),
   };

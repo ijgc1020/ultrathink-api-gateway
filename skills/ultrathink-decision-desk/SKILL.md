@@ -4,7 +4,7 @@ description: Choose an Ultrathink REST demo or MCP tool for SEC filings, market 
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.2.7"
+  version: "4.3.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
@@ -45,3 +45,7 @@ Use each object in the `arguments` field of the call above. The REST route names
 | `safe_web_extract` | `web-extract` | `{"url":"https://eurocompliancestudio.com/","max_chars":6000}` |
 
 The trading, registry and filing tools return different schemas. Read the specialized skill for the selected tool before interpreting its output. Report incomplete coverage, missing values and source dates. No demo requires a signature.
+
+## Inspect an Apify dataset before choosing a workflow
+
+Fetch [the public catalog](https://api.eurocompliancestudio.com/actors.json) with no credentials. The same URL is a read-only MCP resource via `resources/list` and `resources/read`. Parse `result.contents[0].text` as JSON. For each candidate check the required inputs and linked OpenAPI schema. Confirm current event rates and the run cap in Apify before any paid execution. Reading the [directory](https://eurocompliancestudio.com/actors) authorizes no run.

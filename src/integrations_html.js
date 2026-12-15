@@ -53,7 +53,8 @@ export function renderIntegrationsHtml(origin) {
         <h2>Schedule a dataset delivery</h2>
         <p>Try the <a href="https://apify.com/ultrathink-labs/tender-feed-normalizer">tender feed audit</a> to separate usable rows from rejected records. For website history, compare distinct snapshots with the <a href="https://apify.com/ultrathink-labs/internet-archive-wayback-intel">Wayback lookup</a>.</p>
         <p>Check the start fee and per-result price on each listing. Set a spending limit and test a small sample before scheduling.</p>
-        <a class="install" href="https://apify.com/ultrathink-labs">Browse all Actors and prices</a>
+        <p><a class="install" href="/actors">Find an Actor by task</a></p>
+        <a href="/actors.json">Download the JSON catalog</a> · <a href="https://apify.com/ultrathink-labs">Current Store prices</a>
       </div></section>
       <section id="help"><div class="label">Support</div><div>
         <h2 id="sheets">Get help with a result</h2>

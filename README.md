@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.7
+# Ultrathink API Gateway · 4.3.0
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -30,6 +30,20 @@ The response is a single JSON object. Compare `fundamentals.period_end` with `fu
 | [Web extraction](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https%3A%2F%2Feurocompliancestudio.com%2F&max_chars=6000) | eurocompliancestudio.com, example.com | Markdown, page metadata and injection indicators. `max_chars` accepts 500–12,000 in the demo |
 
 These calls use changing public sources. A topic can return a different contract on a later run. An HTTP 402 on a demo means the request falls outside the sample. Stop there unless you have arranged separate access.
+
+## Find a dataset on Apify
+
+[Search 29 Actors](https://eurocompliancestudio.com/actors) or read [the catalog as JSON](https://api.eurocompliancestudio.com/actors.json). Search runs in your browser. Each entry links to a Store listing and the current OpenAPI schema. Reading the catalog starts no runs.
+
+For MCP, use `resources/list` and then `resources/read` with the exact URI returned by the server. For example, send this request to `https://api.eurocompliancestudio.com/mcp`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"https://api.eurocompliancestudio.com/actors.json"}}
+```
+
+Parse `result.contents[0].text` as JSON. Each Actor includes `required` and `inputs` field names, a build number and dated rates in USD. Check `as_of` before relying on the snapshot. Rates marked `FREE` describe the Apify plan and can incur charges. The `start_usd` field gives a per-event rate where present. A run may incur multiple start events. Review the current price, schema and spending cap before authorizing any run. Connecting the optional `mcp_server` is a separate [Apify integration](https://docs.apify.com/mcp).
+
+The [SEC Actor](https://eurocompliancestudio.com/actors#sec-edgar-insider-clusters) requires a real organization and contact email. It reports qualifying non-derivative Code P transactions, which can include private purchases. For a free issuer preview without an Apify account, [inspect a sample](https://eurocompliancestudio.com/benchmarks).
 
 ## Connect an MCP client
 

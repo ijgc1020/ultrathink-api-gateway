@@ -1,3 +1,4 @@
+import { actorGuide } from './actor_directory.js';
 import { trialHtml } from './trial.js';
 /**
  * Agent Discovery & Conversion Surfaces:
@@ -140,6 +141,8 @@ Use ${o} for public data and document checks. Review source dates, missing field
 - **Free preview:** \`npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json\`
 - **Unsigned price check:** \`npx -y github:ijgc1020/ultrathink-decision-desk quote insider-trades NVDA --json\`
 - **Claude Code / Cursor / Codex / OpenClaw Skill:** \`npx skills add ijgc1020/ultrathink-api-gateway\`
+
+${actorGuide}
 
 ## Discovery Endpoints (Free)
 - x402 v2 Catalog & Bazaar Schemas: \`GET ${o}/.well-known/x402\` (also \`/.well-known/x402.json\`)

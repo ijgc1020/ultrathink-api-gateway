@@ -1,4 +1,5 @@
-/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway v4.2 (50 live endpoints, memoized). */
+import release from '../server.json' with { type:'json' };
+/** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway (50 live endpoints, memoized). */
 
 import { documents } from './document_schemas.js';
 import { X402_ROUTE_MAP } from './x402.js';
@@ -273,7 +274,7 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '4.2.7',
+      version: release.version,
       contact: {
         name: 'Ultrathink Labs',
         email: 'ijgc1020pr@gmail.com',

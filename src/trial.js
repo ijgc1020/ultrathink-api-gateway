@@ -182,7 +182,7 @@ export function trialHtml(env,rows,method) {
 <h3 style="margin-top:22px">Free equity preview</h3><code id="command">${cli} equity NVDA --free --json</code>
 <h3>Insider trades quote</h3><code id="unsigned">${cli} quote insider-trades NVDA --json</code>
 <p>Verify the amount, asset, network and recipient before signing. If settlement is uncertain, check the transaction before retrying.</p>
-<div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
+<div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="/actors#sec-edgar-insider-clusters">SEC purchases on Apify</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
 <details><summary>Published recipients</summary>Base<code>${escHtml(pay.base)}</code>Solana<code>${escHtml(pay.solana)}</code></details></section>
 <section id="timings"><h2>API benchmarks</h2><p>${escHtml(method)}</p>
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>

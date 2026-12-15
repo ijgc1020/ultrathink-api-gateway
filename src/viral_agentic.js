@@ -1,3 +1,4 @@
+import release from '../server.json' with { type:'json' };
 /** Agentic Web Viral Stack (v3.1): A2A Agent Card, Markdown-for-Agents, RFC 8288 Link, Cached /compare & Shadow-DOM /widget.js. */
 
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
@@ -47,12 +48,39 @@ export function buildAgenticLinkHeader(origin) {
   ].join(', ');
 }
 
-export function wantsMarkdownForAgents(request, url) {
-  if (url.searchParams.get('format') === 'md') return true;
-  const accept = (request.headers.get('accept') || '').toLowerCase();
-  if (!accept.includes('text/markdown')) return false;
-  const mdIdx = accept.indexOf('text/markdown'), htmlIdx = accept.indexOf('text/html');
-  return htmlIdx === -1 || mdIdx < htmlIdx;
+// Prefer a specific media range to a wildcard for the same representation.
+// For equal preferences keep the client's order, then default to HTML.
+const formats = { html:'text/html', md:'text/markdown', json:'application/json' };
+export function pageFormat(request, url, json = false) {
+  const explicit = url.searchParams.get('format');
+  if (explicit === 'md' || explicit === 'html' || (explicit === 'json' && json)) return explicit;
+  const accept = request.headers.get('accept')?.toLowerCase();
+  if (!accept || accept==='*/*') return 'html';
+  const ranges = new Map();
+  for (const part of accept.split(',')) {
+    const [raw,...parameters] = part.split(';');
+    const type = raw.trim();
+    const weight = parameters.map(p=>p.trim()).find(p=>/^q\s*=/.test(p));
+    const value = weight ? Number(weight.slice(weight.indexOf('=')+1)) : 1;
+    const q = value>0 && value<=1 ? value : 0;
+    if (!ranges.has(type) || q>ranges.get(type).q) ranges.set(type,{q,order:ranges.size});
+  }
+  let format = null, best = 0, order = Infinity;
+  for (const key of json ? ['html','md','json'] : ['html','md']) {
+    const type = formats[key];
+    const range = ranges.get(type) ?? ranges.get(type.split('/')[0]+'/*') ?? ranges.get('*/*');
+    if (range?.q && (range.q>best || (range.q===best && range.order<order))) {
+      format=key;
+      best=range.q;
+      order=range.order;
+    }
+  }
+  return format;
+}
+
+export function wantsMarkdownForAgents(request,url) {
+  return url.searchParams.get('format')==='md' ||
+    (/text\/markdown/i.test(request.headers.get('accept')||'') && pageFormat(request,url)==='md');
 }
 
 export function markdownAgentResponse(markdown, origin, request = null, status = 200) {
@@ -68,7 +96,7 @@ export function markdownAgentResponse(markdown, origin, request = null, status =
     const nm = checkNotModified(request, etag, headers);
     if (nm) return nm;
   }
-  return new Response(body, { status, headers });
+  return new Response(request?.method==='HEAD' ? null : body, { status, headers });
 }
 
 export function buildA2aAgentCard(origin, mcpToolCount = 40) {
@@ -77,13 +105,13 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
     protocolVersion: '0.3.0',
     name: 'Ultrathink Labs — EuroCompliance & Google UCP Agent',
     description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and dual-chain (Base+Solana) x402 v2 Agent Decision Desk.',
-    url: `${o}/mcp`, version: '4.2.7', documentationUrl: `${o}/llms-full.txt`,
+    url: `${o}/mcp`, version: release.version, documentationUrl: `${o}/llms-full.txt`,
     provider: { organization: 'Ultrathink Labs', url: o },
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
     authentication: { schemes: ['none', 'apiKey', 'x402'] },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/markdown'],
-    interfaces: { mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: `${o}/benchmarks`, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: `${o}/benchmarks`, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
     toolCount: mcpToolCount,
     skills: [
       { id: 'ucp-commerce-audit', name: 'Google UCP, A2A & /llms.txt Agentic Commerce Audit', description: 'Validate /.well-known/ucp, /.well-known/agent-card.json, /llms.txt, Markdown-for-Agents, and AI shopping bot rules.', tags: ['google-ucp', 'agentic-commerce', 'llms-txt', 'a2a', 'geo'], examples: ['Audit allbirds.com for Google UCP and AI bot readiness', 'Compare gymshark.com vs nike.com on agentic commerce'] },
@@ -187,7 +215,7 @@ export function renderPageMarkdown(path, origin, extra = {}) {
   if (gap) {
     return `# ${gap.h1.replace(/<[^>]+>/g, '')}\n\n> ${gap.desc}\n\n- **Interactive Zero-Storage Web Tool:** ${o}${path}\n- **OpenAPI 3.1 Spec (50 Endpoints):** ${o}/openapi.json\n- **Remote MCP Server (41 Read-Only Tools):** \`POST ${o}/mcp\`\n- **Google A2A Agent Card:** ${o}/.well-known/agent-card.json\n`;
   }
-  return `# Ultrathink Labs — EuroCompliance Studio & 2026 Agentic Web Edge MCP\n\n> Zero-storage EU compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (\`/.well-known/ucp\`) & A2A auditor, Top-${m.brands_audited} Brand Leaderboard, 50 Edge API endpoints, and 41 Remote MCP tools.\n\n## Discovery & Machine Endpoints\n- Remote MCP (Streamable HTTP JSON-RPC 2.0): \`POST ${o}/mcp\`\n- MCP Discovery Card: ${o}/.well-known/mcp.json\n- Google UCP Manifest: ${o}/.well-known/ucp\n- Google A2A Agent Card: ${o}/.well-known/agent-card.json\n- OpenAPI 3.1 Spec (50 endpoints): ${o}/openapi.json\n- Full Reference Index: ${o}/llms-full.txt\n- Top-${m.brands_audited} Google UCP Leaderboard: ${o}/ucp-leaderboard\n- Brand Battle: ${o}/compare/allbirds-vs-amazon\n- Embed Widget: \`<script src="${o}/widget.js" async></script>\`\n`;
+  return `# Ultrathink Labs — EuroCompliance Studio & 2026 Agentic Web Edge MCP\n\n> Zero-storage EU compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (\`/.well-known/ucp\`) & A2A auditor, Top-${m.brands_audited} Brand Leaderboard, 50 Edge API endpoints, and 41 Remote MCP tools.\n\n## Discovery & Machine Endpoints\n- Remote MCP (Streamable HTTP JSON-RPC 2.0): \`POST ${o}/mcp\`\n- MCP Discovery Card: ${o}/.well-known/mcp.json\n- Google UCP Manifest: ${o}/.well-known/ucp\n- Google A2A Agent Card: ${o}/.well-known/agent-card.json\n- OpenAPI 3.1 Spec (50 endpoints): ${o}/openapi.json\n- Full Reference Index: ${o}/llms-full.txt\n- Apify Actor directory with required fields and dated rates: ${o}/actors.json\n- Top-${m.brands_audited} Google UCP Leaderboard: ${o}/ucp-leaderboard\n- Brand Battle: ${o}/compare/allbirds-vs-amazon\n- Embed Widget: \`<script src="${o}/widget.js" async></script>\`\n`;
 }
 
 export {renderEmbedWidgetJs} from './embed.js';

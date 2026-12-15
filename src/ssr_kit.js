@@ -59,6 +59,7 @@ const CMD_STATIC = [
   ['OpenAPI 3.1 Specification (50 endpoints)', '/openapi.json', 'API', 'openapi swagger rest endpoints'],
   ['EU VIES VAT & KYB Checker', '/eu-vat-vies-checker', 'EU', 'vies vat insee bodacc kyb'],
   ['Global GTIN Recall Checker', '/gpsr-recall-checker', 'EU', 'rappelconso cpsc rasff gtin recall'],
+  ['Apify Actor directory', '/actors', 'Guide', 'apify actors datasets pricing schemas integrations'],
   ['Integrations (Chrome, Shopify, n8n, Apify)', '/integrations', 'Guide', 'chrome shopify n8n apify install support'],
 ];
 
@@ -233,7 +234,7 @@ const EDGE_MEMO = new Map();
 const API_FILLS = new Map();
 
 export function renderFooterHtml() {
-  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
+  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
 }
 
 function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
@@ -242,6 +243,7 @@ function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
     ['leaderboard', '/ucp-leaderboard', 'Leaderboard'],
     ['compare', '/compare', 'Compare'],
     ['api', '/mcp-tools-directory', 'API & MCP'],
+    ['actors', '/actors', 'Actors'],
   ];
   const navLinks = navItems.map(([k, h, l]) => `<a href="${h}"${activeNav === k ? ' aria-current="page"' : ''}>${l}</a>`).join('');
   const langHtml = showLangs
@@ -311,7 +313,7 @@ export function cachedStatic(request, key, builder, contentType, cacheControl, e
       (request.method === 'GET' || request.method === 'HEAD')) {
     return new Response(null, { status:304, headers:entry.headers });
   }
-  return new Response(entry.bytes, { status: 200, headers: entry.headers });
+  return new Response(request?.method==='HEAD' ? null : entry.bytes, { status: 200, headers: entry.headers });
 }
 
 /** 2-layer zero-copy isolate + Cloudflare Edge Cache wrapper for dynamic SSR/API responses. */

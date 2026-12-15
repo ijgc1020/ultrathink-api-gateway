@@ -1,3 +1,4 @@
+import { actorGuide } from './actor_directory.js';
 /** 24-page Multilingual Capsule-Content pSEO Catalog, Sitemap XML & /llms-full.txt Builder (v3.2 — tuple-packed). */
 
 import { GAP_TOOLS } from './tool_catalog.js';
@@ -154,7 +155,7 @@ export function buildSitemapXml(origin, extraPaths = []) {
     ['/', '1.0', 'daily'], ['/ucp-leaderboard', '0.95', 'daily'], ...extraPaths,
     ['/en', '0.9', 'weekly'], ['/de', '0.9', 'weekly'], ['/fr', '0.9', 'weekly'], ['/es', '0.9', 'weekly'],
     ...Object.keys(PSEO_PAGES).map((p) => [p, '0.85', 'weekly']),
-    ['/integrations', '0.8', 'weekly'], ['/benchmarks', '0.9', 'daily'], ['/skill.md', '0.85', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
+    ['/integrations', '0.8', 'weekly'], ['/actors', '0.9', 'weekly'], ['/benchmarks', '0.9', 'daily'], ['/skill.md', '0.85', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
     ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
     ['/.well-known/agent-card.json', '0.7', 'weekly'], ['/.well-known/x402', '0.85', 'daily'],
   ];
@@ -180,6 +181,8 @@ export function buildLlmsFullTxt(origin) {
 > 50 REST endpoints, including six x402 routes and five free demos, plus 41 MCP tools for filing research, public registries, site checks and document review.
 
 ${secDiscoveryGuide(origin)}
+
+${actorGuide}
 
 ## Canonical Machine-Readable Discovery Endpoints
 - Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 41 tools) · \`POST ${origin}/mcp\`
