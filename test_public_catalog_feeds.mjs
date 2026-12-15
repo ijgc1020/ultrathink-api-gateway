@@ -1,6 +1,7 @@
 import {beforeEach,test} from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './src/index.js';
+import {readNewsItems, readPodcastContact} from './src/news.js';
 import {clearL1EdgeCache} from './src/edge_cache.js';
 
 const origin='https://offline.invalid';
@@ -340,4 +341,20 @@ test('a partial multi-query news batch never substitutes for the complete single
   assert.notDeepEqual(complete.data,mixed.data);
   shared(complete,await rest(news));
   assert.equal(requests.length,3);
+});
+
+test('ignore one empty podcast presentation element without requesting or evaluating its source',t=>{
+  const net=t.mock.method(globalThis,'fetch',()=>{throw new Error('Unexpected fetch');});
+  const start='<script xmlns="http://www.w3.org/1999/xhtml" src="https://assets.example.org/view.js" charset="utf-8">';
+  const wrap=tag=>rss.replace('<channel>',tag+'<channel>');
+  const empty=start+'</script>';
+  for(const tag of [empty,start.replace('>','/>')]){
+    assert.equal(readPodcastContact(wrap(tag)),'producer@example.org');
+    assert.throws(()=>readNewsItems(wrap(tag),1));
+  }
+  for(const tag of [start,start+'inline</script>',start+'<itunes:email>wrong@example.org</itunes:email></script>',
+    empty+empty,empty.replace('https:','http:'),empty.replace('1999/xhtml','other'),'<script/>']){
+    assert.throws(()=>readPodcastContact(wrap(tag)));
+  }
+  assert.equal(net.mock.callCount(),0);
 });

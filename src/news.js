@@ -93,6 +93,7 @@ function readFeed(xml, limit, podcast = null, capped = false) {
   const end = /\s*(\/?)>/y;
   const stack = [], rows = [], seen = new Set();
   let root = false, channel = false, item, cursor = 0;
+  let hasPresentation = false;
   const close = name => {
     const frame = stack.pop();
     if (!frame || frame.name !== name) malformed();
@@ -135,6 +136,18 @@ function readFeed(xml, limit, podcast = null, capped = false) {
       if (root || !(name==='rss' || (podcast && name==='feed'))) malformed();
       if (name==='feed') channel=true;
       root = true;
+    } else if (podcast && parent.name==='rss' && name==='script' && !channel && !hasPresentation &&
+        attrs.xmlns==='http://www.w3.org/1999/xhtml' && /^https:\/\/[^\s]+$/.test(attrs.src || '')) {
+      // Some podcast hosts insert an empty XHTML element for web readers.
+      // Consume just that element. Never request its source or interpret markup.
+      if (!finish[1]) {
+        const emptyClose = /\s*<\/script\s*>/y;
+        emptyClose.lastIndex = cursor;
+        if (!emptyClose.test(xml)) malformed();
+        cursor = emptyClose.lastIndex;
+      }
+      hasPresentation = true;
+      continue;
     } else if (name === 'rss' || (parent.name === 'rss' && name !== 'channel')) malformed();
     if (name === 'channel') {
       if (channel || parent?.name !== 'rss') malformed();
