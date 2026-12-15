@@ -4,7 +4,7 @@
  * Zero private keys ever live in this Worker — only public payTo receive addresses.
  */
 
-import { runEdgeCached } from './edge_cache.js';
+import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
 import { hasProEntitlement, jsonResponse } from './utils.js';
 
 export const X402_VERSION = 2;
@@ -50,9 +50,8 @@ export const X402_ENDPOINTS = [
     priceUsd: 0.02,
     amountAtomic: '20000',
     title: 'SEC Equity Due-Diligence & Insider Cluster Bundle',
-    description: 'Fused SEC EDGAR Form 4/5 open-market insider clusters (option noise filtered), 8-K Item 4.02 accounting risk & material events, 13D/13G activist filings, USAspending 12m federal contracts, company facts & deterministic CLEAR/WATCH/INVESTIGATE/AVOID verdict in 1 call (commercial use allowed).',
+    description: 'Review SEC filings, insider transactions, annual company facts and federal awards. Check the reporting dates and source flags.',
     tags: ['finance', 'sec', 'edgar', 'insider-trades', 'due-diligence', 'stocks'],
-    beats: 'api.financialdatasets.ai ($0.02 Base-only per sub-endpoint, non-professional) & ko-financial-data',
     inputExample: { ticker: 'NVDA', limit: 5 },
     inputSchema: {
       ticker: { type: 'string', description: 'US ticker symbol (e.g. NVDA, AAPL, AAPL-USD) or 10-digit SEC CIK.' },
@@ -66,6 +65,7 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 68,
       company: { ticker: 'NVDA', cik: '0001045810', name: 'NVIDIA CORP', sic: '3674', sic_description: 'Semiconductors & Related Devices', exchanges: ['Nasdaq'] },
+      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 3, open_market_buy_usd: 0, open_market_sell_usd: 12500000, net_insider_usd: -12500000, unique_buyers: 0, unique_sellers: 2, cluster_buy_signal: false, noise_transactions_filtered: 4 },
       insider_trades: [{ ticker: 'NVDA', name: 'Example Officer', title: 'CFO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 140.5, transaction_value_usd: 1405000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/1045810/000104581026000001/index.htm' }],
       recent_8k_events: [],
@@ -74,13 +74,13 @@ export const X402_ENDPOINTS = [
       federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top_awards: [] },
       bull_flags: [],
       risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'usaspending_awards'],
+      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
       timestamp_utc: '2026-12-13T00:00:00.000Z',
     },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
+    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'fundamentals', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
   },
   {
     path: '/v1/x402/insider-trades',
@@ -89,9 +89,8 @@ export const X402_ENDPOINTS = [
     priceUsd: 0.02,
     amountAtomic: '20000',
     title: 'Drop-In SEC Insider Trades + Cluster & 8-K Risk Signal',
-    description: 'Drop-in compatible replacement for api.financialdatasets.ai/insider-trades at the same $0.02 (Base + Solana USDC, commercial use allowed) returning identical insider_trades fields PLUS open-market cluster scoring, 8-K Item 4.02 risk flags, 13D/13G filings, federal contracts & deterministic verdict.',
+    description: 'Review SEC insider trades, open-market activity and filing risks. Coverage depends on the selected filings.',
     tags: ['insider-trades', 'insider-trading', 'sec', 'stock', 'drop-in'],
-    beats: 'api.financialdatasets.ai/insider-trades ($0.02 Base-only, Non-Professional)',
     inputExample: { ticker: 'AAPL', limit: 5 },
     inputSchema: {
       ticker: { type: 'string', description: 'US ticker symbol (e.g. AAPL, NVDA, AAPL-USD) or CIK.' },
@@ -105,6 +104,7 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 55,
       company: { ticker: 'AAPL', cik: '0000320193', name: 'Apple Inc.', sic: '3571', sic_description: 'Electronic Computers', exchanges: ['Nasdaq'] },
+      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 2, open_market_buy_usd: 0, open_market_sell_usd: 5000000, net_insider_usd: -5000000, unique_buyers: 0, unique_sellers: 1, cluster_buy_signal: false, noise_transactions_filtered: 3 },
       insider_trades: [{ ticker: 'AAPL', name: 'Example Officer', title: 'CEO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 250.0, transaction_value_usd: 2500000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/index.htm' }],
       recent_8k_events: [],
@@ -113,13 +113,13 @@ export const X402_ENDPOINTS = [
       federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top_awards: [] },
       bull_flags: [],
       risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'usaspending_awards'],
+      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
       timestamp_utc: '2026-12-13T00:00:00.000Z',
     },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
+    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'fundamentals', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
   },
   {
     path: '/v1/x402/prediction-edge',
@@ -128,9 +128,8 @@ export const X402_ENDPOINTS = [
     priceUsd: 0.015,
     amountAtomic: '15000',
     title: 'Polymarket CLOB Slippage, Dynamic Fee & Kalshi Cross-Venue Edge',
-    description: 'Live Polymarket CLOB orderbook walk computing exact VWAP fill price & slippage bps at $100/$1,000/$10,000, exact dynamic taker fee (base_fee_bps * p * (1-p)), live Kalshi non-parlay cross-venue match, and EXECUTABLE/THIN_BOOK/ARB_SIGNAL/RESOLUTION_RISK verdict.',
+    description: 'Estimate slippage and fees using order book depth. Cross-venue comparisons are indicative and resolution rules require separate verification.',
     tags: ['polymarket', 'kalshi', 'prediction-markets', 'orderbook', 'trading'],
-    beats: 'blockrun.ai/api/v1/pm/* ($0.0085 Base-only raw listings) & PolymarketScan',
     inputExample: { query: 'bitcoin' },
     inputSchema: {
       query: { type: 'string', description: 'Keyword to find the highest-volume active Polymarket market (e.g. bitcoin, fed, trump).' },
@@ -140,13 +139,13 @@ export const X402_ENDPOINTS = [
     outputExample: {
       provider: 'ultrathink-labs',
       engine: 'x402-prediction-edge',
-      verdict: 'EXECUTABLE',
+      verdict: 'INDICATIVE',
       market: { id: '559651', slug: 'example-market', question: 'Example market?', end_date: '2027-01-01T00:00:00Z', days_to_resolution: 18.5, liquidity_usd: 500000, volume_24h_usd: 250000, outcomes: ['Yes', 'No'], gamma_prices: [0.52, 0.48], url: 'https://polymarket.com/event/example-market' },
       orderbooks: {
         yes: { token_id: '123', best_bid: 0.51, best_ask: 0.52, midpoint: 0.515, spread_cents: 1.0, spread_bps: 194, base_fee_bps: 0, dynamic_taker_fee_bps: 0, total_bid_depth_usd: 50000, total_ask_depth_usd: 45000, buy_slippage: [{ size_usd: 100, vwap: 0.52, slippage_bps: 97, fillable_pct: 100 }, { size_usd: 1000, vwap: 0.521, slippage_bps: 117, fillable_pct: 100 }, { size_usd: 10000, vwap: 0.53, slippage_bps: 291, fillable_pct: 100 }] },
         no: { token_id: '456', best_bid: 0.48, best_ask: 0.49, midpoint: 0.485, spread_cents: 1.0, spread_bps: 206, base_fee_bps: 0, dynamic_taker_fee_bps: 0, total_bid_depth_usd: 42000, total_ask_depth_usd: 48000, buy_slippage: [{ size_usd: 100, vwap: 0.49, slippage_bps: 103, fillable_pct: 100 }, { size_usd: 1000, vwap: 0.491, slippage_bps: 124, fillable_pct: 100 }, { size_usd: 10000, vwap: 0.5, slippage_bps: 309, fillable_pct: 100 }] },
       },
-      kalshi_cross_venue: { status: 'ok', matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null, spread_vs_polymarket_bps: null, similarity_score: 0 },
+      kalshi_cross_venue: { status: 'ok', resolution_rules_verified: false, matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null, spread_vs_polymarket_bps: null, similarity_score: 0 },
       risk_flags: [],
       sources_checked: ['polymarket_gamma', 'polymarket_clob_book', 'kalshi_trade_api_v2'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
@@ -163,9 +162,8 @@ export const X402_ENDPOINTS = [
     priceUsd: 0.02,
     amountAtomic: '20000',
     title: 'Dual-Chain (Solana + Base/EVM) Pre-Trade Token Safety & Liquidity Verdict',
-    description: 'Fuses live GoPlus Security (honeypot, mint/freeze authority, buy/sell tax, proxy, top-10 concentration), DexScreener multi-pool liquidity/volume/age, and RugCheck (Solana) into one deterministic 0-100 score & CLEAR/WARN/AVOID pre-trade gate.',
+    description: 'Inspect available GoPlus, DexScreener and RugCheck signals. A score cannot establish token safety.',
     tags: ['crypto', 'solana', 'base', 'token-security', 'rugcheck', 'defi'],
-    beats: 'console.ax1.vc ($0.02 Base-only) & single-source token checkers',
     inputExample: { chain: 'solana', address: 'So11111111111111111111111111111111111111112' },
     inputSchema: {
       address: { type: 'string', description: 'Token contract address (Solana base58 mint or EVM 0x40-hex address).' },
@@ -199,9 +197,8 @@ export const X402_ENDPOINTS = [
     priceUsd: 0.05,
     amountAtomic: '50000',
     title: 'Pan-EU / LATAM / Global KYB + Site Regulatory & UCP Compliance Dossier',
-    description: 'Fuses sovereign KYB registries (FR INSEE/BODACC insolvency, EU VIES VAT, GLEIF LEI, PL, CZ, NO, BR CNPJ) with live EU BFSG/DSGVO/DMARC site compliance and Google UCP/A2A readiness into one deterministic 0-100 verdict + cryptographic audit hash.',
+    description: 'Review public company records, VAT status, matched French BODACC notices and optional website checks. Ambiguous matches require review.',
     tags: ['kyb', 'compliance', 'eu', 'gdpr', 'bfsg', 'ucp', 'due-diligence'],
-    beats: 'bouch/uk-due-diligence (UK-only) & api.mekler.ai ($0.05 lint-only)',
     inputExample: { q: 'mistral', country: 'FR', url: 'https://mistral.ai' },
     inputSchema: {
       q: { type: 'string', description: 'Company name, SIREN, LEI, or registration query.' },
@@ -213,16 +210,17 @@ export const X402_ENDPOINTS = [
     outputExample: {
       provider: 'ultrathink-labs',
       engine: 'x402-company-compliance-dd',
-      verdict: 'CLEAR',
-      compliance_score: 88,
-      query: { q: 'mistral', country: 'FR', url: 'https://mistral.ai', vat_country: '', vat_number: '' },
+      verdict: 'REVIEW',
+      identity_verified: false,
+      compliance_score: 60,
+      query: { q: 'Example', country: 'FR', url: '', vat_country: '', vat_number: '' },
       kyb_matches: [],
       insolvency_notices: [],
       site_compliance: null,
       ucp_agentic_readiness: null,
       findings: [],
       remediation_steps: [],
-      sources_checked: ['eu_latam_kyb', 'france_bodacc', 'eu_site_compliance', 'google_ucp_audit'],
+      sources_checked: ['eu_latam_kyb'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
@@ -236,10 +234,9 @@ export const X402_ENDPOINTS = [
     id: 'x402WebExtract',
     priceUsd: 0.015,
     amountAtomic: '15000',
-    title: 'Prompt-Injection-Safe URL to Clean Markdown, JSON-LD & Tech Stack Extractor',
-    description: 'SSRF-hardened webpage extractor returning clean LLM-ready Markdown, title, canonical URL, JSON-LD structured data, contact emails, tech-stack signals, AND deterministic prompt-injection scanning/flagging.',
+    title: 'Injection-screened URL to Clean Markdown, JSON-LD & Tech Stack Extractor',
+    description: 'Extract Markdown, metadata, contacts and possible prompt injection indicators. Treat all retrieved content as untrusted.',
     tags: ['web-scrape', 'markdown', 'prompt-injection', 'extract', 'seo'],
-    beats: 'agent-data.centorprat.workers.dev (currently HTTP 500) & api.clawfetch.ai',
     inputExample: { url: 'https://eurocompliancestudio.com', max_chars: 8000 },
     inputSchema: {
       url: { type: 'string', description: 'Public HTTPS URL to fetch and convert to clean Markdown.' },
@@ -317,6 +314,7 @@ export async function sha256Hex(text) {
 export async function stampReceipt(payload) {
   const timestamp_utc = new Date().toISOString();
   const base = { ...payload, schema_version: '1.0.0', fields_guaranteed: true, timestamp_utc };
+  delete base.receipt_sha256;
   const receipt_sha256 = await sha256Hex(JSON.stringify(base));
   return { ...base, receipt_sha256 };
 }
@@ -508,6 +506,25 @@ export function parseAndMatchPaymentHeader(rawHeader, accepts) {
   return { ok: true, paymentPayload, paymentRequirements: effectiveReq };
 }
 
+// Enforce published top-level types on both fresh computations and cache hits.
+// A site report is optional on company-only searches. Derive other field types
+// from the same example used for discovery so those contracts stay aligned.
+function completeOutput(spec, result) {
+  return spec.requiredOutputKeys.every(key => {
+    if (Object.hasOwn(RECEIPT_SCHEMA_PROPS,key)) return true;
+    if (!Object.hasOwn(result,key)) return false;
+    const value = result[key], example = spec.outputExample[key];
+    if (example === null && value === null) return !result.query?.url;
+    if (Array.isArray(example)) return Array.isArray(value) &&
+      (key !== 'sources_checked' || (value.length > 0 && value.every(s => typeof s === 'string' && s.trim())));
+    if (typeof value !== typeof example) return false;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (typeof value === 'object') return value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
+    if (typeof value === 'string') return ['title','canonical_url','meta_description'].includes(key) || !!value.trim();
+    return typeof value === 'boolean';
+  });
+}
+
 async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetch) {
   let lastErr = 'facilitator_unavailable';
   const payloadStr = JSON.stringify(bodyObj);
@@ -517,11 +534,10 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
     try {
       const res = await fetchImpl(`${fac.baseUrl}${endpoint}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'UltrathinkLabs-x402/3.3' },
+        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'UltrathinkLabs-x402/4.2' },
         body: payloadStr,
         signal: controller.signal,
       });
-      clearTimeout(timer);
       let data = null;
       try { data = await res.json(); } catch { data = null; }
       if (res.status >= 500) {
@@ -530,8 +546,9 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
       }
       return { ok: res.ok, status: res.status, facilitator: fac.name, data };
     } catch (err) {
-      clearTimeout(timer);
       lastErr = err?.name === 'AbortError' ? 'facilitator_timeout' : 'facilitator_network_error';
+    } finally {
+      clearTimeout(timer);
     }
   }
   return { ok: false, status: 503, facilitator: 'none', data: { isValid: false, success: false, invalidReason: lastErr } };
@@ -561,7 +578,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   const fetchImpl = opts.fetchImpl || fetch;
   const facilitators = getFacilitatorList(env);
   let matched = null;
-  let verifyPayer = null;
+  let verifyPayer = null, verifiedBy = null;
 
   if (!proEntitled) {
     const accepts = buildAccepts(spec, env);
@@ -582,24 +599,39 @@ export async function handleX402Request(request, env, origin, spec, executor, op
       paymentRequirements: matched.paymentRequirements,
     };
     const vRes = await callFacilitator(activeFacs, '/verify', verifyBody, fetchImpl);
-    if (!vRes.ok || !vRes.data?.isValid) {
+    if (vRes.status >= 500 || typeof vRes.data?.isValid !== 'boolean' ||
+      (vRes.data.isValid && (!vRes.ok || vRes.data.invalidReason || vRes.data.error ||
+        (vRes.data.network != null && vRes.data.network !== matched.paymentRequirements.network)))) {
+      return jsonResponse({ code:'VERIFICATION_UNAVAILABLE', charged:false, settled:false,
+        error:'Payment verification unavailable. Settlement skipped.' },503,{'cache-control':'no-store'});
+    }
+    if (!vRes.data.isValid) {
       const reason = vRes.data?.invalidReason || vRes.data?.error || 'payment_verification_failed';
       return paymentRequiredResponse(spec, origin, env, `Payment verification rejected: ${reason}`, { invalidReason: reason, facilitator: vRes.facilitator });
     }
     verifyPayer = vRes.data.payer || null;
+    verifiedBy = activeFacs.find(f => f.name === vRes.facilitator);
   }
 
-  // Execute data engine BEFORE settling so agents NEVER pay for bad input or upstream failure!
+  // Validate before caching. A missing response field is a failed computation.
+  const check = result => {
+    if (result?.__httpError) return result;
+    if (!result || result.error || !completeOutput(spec, result)) {
+      throw new Error('Incomplete data from the upstream engine.');
+    }
+    return result;
+  };
+  const checked = async () => check(await executor());
   const t0 = Date.now();
   let result;
   let cacheStatus = 'BYPASS';
   try {
     if (opts.cacheKey && opts.cacheTtlSec > 0) {
-      const cached = await runEdgeCached(opts.cacheKey, opts.cacheTtlSec, executor, opts.ctx || null);
-      result = cached.data;
+      const cached = await runEdgeCached(opts.cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
+      result = check(cached.data);
       cacheStatus = cached.cacheStatus;
     } else {
-      result = await executor();
+      result = await checked();
     }
   } catch (err) {
     const status = err?.statusCode === 400 ? 400 : 503;
@@ -622,6 +654,10 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }, result.status || 400, { 'cache-control': 'no-store' });
   }
 
+  if (matched && !isCacheablePayload(result)) {
+    return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: false, settled: false,
+      error: 'Incomplete source coverage. Settlement skipped.' }, 503, { 'cache-control': 'no-store' });
+  }
   const engineMs = Date.now() - t0;
   const stamped = await stampReceipt({ ...result, cache_status: cacheStatus, latency_ms: engineMs });
   const feedbackCode = `ut-${stamped.receipt_sha256.slice(0, 12)}`;
@@ -631,22 +667,33 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.1.0',
+    'x-ultrathink-version': '4.2.0',
     'x-feedback-code': feedbackCode,
   };
 
   if (!proEntitled && matched) {
-    const candidateFacs = matched.paymentRequirements.network === SOLANA_NETWORK
-      ? facilitators.filter((f) => f.solanaFeePayer === matched.paymentRequirements.extra?.feePayer)
-      : facilitators;
-    const activeFacs = candidateFacs.length ? candidateFacs : facilitators.slice(0, 1);
+    // A network failure after submission does not establish whether funds moved.
+    // Never automatically resubmit to a different facilitator.
     const settleBody = {
       x402Version: X402_VERSION,
       paymentPayload: matched.paymentPayload,
       paymentRequirements: matched.paymentRequirements,
     };
-    const sRes = await callFacilitator(activeFacs, '/settle', settleBody, fetchImpl);
-    if (!sRes.ok || !sRes.data?.success) {
+    const sRes = await callFacilitator([verifiedBy], '/settle', settleBody, fetchImpl);
+    const receipt = sRes.data;
+    const tx = receipt?.transaction ?? receipt?.txHash;
+    const ambiguous = sRes.status >= 500 || typeof receipt?.success !== 'boolean' ||
+      (receipt?.success === false && !!(receipt.transaction || receipt.txHash)) ||
+      (receipt?.success === true && (!sRes.ok || receipt.error || receipt.errorReason || receipt.invalidReason ||
+        typeof tx !== 'string' || !tx.trim() || (receipt.txHash != null && receipt.txHash !== tx) ||
+        receipt.network !== matched.paymentRequirements.network ||
+        (receipt.payer && verifyPayer && receipt.payer !== verifyPayer)));
+    if (ambiguous) {
+      return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
+        code: 'SETTLEMENT_UNKNOWN', error: 'Check the transaction with your payment provider before retrying.' },
+        502, { 'cache-control': 'no-store', 'x-feedback-code': feedbackCode });
+    }
+    if (!sRes.ok || !sRes.data.success) {
       const reason = sRes.data?.errorReason || sRes.data?.invalidReason || sRes.data?.error || 'payment_settlement_failed';
       return paymentRequiredResponse(spec, origin, env, `Payment settlement failed: ${reason}`, { invalidReason: reason, facilitator: sRes.facilitator });
     }

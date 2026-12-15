@@ -1,34 +1,36 @@
 ---
 name: sec-insider-due-diligence
-description: Fetch live SEC EDGAR XBRL financial fundamentals, parsed Form 4 insider buying/selling transactions, and recent 10-K/10-Q/8-K filings for any US public company via Ultrathink Decision Desk.
+description: Inspect annual SEC company facts, Form 4 transactions and recent 8-K events for a requested ticker or CIK. Use for source-backed filing research.
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.0.0"
+  version: "4.2.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
-# SEC Insider & XBRL Equity Due Diligence
+# SEC financials and insider filings
 
-Use this skill when analyzing US public equities, tracking C-suite/director Form 4 open-market purchases or sales, or verifying SEC XBRL revenue, operating margin, cash, and debt without maintaining a fragile SEC EDGAR scraper.
+Confirm the ticker and issuer in `company` before interpreting a result. Report amounts with their units, period end and the source filing wherever available.
 
-## Endpoints
+## Try the free example
 
-- **Free Sandbox (`NVDA`, `AAPL`, `MSFT`, `GOOGL`, `TSLA`):**
-  `GET https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA`
-- **Full US Equity Universe (any SEC ticker, `$0.02` USDC via x402 v2):**
-  `GET https://api.eurocompliancestudio.com/v1/x402/equity-dd?ticker=<TICKER>&limit=8`
-- **Insider Trades Only (`$0.02` USDC via x402 v2):**
-  `GET https://api.eurocompliancestudio.com/v1/x402/insider-trades?ticker=<TICKER>&limit=10`
-- **MCP Tools:** `equity_due_diligence` and `sec_insider_trades` at `https://api.eurocompliancestudio.com/mcp`
+```bash
+curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA"
+```
 
-## Key Structured Fields Returned
-- `fundamentals`: `revenue_latest_usd`, `revenue_yoy_pct`, `net_income_latest_usd`, `operating_margin_pct`, `cash_and_equivalents_usd`, `long_term_debt_usd`, `shares_outstanding`, `period_end` (sourced directly from SEC XBRL `companyfacts`).
-- `insider_summary`: `net_insider_usd`, `buy_usd`, `sell_usd`, `insider_buy_sell_ratio`, `signal` (`BULLISH_INSIDER_ACCUMULATION` / `BEARISH_INSIDER_DISTRIBUTION` / `NEUTRAL`), `parsed_forms_count`.
-- `insider_transactions[]`: `owner_name`, `officer_title`, `is_director`, `transaction_code` (`P` = open-market buy, `S` = open-market sale, `M` = option exercise), `shares`, `price_per_share`, `value_usd`, `filing_date`, `sec_url`.
-- `recent_filings[]`: latest `10-K`, `10-Q`, `8-K` forms with direct SEC Archives URLs.
+For MCP, send this request to `https://api.eurocompliancestudio.com/mcp` with `Content-Type: application/json`.
 
-## Analyst Protocol
-1. Separate **open-market buys (`P`)** from option exercises (`M`) and 10b5-1 routine sales (`S`) — cluster buying by multiple executives (`insider_buy_sell_ratio > 1.5`) is the highest-signal catalyst.
-2. Cross-check `operating_margin_pct` and `cash_and_equivalents_usd` vs `long_term_debt_usd` before drawing liquidity conclusions.
-3. Always link the exact `sec_url` from the response so the user can audit every Form 4 filing directly on `sec.gov`.
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"equity_dd_verdict","arguments":{"ticker":"NVDA"}}}
+```
+
+Check the HTTP status, JSON-RPC `error` and `result.isError`. On MCP success, parse `result.content[0].text` as JSON and read `data[0]`. The REST demo returns the record directly. If access requires payment, stop and report the requirement.
+
+## Read the result
+
+- In `fundamentals` check `status`, `period_end`, `latest_annual_report_date`, `xbrl_data_stale` and `xbrl_filing_lag_days`. If the annual facts lag the latest filing, label the numbers with their actual year and inspect the newer report before quoting current figures.
+- Use `revenue_latest_usd` and `operating_margin_pct` only when present. A missing or misaligned annual period can leave the margin null.
+- Read `cluster_summary` alongside `insider_trades`. `insider_buy_sell_ratio` is the share of combined purchase and sale value accounted for by purchases. Distinguish purchases and sales from option exercises, awards and tax withholding.
+- Cite `filing_url` on individual transactions and events. Check `recent_8k_events`, `risk_flags` and `sources_checked` for context.
+
+The response covers a bounded filing sample. A missing value or unavailable source does not establish zero activity. Keep the summary descriptive and distinguish filed figures from calculated ratios.

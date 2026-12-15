@@ -76,8 +76,8 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
   return {
     protocolVersion: '0.3.0',
     name: 'Ultrathink Labs — EuroCompliance & Google UCP Agent',
-    description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and dual-chain (Base+Solana) x402 v2 Agent Decision Desk.',
-    url: `${o}/mcp`, version: '4.1.0', documentationUrl: `${o}/llms-full.txt`,
+    description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and dual-chain (Base+Solana) x402 v2 Agent Decision Desk.',
+    url: `${o}/mcp`, version: '4.2.0', documentationUrl: `${o}/llms-full.txt`,
     provider: { organization: 'Ultrathink Labs', url: o },
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
     authentication: { schemes: ['none', 'apiKey', 'x402'] },
@@ -87,7 +87,7 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
     toolCount: mcpToolCount,
     skills: [
       { id: 'ucp-commerce-audit', name: 'Google UCP, A2A & /llms.txt Agentic Commerce Audit', description: 'Validate /.well-known/ucp, /.well-known/agent-card.json, /llms.txt, Markdown-for-Agents, and AI shopping bot rules.', tags: ['google-ucp', 'agentic-commerce', 'llms-txt', 'a2a', 'geo'], examples: ['Audit allbirds.com for Google UCP and AI bot readiness', 'Compare gymshark.com vs nike.com on agentic commerce'] },
-      { id: 'eu-einvoice-en16931', name: 'EU EN 16931 E-Invoice Validator & Generator', description: 'Validate & generate UBL 2.1 XRechnung and CII Factur-X XML invoices, EPC GiroCode, and DATEV EXTF CSV with zero storage.', tags: ['xrechnung', 'zugferd', 'factur-x', 'en16931', 'datev'], examples: ['Validate XRechnung 3.0.2 XML and generate DATEV EXTF CSV'] },
+      { id: 'eu-einvoice-en16931', name: 'EU EN 16931 E-Invoice Validator & Generator', description: 'Validate & generate UBL 2.1 XRechnung and CII Factur-X XML invoices, EPC GiroCode, and invoice review CSV with zero storage.', tags: ['xrechnung', 'zugferd', 'factur-x', 'en16931', 'datev'], examples: ['Validate XRechnung 3.0.2 XML and generate invoice review CSV'] },
       { id: 'eudr-geojson-repair', name: 'EU EUDR TRACES-NT GeoJSON Repair & Sentinel-2 Pre-Screen', description: 'Convert CSV/KML/GeoJSON farm plots, repair TRACES geometry, and pre-screen against Copernicus Sentinel-2.', tags: ['eudr', 'traces-nt', 'geojson', 'eu-compliance'], examples: ['Repair coffee farm polygon GeoJSON for EU TRACES-NT submission'] },
       { id: 'global-recalls-sovereign-registries', name: 'Global GTIN Recalls & Sovereign Data Registries', description: 'Query FR RappelConso, US CPSC, EU RASFF, EU TED tenders, US/UK HTS tariffs, Taiwan TWSE, and EU/LATAM KYB.', tags: ['recalls', 'gtin', 'tariffs', 'eu-ted', 'kyb'], examples: ['Check GTIN barcode recalls across EU and US', 'Fetch TSMC monthly revenue from TWSE'] },
     ],
@@ -187,7 +187,7 @@ export function renderPageMarkdown(path, origin, extra = {}) {
   if (gap) {
     return `# ${gap.h1.replace(/<[^>]+>/g, '')}\n\n> ${gap.desc}\n\n- **Interactive Zero-Storage Web Tool:** ${o}${path}\n- **OpenAPI 3.1 Spec (38 Endpoints):** ${o}/openapi.json\n- **Remote MCP Server (36 Read-Only Tools):** \`POST ${o}/mcp\`\n- **Google A2A Agent Card:** ${o}/.well-known/agent-card.json\n`;
   }
-  return `# Ultrathink Labs — EuroCompliance Studio & 2026 Agentic Web Edge MCP\n\n> Zero-storage EU compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931, DATEV EXTF, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (\`/.well-known/ucp\`) & A2A auditor, Top-${m.brands_audited} Brand Leaderboard, 38 Edge API endpoints, and 36 Remote MCP tools.\n\n## Discovery & Machine Endpoints\n- Remote MCP (Streamable HTTP JSON-RPC 2.0): \`POST ${o}/mcp\`\n- MCP Discovery Card: ${o}/.well-known/mcp.json\n- Google UCP Manifest: ${o}/.well-known/ucp\n- Google A2A Agent Card: ${o}/.well-known/agent-card.json\n- OpenAPI 3.1 Spec (38 endpoints): ${o}/openapi.json\n- Full Reference Index: ${o}/llms-full.txt\n- Top-${m.brands_audited} Google UCP Leaderboard: ${o}/ucp-leaderboard\n- Brand Battle: ${o}/compare/allbirds-vs-amazon\n- Embed Widget: \`<script src="${o}/widget.js" async></script>\`\n`;
+  return `# Ultrathink Labs — EuroCompliance Studio & 2026 Agentic Web Edge MCP\n\n> Zero-storage EU compliance toolkit (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (\`/.well-known/ucp\`) & A2A auditor, Top-${m.brands_audited} Brand Leaderboard, 38 Edge API endpoints, and 36 Remote MCP tools.\n\n## Discovery & Machine Endpoints\n- Remote MCP (Streamable HTTP JSON-RPC 2.0): \`POST ${o}/mcp\`\n- MCP Discovery Card: ${o}/.well-known/mcp.json\n- Google UCP Manifest: ${o}/.well-known/ucp\n- Google A2A Agent Card: ${o}/.well-known/agent-card.json\n- OpenAPI 3.1 Spec (38 endpoints): ${o}/openapi.json\n- Full Reference Index: ${o}/llms-full.txt\n- Top-${m.brands_audited} Google UCP Leaderboard: ${o}/ucp-leaderboard\n- Brand Battle: ${o}/compare/allbirds-vs-amazon\n- Embed Widget: \`<script src="${o}/widget.js" async></script>\`\n`;
 }
 
 export {renderEmbedWidgetJs} from './embed.js';

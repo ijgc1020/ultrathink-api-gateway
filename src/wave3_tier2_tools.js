@@ -100,47 +100,102 @@ export default {
   };
 }
 
-export function buildCpscCpc({
-  productName = 'Plush Educational Activity Cube', sku = 'TOY-CUBE-01', ageRange = 'Ages 3+',
-  importerName = 'BrightPlay Toys LLC', importerAddress = '200 Commerce Blvd, Austin, TX 78701, USA',
-  importerPhoneEmail = 'compliance@brightplay.example', recordsCustodian = 'Compliance Officer, compliance@brightplay.example',
-  mfgDateLocation = '2026-10 · Shenzhen, Guangdong, China', testDateLocation = '2026-10-18 · CPSC-Accepted Lab (ID #1024), Hong Kong',
-  batchCode = 'LOT-2026-10-A',
-  citations = ['16 CFR 1303 (Lead Paint)', 'CPSIA Sec. 101 (Total Lead in Substrate)', 'CPSIA Sec. 108 / 16 CFR 1307 (Phthalates)', 'ASTM F963-23 (Toy Safety Standard)', '16 CFR 1501 (Small Parts)'],
-}) {
-  const safeCites = (Array.isArray(citations) && citations.length ? citations : ['CPSIA Sec. 101 (Lead)', 'ASTM F963-23']).map((c) => String(c).slice(0, 120));
+function cpcText(value, max = 300) {
+  if (typeof value !== 'string' || value.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF]/u.test(value)) return '';
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+export function buildCpscCpc(input) {
+  const data = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const fields = [
+    'productName', 'sku', 'ageRange', 'batchCode', 'importerName', 'importerAddress', 'importerPhoneEmail',
+    'recordsCustodian', 'mfgDateLocation', 'testDateLocation', 'laboratoryName', 'laboratoryAddress', 'laboratoryContact',
+  ];
+  const p = Object.fromEntries(fields.map(field => [field, cpcText(data[field])]));
+  const citations = Array.isArray(data.citations) && data.citations.length <= 100
+    ? Array.from(data.citations, item => cpcText(item, 240)) : [];
+  const hasPhone = value => /(?:\d[ \-().]*){7,}/.test(value);
+  const hasEmail = value => /[^\s@]+@[^\s@]+\.[^\s@]+/.test(value);
   const missing = [
-    !String(importerName || '').trim() && '16 CFR 1110.11(c): US Importer or Domestic Manufacturer name & address required.',
-    !String(testDateLocation || '').trim() && '16 CFR 1110.11(g): CPSC-accepted third-party testing lab, date & place required.',
-    !String(mfgDateLocation || '').trim() && '16 CFR 1110.11(e): Month/year and city/country of manufacture required.',
+    !p.productName && 'Identify the product.',
+    (!citations.length || citations.some(item => !item)) && 'List each applicable safety rule in citations.',
+    (!p.importerName || !p.importerAddress || !hasPhone(p.importerPhoneEmail)) &&
+      'Supply the importer or domestic manufacturer name, postal address and phone number.',
+    (!p.recordsCustodian || !hasPhone(p.recordsCustodian) || !hasEmail(p.recordsCustodian)) &&
+      'Supply the records custodian name, mailing address, phone and email in recordsCustodian.',
+    !p.mfgDateLocation && 'Supply the manufacture date and location.',
+    !p.testDateLocation && 'Supply the testing date and location.',
+    (!p.laboratoryName || !p.laboratoryAddress || !hasPhone(p.laboratoryContact)) &&
+      'Supply the testing laboratory name, postal address and phone number.',
   ].filter(Boolean);
-  const cpcHtml = `<article class="cpsc-cpc" style="max-width:780px;border:2px solid #0f172a;padding:24px;font-family:system-ui,sans-serif;color:#0f172a;background:#fff"><h2 style="margin:0 0 4px">CHILDREN'S PRODUCT CERTIFICATE (CPC)</h2><p style="margin:0 0 14px;font-size:12px;color:#475569">Issued pursuant to 16 CFR Part 1110 (CPSIA)</p><ol style="line-height:1.65;font-size:13px"><li><strong>Product:</strong> ${escHtml(productName)} (SKU/Model: ${escHtml(sku)} · Target Age: ${escHtml(ageRange)})</li><li><strong>Safety Rules Cited:</strong><ul>${safeCites.map((c) => `<li>${escHtml(c)}</li>`).join('')}</ul></li><li><strong>U.S. Importer / Domestic Manufacturer:</strong> ${escHtml(importerName)}, ${escHtml(importerAddress)} · ${escHtml(importerPhoneEmail)}</li><li><strong>Records Custodian:</strong> ${escHtml(recordsCustodian)}</li><li><strong>Manufacture Date &amp; Place:</strong> ${escHtml(mfgDateLocation)} (Batch: ${escHtml(batchCode)})</li><li><strong>Compliance Test Date &amp; Place:</strong> ${escHtml(testDateLocation)}</li><li><strong>CPSC-Accepted Laboratory:</strong> Verified per item 6 above (retain lab report 5 years).</li></ol></article>`;
+  const complete = missing.length === 0;
+  const display = value => value ? escHtml(value) : '<em>Missing</em>';
+  const details = [p.sku, p.ageRange].filter(Boolean).map(escHtml).join(' · ');
+  const cpcHtml = `<article class="cpsc-cpc" style="max-width:780px;border:2px solid #0f172a;padding:24px;font-family:system-ui,sans-serif;color:#0f172a;background:#fff">
+  <h2>Children's Product Certificate (CPC) · ${complete ? 'Draft' : 'Incomplete draft'}</h2>
+  <p>Review all entries, applicable rules and laboratory acceptance against the original test reports before issuing a certificate.</p>
+  <ol>
+    <li><strong>Product:</strong> ${display(p.productName)}${details ? ' · ' + details : ''}</li>
+    <li><strong>Safety rules cited:</strong> ${citations.length ? `<ul>${citations.map(item => `<li>${display(item)}</li>`).join('')}</ul>` : display('')}</li>
+    <li><strong>Importer or domestic manufacturer:</strong> ${display(p.importerName)} · ${display(p.importerAddress)} · ${display(p.importerPhoneEmail)}</li>
+    <li><strong>Records custodian:</strong> ${display(p.recordsCustodian)}</li>
+    <li><strong>Manufacture date and location:</strong> ${display(p.mfgDateLocation)}${p.batchCode ? ' · ' + escHtml(p.batchCode) : ''}</li>
+    <li><strong>Testing date and location:</strong> ${display(p.testDateLocation)}</li>
+    <li><strong>Testing laboratory:</strong> ${display(p.laboratoryName)} · ${display(p.laboratoryAddress)} · ${display(p.laboratoryContact)}</li>
+  </ol></article>`;
   return {
-    compliant_7_elements: missing.length === 0, missing_elements: missing,
-    cpsc_recall_check_url: `https://api.eurocompliancestudio.com/v1/global-recalls?source=US&q=${encodeURIComponent(String(productName).split(' ')[0] || 'toy')}`,
-    tracking_label_text: `CPSIA Sec. 103 Permanent Tracking Label:\n${importerName} · ${sku}\nBatch/Lot: ${batchCode} · Mfg: ${mfgDateLocation}\nContact: ${importerPhoneEmail}`,
+    compliant_7_elements: complete, missing_elements: missing, draft: true, laboratory_verified: false,
+    validation_scope: 'Supplied field checklist only. This draft does not certify compliance or verify testing.',
+    cpsc_recall_check_url: p.productName
+      ? `https://api.eurocompliancestudio.com/v1/global-recalls?source=US&q=${encodeURIComponent(p.productName)}` : null,
+    tracking_label_text: complete && p.batchCode && p.sku
+      ? `Draft tracking label\n${p.importerName} · ${p.sku}\nBatch/Lot: ${p.batchCode} · Mfg: ${p.mfgDateLocation}\nContact: ${p.importerPhoneEmail}` : '',
     cpc_html: cpcHtml,
   };
 }
 
-export function calculateEuEprLucid({
-  annualOrders = 5000, paperCardboardGrams = 180, plasticGrams = 25, glassGrams = 0,
-  aluminumGrams = 0, woodGrams = 0, shipsToGermany = true, shipsToFrance = true,
-}) {
-  const orders = Math.max(1, Math.round(Number(annualOrders) || 1));
-  const toKg = (g) => round((Math.max(0, Number(g) || 0) * orders) / 1000, 2);
-  const kg = { paper_cardboard_kg: toKg(paperCardboardGrams), plastic_kg: toKg(plasticGrams), glass_kg: toKg(glassGrams), aluminum_kg: toKg(aluminumGrams), wood_kg: toKg(woodGrams) };
-  const totalKg = round(Object.values(kg).reduce((a, b) => a + b, 0), 2);
-  const estDeFeeEur = round(Math.max(49, kg.paper_cardboard_kg * 0.22 + kg.plastic_kg * 1.45 + kg.glass_kg * 0.14 + kg.aluminum_kg * 1.35 + kg.wood_kg * 0.18), 2);
-  const obligations = [];
-  if (shipsToGermany) {
-    obligations.push('GERMANY VerpackG (LUCID): Mandatory LUCID registration BEFORE 1st shipment (zero de minimis threshold!), dual-system license, and annual volume report.');
-    if (kg.paper_cardboard_kg >= 50000 || kg.plastic_kg >= 30000 || kg.glass_kg >= 80000) obligations.push('GERMANY VE THRESHOLD EXCEEDED: Audited Vollständigkeitserklärung required by May 15.');
+const MATERIALS = [
+  ['paperCardboardGrams', 'paper_cardboard_kg', 0.22],
+  ['plasticGrams', 'plastic_kg', 1.45],
+  ['glassGrams', 'glass_kg', 0.14],
+  ['aluminumGrams', 'aluminum_kg', 1.35],
+  ['woodGrams', 'wood_kg', 0.18],
+];
+
+export function calculateEuEprLucid(input) {
+  const invalid = error => ({ __httpError: true, status: 400, code: 'INVALID_DOCUMENT_INPUT', error });
+  const { annualOrders, shipsToGermany = false, shipsToFrance = false } = input || {};
+  const orders = typeof annualOrders === 'string' && /^\d+$/.test(annualOrders.trim()) ? Number(annualOrders) : annualOrders;
+  if (!Number.isSafeInteger(orders) || orders < 0) return invalid('annualOrders must be a non-negative integer.');
+  if (typeof shipsToGermany !== 'boolean' || typeof shipsToFrance !== 'boolean') {
+    return invalid('Use booleans for shipsToGermany and shipsToFrance.');
   }
-  if (shipsToFrance) obligations.push('FRANCE AGEC / CITEO EPR: Unique Identification Number (UIN/IDU) mandatory on checkout/legal notice + Triman & Info-Tri sorting pictogram on consumer packaging.');
+  const kg = {};
+  let milligrams = 0;
+  let fee = 0;
+  for (const [field, label, rate] of MATERIALS) {
+    const grams = input[field] === undefined ? 0 : input[field];
+    const text = typeof grams === 'number' || typeof grams === 'string' ? String(grams).trim() : '';
+    if (!/^\d{1,12}(?:\.\d{1,3})?$/.test(text)) return invalid(`${field} must be a non-negative number with up to three decimal places.`);
+    const mass = Math.round(Number(text) * 1000) * orders;
+    milligrams += mass;
+    if (!Number.isSafeInteger(milligrams)) return invalid('Combined mass exceeds the supported precision.');
+    kg[label] = mass / 1000000;
+    fee += kg[label] * rate;
+  }
+  const totalKg = milligrams / 1000000;
+  const obligations = [];
+  if (totalKg > 0 && shipsToGermany) {
+    obligations.push('Germany. Check LUCID registration, dual-system participation and volume reporting for your packaging.');
+    if (kg.paper_cardboard_kg >= 50000 || kg.plastic_kg + kg.aluminum_kg >= 30000 || kg.glass_kg >= 80000) {
+      obligations.push('Review whether the German declaration of completeness applies for the reporting year.');
+    }
+  }
+  if (totalKg > 0 && shipsToFrance) obligations.push('France. Review relevant EPR registration, reporting and packaging label requirements.');
   return {
     annual_orders: orders, annual_packaging_mass_kg: kg, total_packaging_mass_kg: totalKg,
-    estimated_de_dual_system_fee_eur_yr: shipsToGermany ? estDeFeeEur : 0, obligations_checklist: obligations,
-    disclaimer: 'Estimated dual-system licensing cost based on SME rates; verify final tariff with your licensed Dual System / French PRO.',
+    estimated_de_dual_system_fee_eur_yr: totalKg > 0 && shipsToGermany ? round(Math.max(49, fee), 2) : 0,
+    obligations_checklist: obligations,
+    disclaimer: 'Unspecified materials count as zero. Fees are illustrative and assume all stated volume goes to the selected destination. Verify costs with your provider.',
   };
 }

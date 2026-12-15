@@ -29,12 +29,21 @@ async function toolRequest(path,options={}) {
   const response=await fetch(path,{...options,signal});
   const json=await response.json().catch(()=>null);
   if (signal?.aborted) throw new Error('Request stopped.');
-  if (!response.ok || !json) throw new Error(json?.error || 'No usable result. Try again.');
+  if (!response.ok || !json) {
+    const link = json?.official_url || json?.search_url;
+    const error = new Error(json?.error || 'No usable result. Try again.');
+    if (link && /^https:\/\/(?:[a-z0-9-]+\.)*(?:usitc\.gov|trade-tariff\.service\.gov\.uk|news\.google\.com)\//i.test(link)) error.reference=link;
+    throw error;
+  }
   const row=json.data?.[0];
   if(row?.error || row?.blocked_ssrf || row?.ok===false)throw new Error(row.error||'No usable result.');
   if(row?.errors?.length && !row.diagnostics && !row.invoice) throw new Error(row.errors.join(' '));
   if(!row)throw new Error(json.error||'No data returned. Check the input and try again.');
-  if(toolTask) toolTask.valid=!!row.sanitized_csv || row.valid!==false && row.repair_complete!==false && row.self_validated_en16931!==false;
+  if(toolTask) toolTask.valid=!!row.sanitized_csv || (
+      row.valid!==false && row.repair_complete!==false && row.self_validated_en16931!==false && row.draft_checks_passed!==false &&
+      row.compliant_7_elements!==false && row.compliant_checklist!==false &&
+      row.gtin_validation?.valid!==false && row.cbam_quarterly_xml!==null
+    );
   return {json:async()=>json,ok:true,status:response.status};
 }
 
@@ -53,7 +62,17 @@ async function runTool(button,operation) {
   } catch (err) {
     if(toolTask!==active)return;
     const message=err.name==='AbortError'?'Timed out. Please retry.':err.message||'Request failed. Retry in a moment.';
-    if(toolResult) toolResult.textContent=message;
+    if(toolResult) {
+      toolResult.textContent=message;
+      if(err.reference){
+        const link=document.createElement('a');
+        link.textContent='Open the official source';
+        link.href=err.reference;
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+        toolResult.append(document.createElement('br'),link);
+      }
+    }
     utToast(message,'bad');
   } finally {
     clearTimeout(timeout);

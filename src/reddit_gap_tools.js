@@ -2,7 +2,7 @@
 
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson } from './engines_compliance.js';
 import { engineTariffLookup } from './engines_global.js';
-import { clampInt, escHtml, parseCsvLine, round } from './utils.js';
+import { escHtml, parseCsvLine } from './utils.js';
 
 const ISO3_TO_ISO2 = {
   BRA: 'BR', COL: 'CO', IDN: 'ID', CIV: 'CI', GHA: 'GH', PER: 'PE', ETH: 'ET', VNM: 'VN', MYS: 'MY', ECU: 'EC',
@@ -11,8 +11,6 @@ const ISO3_TO_ISO2 = {
   GAB: 'GA', TZA: 'TZ', RWA: 'RW', BDI: 'BI', DEU: 'DE', FRA: 'FR', ESP: 'ES', ITA: 'IT', NLD: 'NL', BEL: 'BE',
   POL: 'PL', AUT: 'AT', CHE: 'CH', SWE: 'SE', USA: 'US', GBR: 'GB', CAN: 'CA', AUS: 'AU',
 };
-
-const US_MPF_RATE = 0.003464, US_MPF_MIN_USD = 32.71, US_MPF_MAX_USD = 634.62, US_INFORMAL_MPF_USD = 2.62, US_FORMAL_THRESHOLD = 2500;
 
 function parseKmlToGeoJson(kml) {
   const features = [];
@@ -150,9 +148,10 @@ function mdToCleanHtml(md) {
   return out.join('\n');
 }
 
-export async function generateBfsgStatement({ url = 'https://eurocompliancestudio.com', company = 'Your Company GmbH', email = 'accessibility@example.com', lang = 'de' }) {
+export async function generateBfsgStatement({ url = 'https://eurocompliancestudio.com', company = 'Your Company GmbH', email = 'accessibility@example.com', lang = 'de' }, renderOwnHomepage) {
   const safeLang = ['en', 'de', 'fr', 'es'].includes(String(lang || '').toLowerCase()) ? String(lang).toLowerCase() : 'de';
-  const scan = await auditEuSiteCompliance(url);
+  const scan = await auditEuSiteCompliance(url, renderOwnHomepage);
+  if (scan.error && !scan.blocked_ssrf) return { error: scan.error, partial: true };
   if (scan.blocked_ssrf) return { blocked_ssrf: true, error: scan.error || 'Private or forbidden target URL.' };
   const today = new Date().toISOString().slice(0, 10);
   const safeComp = String(company || 'Your Company').trim().slice(0, 120);
@@ -166,33 +165,23 @@ export async function generateBfsgStatement({ url = 'https://eurocompliancestudi
     !b.has_main_landmark && 'Missing <main> semantic landmark for screen-reader navigation (WCAG 1.3.1)',
     !b.has_h1 && 'Missing primary <h1> page heading (WCAG 2.4.6)',
   ].filter(Boolean);
-  const conformance = gaps.length === 0 ? 'partially_or_substantially_conformant_automated' : 'partially_conformant_remediation_planned';
-  const bullets = (fallback) => (gaps.length ? gaps.map((g) => `- ${g}`).join('\n') : `- ${fallback}`);
-
-  const templates = {
-    de: {
-      title: `Erklärung zur Barrierefreiheit (BFSG / EAA) — ${safeComp}`,
-      md: `# Erklärung zur Barrierefreiheit\n\n**${safeComp}** ist bemüht, die Website **${safeUrl}** im Einklang mit dem **Barrierefreiheitsstärkungsgesetz (BFSG)**, der BFSGV sowie **EN 301 549** und **WCAG 2.1 (Stufe AA)** barrierefrei zugänglich zu machen.\n\n## Stand der Vereinbarkeit\nAutomatisierte Vorprüfung am **${today}** (Score: **${scan.compliance_score}/100**). Status: **${gaps.length ? 'Teilweise vereinbar (Nachbesserung in Arbeit)' : 'Keine automatisierten BFSG-Grundmängel erkannt (manuelle Prüfung empfohlen)'}**.\n\n## Nicht barrierefreie Inhalte\n${bullets('Keine fehlenden Alt-Texte, Formular-Labels, Landmarks oder Sprachattribute erkannt; laufende manuelle Prüfung erfolgt.')}\n\n## Feedback und Kontakt\n- **Unternehmen:** ${safeComp}\n- **E-Mail:** ${safeEmail}\n\n## Marktüberwachungsbehörde\nMarktüberwachungsstelle der Länder für die Barrierefreiheit von Produkten und Dienstleistungen (MLBF), Magdeburg, Deutschland.\n\n*Erstellt am ${today} mit EuroCompliance Studio (automatisierte Vorlage, keine Rechtsberatung).*`,
-    },
-    en: {
-      title: `Accessibility Statement (EU EAA / WCAG 2.1 AA) — ${safeComp}`,
-      md: `# Accessibility Statement\n\n**${safeComp}** is committed to digital accessibility for **${safeUrl}** under the **European Accessibility Act (Directive (EU) 2019/882)**, **EN 301 549**, and **WCAG 2.1 Level AA**.\n\n## Conformance Status\nAutomated pre-audit completed **${today}** (Score: **${scan.compliance_score}/100**). Status: **${gaps.length ? 'Partially conformant (remediation underway)' : 'No automated baseline WCAG defects detected (manual testing ongoing)'}**.\n\n## Known Limitations & Remediation\n${bullets('Automated scan detected valid language metadata, landmarks, heading hierarchy, and image/form attributes. Manual keyboard & screen-reader testing is ongoing.')}\n\n## Feedback & Contact\n- **Organization:** ${safeComp}\n- **Email:** ${safeEmail}\n\n## Enforcement Procedure\nIf you do not receive a satisfactory response within 14 business days, contact your national EAA market surveillance authority.\n\n*Generated ${today} via EuroCompliance Studio (automated starter statement; not legal advice).*`,
-    },
-    fr: {
-      title: `Déclaration d'accessibilité (EAA / RGAA) — ${safeComp}`,
-      md: `# Déclaration d'accessibilité\n\n**${safeComp}** s'engage à rendre **${safeUrl}** accessible conformément à l'**EAA (Directive (UE) 2019/882)**, **EN 301 549** et **WCAG 2.1 AA / RGAA**.\n\n## État de conformité\nPré-audit automatisé le **${today}** (Score : **${scan.compliance_score}/100**).\n\n## Contenus non accessibles\n${bullets('Aucun défaut automatisé critique détecté (alt, labels, landmarks, langue HTML). Tests manuels en cours.')}\n\n## Contact\n- **Organisation :** ${safeComp}\n- **E-mail :** ${safeEmail}\n\n*Généré le ${today} avec EuroCompliance Studio (modèle automatisé, ne constitue pas un conseil juridique).*`,
-    },
-    es: {
-      title: `Declaración de Accesibilidad (EAA / UNE-EN 301 549) — ${safeComp}`,
-      md: `# Declaración de Accesibilidad\n\n**${safeComp}** se compromete a hacer accesible **${safeUrl}** conforme a la **Ley Europea de Accesibilidad (Directiva (UE) 2019/882)**, **UNE-EN 301 549** y **WCAG 2.1 AA**.\n\n## Situación de cumplimiento\nPre-auditoría automatizada el **${today}** (Puntuación: **${scan.compliance_score}/100**).\n\n## Limitaciones conocidas\n${bullets('No se detectaron errores automatizados críticos de alt, etiquetas, landmarks o idioma HTML. Pruebas manuales periódicas.')}\n\n## Contacto\n- **Empresa:** ${safeComp}\n- **Correo electrónico:** ${safeEmail}\n\n*Generado el ${today} con EuroCompliance Studio (plantilla automatizada; no constituye asesoramiento legal).*`,
-    },
-  };
-  const tpl = templates[safeLang];
+  const [heading, status, note, empty, review, contact] = {
+    de: ['Erklärung zur Barrierefreiheit', 'Entwurf', 'Automatisierte Stichprobe', 'Bei den geprüften Merkmalen wurden keine Auffälligkeiten festgestellt.', 'Bitte prüfen Sie die Barrierefreiheit manuell. Ergänzen Sie den Stand der Konformität, bestätigte Barrieren, Maßnahmen und den zuständigen Beschwerdeweg.', 'Kontakt prüfen'],
+    en: ['Accessibility Statement', 'Draft', 'Automated checks', 'No issues detected in these selected checks.', 'Complete a manual review. Record the scope, conformance decision, confirmed barriers, planned actions and escalation route before publication.', 'Confirm contact'],
+    fr: ['Déclaration d’accessibilité', 'Projet', 'Contrôles automatisés', 'Aucun problème détecté parmi les critères examinés.', 'Vérifiez manuellement la conformité, les obstacles, les mesures et les voies de recours avant publication.', 'Contact à confirmer'],
+    es: ['Declaración de accesibilidad', 'Borrador', 'Comprobaciones automáticas', 'No se detectaron problemas en las comprobaciones realizadas.', 'Revise manualmente la conformidad, las barreras, las medidas y las vías de reclamación antes de publicar.', 'Confirmar contacto'],
+  }[safeLang];
+  const title = [heading, safeComp, status].join(' — ');
+  const md = ['# '+title, safeUrl+' · '+today, '## '+note,
+    ...(gaps.length ? gaps.map(gap => '- '+gap) : [empty]),
+    ...(scan.partial ? ['⚠ '+scan.unavailable.join(', ')+' (N/A)'] : []),
+    review, '## '+contact, safeEmail].join('\n\n');
   return {
     url: safeUrl, lang: safeLang, company: safeComp, email: safeEmail, audit_date: today,
-    compliance_score: scan.compliance_score, conformance_status: conformance, detected_gaps: gaps,
-    title: tpl.title, statement_markdown: tpl.md,
-    statement_html: `<section aria-label="${escHtml(tpl.title)}">\n${mdToCleanHtml(tpl.md)}\n</section>`,
+    partial: scan.partial, unavailable: scan.unavailable, draft:true, manual_review_required:true,
+    compliance_score: scan.compliance_score, conformance_status:'not_assessed', detected_gaps: gaps,
+    title, statement_markdown: md,
+    statement_html: `<section aria-label="${escHtml(title)}">\n${mdToCleanHtml(md)}\n</section>`,
   };
 }
 
@@ -203,49 +192,67 @@ export function parseDutyRatePct(dutyStr) {
   return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : null;
 }
 
-export async function calculateImportDuty({ hts = '', keyword = '', valueUsd = 1000, freightUsd = 0, qty = 10, origin = 'CN', dest = 'US' }) {
-  const cleanCode = String(hts || '').trim(), digitsOnly = cleanCode.replace(/\D/g, '');
-  const safeVal = Math.max(0.01, Number(valueUsd) || 1000), safeFreight = Math.max(0, Number(freightUsd) || 0);
-  const safeQty = clampInt(qty, 10, 1, 1_000_000), safeOrigin = String(origin || 'CN').trim().toUpperCase().slice(0, 8);
-  const safeDest = String(dest || 'US').trim().toUpperCase() === 'UK' ? 'UK' : 'US';
-  const htsWarnings = [];
-  if (cleanCode) {
-    if (digitsOnly.length === 9) htsWarnings.push(`SHOPIFY-CSV-ZERO-STRIP: "${cleanCode}" has 9 digits — Excel/Shopify CSV likely stripped a leading "0" (try "0${digitsOnly}").`);
-    else if (digitsOnly.length === 6) htsWarnings.push(`HTS-6-DIGIT-TRUNCATED: "${cleanCode}" is a 6-digit global HS heading; US CBP & Shopify Duty calculation require the full 10-digit USITC statistical code.`);
-    else if (digitsOnly.length > 0 && digitsOnly.length !== 10 && digitsOnly.length !== 8) htsWarnings.push(`HTS-LENGTH-WARN: "${cleanCode}" has ${digitsOnly.length} digits (expected 10-digit HTS for US/UK customs).`);
+// Decimal strings preserve cents and distinguish blank fields from explicit zero.
+function dutyInputError(message) {
+  throw Object.assign(new TypeError(message), { statusCode:400 });
+}
+function fixedUnits(raw, places, name) {
+  if (!['number','string'].includes(typeof raw) || !/^\d+(?:\.\d+)?$/.test(String(raw).trim())) {
+    dutyInputError('Enter a nonnegative decimal for ' + name + '.');
   }
-  const searchTerm = cleanCode || String(keyword || 'laptop').trim();
-  const matches = await engineTariffLookup({ keyword: searchTerm, country: safeDest, limit: 8 });
-  const best = digitsOnly
-    ? matches.find(m => String(m.hts_code || '').replace(/\D/g, '') === digitsOnly) || null
-    : matches.find(m => m.hts_code && m.hts_code.replace(/\D/g, '').length >= 8) || matches[0] || null;
-  const baseDutyPct = parseDutyRatePct(best?.general_duty);
-  if (baseDutyPct === null) {
-    htsWarnings.push(best ? 'The matched record has no simple percentage or explicit free rate.' : 'No matching tariff record.');
-    return {
-      destination: safeDest, origin_country: safeOrigin, query: searchTerm,
-      hts_validation: { supplied_code: cleanCode || null, digits_count: digitsOnly.length, is_valid_10_digit: digitsOnly.length === 10, warnings: htsWarnings },
-      matched_tariff: best, alternatives: matches.slice(0, 5),
-      partial: true, estimate_available: false, breakdown_usd: null,
-      disclaimer: 'No duty estimate is available. Check the official tariff record for the applicable rate.',
-    };
-  }
-  const section301Pct = safeDest === 'US' && safeOrigin === 'CN' && Boolean(best?.has_section_301_ch99_note) ? 25.0 : 0;
-  const customsValue = safeDest === 'UK' ? safeVal + safeFreight : safeVal;
-  const baseDutyUsd = round((customsValue * baseDutyPct) / 100), section301Usd = round((customsValue * section301Pct) / 100);
-  const mpfUsd = safeDest === 'US' ? (customsValue > US_FORMAL_THRESHOLD ? round(Math.max(US_MPF_MIN_USD, Math.min(US_MPF_MAX_USD, customsValue * US_MPF_RATE))) : US_INFORMAL_MPF_USD) : 0;
-  const totalDutyFeesUsd = round(baseDutyUsd + section301Usd + mpfUsd), totalLandedUsd = round(safeVal + safeFreight + totalDutyFeesUsd);
-  if (safeDest === 'US' && safeOrigin === 'CN' && safeVal <= 800) htsWarnings.push('POST-SECTION-321: US de minimis ($800) exemption is restricted for China-origin goods — full HTS + Ch. 99 duties apply.');
-  return {
-    destination: safeDest, origin_country: safeOrigin, query: searchTerm,
-    hts_validation: { supplied_code: cleanCode || null, digits_count: digitsOnly.length, is_valid_10_digit: digitsOnly.length === 10, warnings: htsWarnings },
-    matched_tariff: best, alternatives: matches.slice(0, 5),
-    estimate_available: true, breakdown_usd: {
-      declared_goods_value_usd: round(safeVal), freight_insurance_usd: round(safeFreight), customs_basis_usd: round(customsValue),
-      base_mfn_rate_pct: baseDutyPct, base_mfn_duty_usd: baseDutyUsd, section_301_estimated_pct: section301Pct, section_301_estimated_usd: section301Usd,
-      us_mpf_fee_usd: mpfUsd, total_duties_and_fees_usd: totalDutyFeesUsd, total_landed_cost_usd: totalLandedUsd,
-      effective_duty_pct: round((totalDutyFeesUsd / safeVal) * 100), quantity: safeQty, landed_cost_per_unit_usd: round(totalLandedUsd / safeQty),
-    },
-    disclaimer: 'Deterministic estimate from live USITC/HMRC tariff tables; verify final Chapter 99 duties with a licensed customs broker.',
+  const [units, fraction=''] = String(raw).trim().split('.');
+  if (units.length > 12 || fraction.length > places) dutyInputError('Invalid precision for ' + name + '.');
+  return BigInt(units + fraction.padEnd(places,'0'));
+}
+
+export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,
+  origin='CN', dest='US', baseRatePct }) {
+  const goods = fixedUnits(valueUsd,2,'goods value'), freight = fixedUnits(freightUsd,2,'freight');
+  const quantity = fixedUnits(qty,0,'quantity');
+  if (!goods || !quantity || quantity > 1000000n) dutyInputError('Use a positive goods value and 1 to 1,000,000 whole units.');
+  const safeOrigin = typeof origin === 'string' ? origin.trim().toUpperCase() : '';
+  const safeDest = typeof dest === 'string' ? dest.trim().toUpperCase() : '';
+  if (!['US','UK'].includes(safeDest) || !/^[A-Z]{2}$/.test(safeOrigin)) dutyInputError('Choose US or UK and supply a two-letter origin.');
+  if (typeof hts !== 'string' || typeof keyword !== 'string') dutyInputError('Use a tariff code or search keyword.');
+  const code = hts.trim(), digits = code.replace(/[. ]/g,''), term = code || keyword.trim();
+  if (!term || (code && !/^\d{4,10}$/.test(digits))) dutyInputError('Enter a tariff code or a search keyword.');
+  const exact = digits.length === 10, manual = baseRatePct !== undefined;
+  if (manual && !exact) dutyInputError('A supplied rate requires a complete 10-digit commodity code.');
+  const official = safeDest === 'US' ? 'https://hts.usitc.gov/' : 'https://www.trade-tariff.service.gov.uk/';
+  const warnings = [];
+  if (digits.length === 9) warnings.push('SHOPIFY-CSV-ZERO-STRIP: Check the original product code for a missing leading zero.');
+  if (!exact) warnings.push('Select and verify a 10-digit commodity code before estimating duty.');
+  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 });
+  const candidates = matches.filter(m => String(m.hts_code || m.code || '').replace(/[. ]/g,'') === digits);
+  const best = exact && candidates.length === 1 ? candidates[0] : null;
+  const pct = manual ? baseRatePct : parseDutyRatePct(best?.general_duty);
+  const report = {
+    destination:safeDest, origin_country:safeOrigin, query:term, official_url:official,
+    hts_validation:{ supplied_code:code || null, digits_count:digits.length, is_valid_10_digit:exact, warnings },
+    matched_tariff:best, alternatives:matches.slice(0,5), estimate_available:false, breakdown_usd:null,
+    rate_source:manual ? 'user_supplied' : best?.jurisdiction || null,
+    estimate_scope:'base_duty_only', partial:true,
+    disclaimer:'Illustrative base duty in USD. Check classification, valuation, preferences, additional tariffs, taxes and processing fees separately before filing.',
   };
+  if (!manual && (pct === null || !/^\d+(?:\.\d{1,6})?$/.test(String(pct)))) {
+    warnings.push('No unique simple rate. Verify the official schedule and enter a confirmed percentage to calculate a scenario.');
+    return report;
+  }
+  const rate = fixedUnits(pct,6,'rate percentage');
+  if (rate > 1000000000n) dutyInputError('Specify a rate between 0 and 1,000 percent.');
+  // This is an explicit scenario. Never infer a Chapter 99 rate or filing fee from a note.
+  const basis = safeDest === 'UK' ? goods+freight : goods;
+  const duty = (basis*rate + 50000000n) / 100000000n;
+  const subtotal = goods+freight+duty;
+  if (manual) warnings.push('User-supplied rate. The gateway did not verify the code or rate.');
+  if (best?.has_section_301_ch99_note) warnings.push('Chapter 99 reference detected. Check applicable measures separately.');
+  const usd = cents => Number(cents)/100;
+  return {...report,estimate_available:true,breakdown_usd:{
+    declared_goods_value_usd:usd(goods), freight_insurance_usd:usd(freight), customs_basis_usd:usd(basis),
+    base_mfn_rate_pct:manual ? null : pct, applied_base_rate_pct:Number(rate)/1000000, base_mfn_duty_usd:manual ? null : usd(duty),
+    base_duty_usd:usd(duty), quantity:Number(quantity), subtotal_usd:usd(subtotal),
+    subtotal_per_unit_usd:usd((subtotal+quantity/2n)/quantity),
+    section_301_estimated_pct:null, section_301_estimated_usd:null, us_mpf_fee_usd:null,
+    total_duties_and_fees_usd:null, total_landed_cost_usd:null, effective_duty_pct:null, landed_cost_per_unit_usd:null,
+  }};
 }

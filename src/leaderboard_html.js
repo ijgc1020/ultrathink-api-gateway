@@ -18,11 +18,37 @@ const PREBUILT_LEADERBOARD_ROWS = UCP_BENCHMARK_ROWS.map((r, i) => {
   `<td><b>${escHtml(r.brand)}</b><div class="mut" style="font-family:var(--f-mono);font-size:11.5px">${escHtml(r.domain)}</div></td>` +
   `<td>${escHtml(r.sector)}</td>` +
   `<td><div class="bar-wrap"><span style="font:700 12.5px var(--f-mono);min-width:44px">${r.score}/100</span><div class="bar-bg"><div class="bar-fg" style="width:${r.score}%;background:${scCol}"></div></div></div></td>` +
-  `<td>${r.has_ucp ? `<span class="st g">Live (${escHtml(r.ucp_version)})</span>` : '<span class="st r">Missing</span>'}</td>` +
-  `<td>${r.has_llms_txt ? '<span class="st g">FOUND</span>' : '<span class="st w">Missing</span>'}</td>` +
-  `<td>${r.blocked_ai_bots.length ? `<span class="st r">${r.blocked_ai_bots.length} blocked</span> <span class="mut">${escHtml(r.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">Open</span>'}</td>` +
-  `<td><a class="btn sm" href="/audit/${encodeURIComponent(r.domain)}">Report</a></td></tr>`;
+  `<td data-label="Google UCP">${r.has_ucp ? `<span class="st g">Live (${escHtml(r.ucp_version)})</span>` : '<span class="st r">Missing</span>'}</td>` +
+  `<td data-label="/llms.txt">${r.has_llms_txt ? '<span class="st g">FOUND</span>' : '<span class="st w">Missing</span>'}</td>` +
+  `<td data-label="AI crawlers">${r.blocked_ai_bots.length ? `<span class="st r">${r.blocked_ai_bots.length} blocked</span> <span class="mut">${escHtml(r.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">Open</span>'}</td>` +
+  `<td><a class="btn sm" href="/audit/${encodeURIComponent(r.domain)}" aria-label="Report for ${escHtml(r.brand)}">Report</a></td></tr>`;
 }).join('');
+
+// Preserve row order and cell text for filtering and CSV export.
+// Narrow layouts keep report links beside the brand and label each status.
+const LB_RESPONSIVE = `
+@media(max-width:860px){
+  .lb-board{overflow:visible;border:0;background:transparent}
+  .lb-board table{display:block;position:relative}
+  .lb-board thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+  .lb-board #tb{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+  .lb-board #tb tr{
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:start;
+    gap:5px 8px;min-width:0;padding:14px 12px;border:1px solid var(--line);
+    border-radius:var(--r-md);background:var(--surf-1)
+  }
+  .lb-board td{padding:0;border:0;min-width:0;overflow-wrap:anywhere}
+  .lb-board td:first-child{grid-area:1/1;padding-top:3px}
+  .lb-board td:nth-child(2){grid-area:1/2;font-size:15px;line-height:1.4}
+  .lb-board td:nth-child(3){grid-area:2/2;color:var(--mut);font-size:12px}
+  .lb-board td:last-child{grid-area:1/3/3;align-self:start}
+  .lb-board .btn.sm{min-height:44px;padding-inline:11px}
+  .lb-board td:nth-child(4){grid-column:1/-1;margin:5px 0;padding-bottom:9px;border-bottom:1px solid var(--line)}
+  .lb-board td[data-label]{grid-column:1/-1;display:grid;grid-template-columns:76px minmax(0,1fr);align-items:baseline;gap:2px 8px}
+  .lb-board td[data-label]::before{content:attr(data-label);font-size:12px;color:var(--mut)}
+  .lb-board td[data-label] .st{white-space:normal;justify-self:end;text-align:right}
+  .lb-board td[data-label] .mut{grid-column:1/-1;font-size:12px}
+}`;
 
 const LB_SCRIPT = `${CLIENT_UTIL_JS}
 let curMode='all';
@@ -44,7 +70,7 @@ export function renderUcpLeaderboardHtml(origin) {
 <p class="sub">Snapshot from <strong>${escHtml(m.measured_at_utc)}</strong> across <strong>${m.brands_audited} global brands</strong>: <strong>${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited})</strong> serve live <code>/.well-known/ucp</code>, <strong>${m.llms_txt_pct}%</strong> publish <code>/llms.txt</code>, and <strong>${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited})</strong> block AI shopping crawlers.</p></section>
 <div class="metric-strip"><div class="metric-item"><b>${m.ucp_adopted_pct}%</b><span>Live /.well-known/ucp (${m.ucp_adopted_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.llms_txt_pct}%</b><span>Live /llms.txt (${m.llms_txt_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.a2a_agent_card_pct}%</b><span>Live A2A Card (${m.a2a_agent_card_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.avg_score}/100</b><span>Global Mean (${m.blocking_ai_bots_count} Block Bots)</span></div></div>
 <div class="card"><div class="fld"><label for="domIn">Generate a live shareable scorecard for any public domain</label><form class="row" onsubmit="event.preventDefault();const d=document.getElementById('domIn').value.trim().replace(/^https?:\\/\\//i,'').split(/[/?#]/)[0];if(d)location.href='/audit/'+encodeURIComponent(d);"><input id="domIn" placeholder="your-store.com" style="flex:1;min-width:230px"/><button type="submit" class="pri">Generate Live Scorecard</button><button type="button" onclick="dlCsv()">${IC.dl}Export CSV</button><a class="btn" href="/v1/ucp-leaderboard" target="_blank">${IC.ext}JSON API</a></form></div></div>
-<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><div class="row"><button id="fAll" class="sm act" onclick="filt('all',this)">All ${m.brands_audited}</button><button class="sm" onclick="filt('ucp',this)">UCP Live (${m.ucp_adopted_count})</button><button class="sm" onclick="filt('noucp',this)">Missing UCP</button><button class="sm" onclick="filt('blk',this)">Blocking Bots (${m.blocking_ai_bots_count})</button><button class="sm" onclick="filt('eu',this)">EU Retail &amp; Tech</button></div><div class="row"><span id="visCount" class="mut">Showing ${m.brands_audited} of ${m.brands_audited} brands</span><input id="qBox" type="search" placeholder="Filter brand or sector…" oninput="searchRows()" style="min-width:210px" aria-label="Filter brands"/></div></div><div class="tbl-wrap"><table><thead><tr><th>Rank</th><th>Brand</th><th>Sector</th><th>Score</th><th>Google UCP</th><th>/llms.txt</th><th>AI Crawlers</th><th>Audit</th></tr></thead><tbody id="tb">${PREBUILT_LEADERBOARD_ROWS}</tbody></table></div><div id="lbEmpty" class="box" style="display:none;text-align:center"><p class="mut" style="margin:0 0 10px">No brands match the active filter.</p><button class="sm pri" onclick="resetFilt()">Reset filters</button></div></div>
+<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><div class="row"><button id="fAll" class="sm act" onclick="filt('all',this)">All ${m.brands_audited}</button><button class="sm" onclick="filt('ucp',this)">UCP Live (${m.ucp_adopted_count})</button><button class="sm" onclick="filt('noucp',this)">Missing UCP</button><button class="sm" onclick="filt('blk',this)">Blocking Bots (${m.blocking_ai_bots_count})</button><button class="sm" onclick="filt('eu',this)">EU Retail &amp; Tech</button></div><div class="row"><span id="visCount" class="mut">Showing ${m.brands_audited} of ${m.brands_audited} brands</span><input id="qBox" type="search" placeholder="Filter brand or sector…" oninput="searchRows()" style="min-width:210px" aria-label="Filter brands"/></div></div><div class="tbl-wrap lb-board"><table aria-label="Brand scores and audit reports"><thead><tr><th>Rank</th><th>Brand</th><th>Sector</th><th>Score</th><th>Google UCP</th><th>/llms.txt</th><th>AI Crawlers</th><th>Audit</th></tr></thead><tbody id="tb">${PREBUILT_LEADERBOARD_ROWS}</tbody></table></div><div id="lbEmpty" class="box" style="display:none;text-align:center"><p class="mut" style="margin:0 0 10px">No brands match the active filter.</p><button class="sm pri" onclick="resetFilt()">Reset filters</button></div></div>
 <div class="card"><h3>Trending 2026 Head-to-Head Battles &amp; Free Embed Widget</h3><div class="row" style="margin:12px 0"><a class="btn" href="/compare/allbirds-vs-amazon">Allbirds (100) vs Amazon (5)</a><a class="btn" href="/compare/paypal-vs-stripe">PayPal (UCP) vs Stripe</a><a class="btn" href="/compare/chewy-vs-amazon">Chewy (UCP) vs Amazon</a><a class="btn" href="/compare/gymshark-vs-nike">Gymshark (100) vs Nike (35)</a><a class="btn" href="/compare/zalando-vs-decathlon">Zalando vs Decathlon</a><a class="btn pri" href="/compare">${IC.vs}Compare Any 2 Brands</a></div><pre>&lt;script src="${escHtml(origin)}/widget.js" data-theme="dark" async&gt;&lt;/script&gt;</pre></div>`;
 
   return renderPage({
@@ -66,7 +92,7 @@ export function renderUcpLeaderboardHtml(origin) {
         { '@type': 'Question', name: 'What percentage of top brands block AI shopping crawlers in robots.txt?', acceptedAnswer: { '@type': 'Answer', text: `${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited}) actively block major AI crawlers in robots.txt, while ${m.llms_txt_pct}% (${m.llms_txt_count}/${m.brands_audited}) publish /llms.txt.` } },
       ] },
     ],
-    bodyHtml, showProCta: true, script: LB_SCRIPT,
+    bodyHtml, showProCta: true, extraCss: LB_RESPONSIVE, script: LB_SCRIPT,
   });
 }
 

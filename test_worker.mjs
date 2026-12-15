@@ -18,7 +18,7 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '4.1.0');
+assert.equal(health.version, '4.2.0');
 assert.equal(health.engines, 50);
 assert.equal(health.mcp_tools, 41);
 assert.equal(health.x402_endpoints, 6);
@@ -48,7 +48,7 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '4.1.0');
+assert.equal(a2aCard.version, '4.2.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -199,7 +199,7 @@ const rUbl = (await (await call('/v1/compliance-validate?mode=einvoice', { metho
 assert.equal(rUbl.valid, true);
 assert.equal(rUbl.invoice.bic, '', 'BIC must not match closing FinancialInstitutionBranch tag!');
 assert.equal(rUbl.epc_girocode_payload.split('\n').length, 11, 'EPC069-12 requires 11 lines');
-assert(rUbl.datev_extf_csv.includes(`"'=cmd|`), 'CSV formula injection must be neutralized with leading apostrophe');
+assert(rUbl.invoice_review_csv.includes(`"'=cmd|`), 'CSV formula injection must be neutralized with leading apostrophe');
 
 const ciiValid = `<?xml version="1.0"?><rsm:CrossIndustryInvoice xmlns:rsm="urn:rsm" xmlns:ram="urn:ram">
 <rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:en16931</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>
@@ -275,7 +275,7 @@ const batchInv = await (await call('/v1/compliance-batch', {
   body: JSON.stringify({ mode: 'einvoice', items: [ublValid, ciiValid] }),
 }, ENFORCED_ENV)).json();
 assert.equal(batchInv.valid_count, 2);
-assert.equal(batchInv.combined_datev_extf_csv.split('\n').length, 4, 'Combined DATEV CSV should have 2 header + 2 invoice rows');
+assert.equal(batchInv.combined_invoice_review_csv.split('\n').length, 3, 'Combined review CSV should have 1 header + 2 invoice rows');
 const batchEudr = await (await call('/v1/compliance-batch', {
   method: 'POST',
   headers: { 'x-api-key': 'valid-secret-key', 'content-type': 'application/json' },
@@ -366,16 +366,27 @@ try {
   assert.equal(found.data[0].description, 'Test fixture');
   const rDuty = (await (await call(dutyPath)).json()).data[0];
   assert(rDuty.hts_validation.warnings.some((w) => w.includes('SHOPIFY-CSV-ZERO-STRIP')), 'Must detect 9-digit Shopify stripped leading zero');
-  assert(rDuty.breakdown_usd.us_mpf_fee_usd >= 32.71 && rDuty.breakdown_usd.total_landed_cost_usd > 3750);
-  assert.deepEqual(requested, ['laptop', '420222150'].map(q => 'https://hts.usitc.gov/reststop/search?keyword=' + q));
+  assert.equal(rDuty.breakdown_usd,null,'A truncated code must not yield a dollar estimate.');
+  const verifiedPath = dutyPath.replace('420222150','4202221500');
+  globalThis.fetch = async url => {
+    requested.push(String(url));
+    return Response.json([{htsno:'4202.22.1500',general:'5%',footnotes:[{value:'See Chapter 99'}]}]);
+  };
+  const duty=(await (await call(verifiedPath)).json()).data[0];
+  assert.equal(duty.breakdown_usd.base_duty_usd,175);
+  assert.equal(duty.breakdown_usd.subtotal_usd,3925);
+  assert.equal(duty.breakdown_usd.total_landed_cost_usd,null);
+  assert.equal(duty.breakdown_usd.us_mpf_fee_usd,null);
+  assert.equal(duty.breakdown_usd.section_301_estimated_usd,null);
+  assert.deepEqual(requested, ['laptop','420222150','4202221500'].map(q => 'https://hts.usitc.gov/reststop/search?keyword=' + q));
 
   globalThis.fetch = async () => Response.json([]);
   const emptySearch = await call(lookupPath);
   assert.equal(emptySearch.status, 200);
   assert.equal((await emptySearch.json()).count, 0);
-  for (const rows of [[], [{htsno: '420222150'}], [{htsno: '420222150', general: '5% + fixed charge'}], [{htsno: '9876543210', general: 'Free'}]]) {
+  for (const rows of [[], [{htsno: '4202221500'}], [{htsno: '4202221500', general: '5% + fixed charge'}], [{htsno: '9876543210', general: 'Free'}]]) {
     globalThis.fetch = async () => Response.json(rows);
-    const result = (await (await call(dutyPath)).json()).data[0];
+    const result = (await (await call(verifiedPath)).json()).data[0];
     assert.equal(result.breakdown_usd, null);
     assert.equal(result.estimate_available, false);
     assert.equal(result.partial, true);
@@ -432,7 +443,7 @@ for (const slug of [
 }
 assert((await (await call('/downloads/ultrathink-google-ucp-geo.php')).text()).includes('Plugin Name: Ultrathink Google UCP'));
 
-const rCbam = (await (await call('/v1/cbam-validate', { method: 'POST', body: JSON.stringify({ cnCode: '72085120', massTonnes: 40, originCountry: 'TR', euEtsPriceEurPerT: 75 }) })).json()).data[0];
+const rCbam = (await (await call('/v1/cbam-validate', { method: 'POST', body: JSON.stringify({ cnCode: '72085120', massTonnes: 40, originCountry: 'TR', euEtsPriceEurPerT: 75, reportingQuarter: '2026-Q4', importerName: 'Demo Metals', importerEori: 'DE123456789012345' }) })).json()).data[0];
 assert.equal(rCbam.in_cbam_annex_i_scope, true);
 assert(rCbam.emissions.total_embedded_emissions_tco2e === 84 && rCbam.cbam_quarterly_xml.includes('<cbam:QReport'));
 
@@ -441,17 +452,21 @@ assert.equal(rDppOk.gtin_validation.valid, true);
 assert(rDppOk.gs1_digital_link_uri.includes('/01/04006381333931/21/SN-1'));
 const rDppBad = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333939' }) })).json()).data[0];
 assert.equal(rDppBad.gtin_validation.valid, false);
+assert.equal(rDppBad.gs1_digital_link_uri, null);
 assert.equal(rDppBad.gtin_validation.expected_check_digit, 1);
 
-const rGenUbl = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'xrechnung', taxScheme: 'kleinunternehmer_de', invoiceNumber: 'KU-2026-1' }) })).json()).data[0];
-assert.equal(rGenUbl.self_validated_en16931, true, `Generated UBL failed self-validation: ${rGenUbl.validation_errors}`);
+const invoiceFields = { issueDate: '2026-12-01', sellerName:'Test Seller', buyerName:'Test Buyer', buyerReference:'QA-4', items: [{ description: 'QA', qty: 1, unitPrice: 10 }] };
+const rGenUbl = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'xrechnung', taxScheme: 'kleinunternehmer_de', invoiceNumber: 'KU-2026-1', ...invoiceFields }) })).json()).data[0];
+assert.equal(rGenUbl.draft_checks_passed, true, `Generated UBL failed self-validation: ${rGenUbl.validation_errors}`);
 assert(rGenUbl.xml.includes('§ 19 UStG'));
-const rGenFx = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'factur-x', taxScheme: 'franchise_tva_fr', invoiceNumber: 'AE-2026-1' }) })).json()).data[0];
-assert.equal(rGenFx.self_validated_en16931, true, `Generated Factur-X failed self-validation: ${rGenFx.validation_errors}`);
+const rGenFx = (await (await call('/v1/einvoice-generate', { method: 'POST', body: JSON.stringify({ format: 'factur-x', taxScheme: 'franchise_tva_fr', invoiceNumber: 'AE-2026-1', ...invoiceFields }) })).json()).data[0];
+assert.equal(rGenFx.draft_checks_passed, true, `Generated Factur-X failed self-validation: ${rGenFx.validation_errors}`);
 assert(rGenFx.xml.includes('art. 293 B'));
 
 const rCpc = (await (await call('/v1/cpsc-cpc', { method: 'POST', body: JSON.stringify({ productName: 'Wooden Block Set', importerName: 'ToyCo USA', mfgDateLocation: '2026-10 China', testDateLocation: '2026-10 Lab #1' }) })).json()).data[0];
-assert.equal(rCpc.compliant_7_elements, true);
+assert.equal(rCpc.compliant_7_elements, false);
+assert(rCpc.missing_elements.length > 0, 'Missing CPC evidence must be reported');
+assert(!rCpc.tracking_label_text);
 const rEpr = (await (await call('/v1/epr-lucid-calc', { method: 'POST', body: JSON.stringify({ annualOrders: 4000, paperCardboardGrams: 200, plasticGrams: 25 }) })).json()).data[0];
 assert.equal(rEpr.annual_packaging_mass_kg.paper_cardboard_kg, 800);
 const rAiKit = (await (await call('/v1/ai-attribution-kit?domain=allbirds.com')).json()).data[0];
@@ -550,7 +565,7 @@ for (const extBad of ['http://198.18.0.1/', 'http://192.0.2.1/', 'http://metadat
   const r = await (await call(`/v1/ucp-audit?url=${encodeURIComponent(extBad)}`)).json();
   assert.equal(r.data[0].blocked_ssrf, true, `Extended SSRF not blocked: ${extBad}`);
 }
-const rDppXss = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333931', productName: '</script><img src=x onerror=alert(1)>', domain: 'shop.example' }) })).json()).data[0];
+const rDppXss = (await (await call('/v1/dpp-generate', { method: 'POST', body: JSON.stringify({ gtin: '4006381333931', productName: '</script><img src=x onerror=alert(1)>', serial: 'SN1', domain: 'shop.example' }) })).json()).data[0];
 assert(!rDppXss.embed_script_tag.includes('</script><img'), 'DPP HTML snippet must escape </script> inside JSON-LD');
 assert(rDppXss.embed_script_tag.includes('\\u003c'), 'DPP JSON-LD must use \\u003c unicode escaping');
 const rGpsrLiq = (await (await call('/v1/gpsr-generator', { method: 'POST', body: JSON.stringify({ productName: '{{ shop.name }}{% assign x=1 %}', manufacturerName: 'Acme', manufacturerAddress: 'TX', manufacturerEmail: 'a@b.c', euRpName: 'Rep', euRpAddress: 'DE', euRpEmail: 'r@b.c', warnings: 'None' }) })).json()).data[0];
@@ -697,7 +712,7 @@ const rUbl381 = (await (await call('/v1/compliance-validate?mode=einvoice', { me
 assert.equal(rUbl381.valid, true, `UBL 381 credit note failed: ${rUbl381.errors.join('; ')}`);
 assert.equal(rUbl381.invoice.credit_note, true);
 assert.equal(rUbl381.epc_girocode_payload, '');
-assert(rUbl381.datev_extf_csv.includes(';H;'));
+assert(rUbl381.invoice_review_csv.includes(';H;'));
 
 const ublPiXml = ublValid.replace('<?xml version="1.0"?>', '<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="xrechnung.xsl"?>');
 const rUblPi = (await (await call('/v1/compliance-validate?mode=einvoice', { method: 'POST', body: ublPiXml })).json()).data[0];
@@ -731,5 +746,5 @@ const { parseBlockedAiBots } = await import('./src/utils.js');
 assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
 
 console.log(
-  `PASS EuroCompliance Gateway 4.1.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 4.2.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

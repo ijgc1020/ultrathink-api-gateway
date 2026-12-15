@@ -58,14 +58,14 @@ test('sample, prepayment and signed rounding separate gross and amount due', () 
   assert.equal(result.invoice.gross_total,2380);
   assert.equal(result.invoice.amount_due,379.99);
   assert(result.epc_girocode_payload.includes('EUR379.99'));
-  assert(result.datev_extf_csv.includes('2380,00'));
+  assert(result.invoice_review_csv.includes('2380,00'));
   assert.equal(invoice(prepaid.replace('379.99','380.00')).valid,false);
 });
 test('paid in full and credit notes never yield payment instructions',()=>{
   const paid=invoice(sample.replace(due,'<cbc:PrepaidAmount>2380</cbc:PrepaidAmount><cbc:PayableAmount>0</cbc:PayableAmount>'));
   assert(paid.valid); assert.equal(paid.epc_girocode_payload,'');
   const credit=invoice(sample.replaceAll('ubl:Invoice','ubl:CreditNote'));
-  assert(credit.valid); assert.equal(credit.epc_girocode_payload,''); assert(credit.datev_extf_csv.includes(';H;'));
+  assert(credit.valid); assert.equal(credit.epc_girocode_payload,''); assert(credit.invoice_review_csv.includes(';H;'));
 });
 for (const [label, body] of Object.entries({
   incomplete: sample.slice(0,-6),
@@ -74,6 +74,7 @@ for (const [label, body] of Object.entries({
   missingTotal: sample.replaceAll('TaxInclusiveAmount','Comment'),
   missingDue:sample.replace(due,''),
   duplicateDue:sample.replace(due,due+due),
+  overpaid:sample.replace(due,'<cbc:PrepaidAmount>2381</cbc:PrepaidAmount><cbc:PayableAmount>-1</cbc:PayableAmount>'),
   reference:sample.replace('<cbc:ID>RE-2026-1048</cbc:ID>','<cac:OrderReference><cbc:ID>1</cbc:ID></cac:OrderReference>'),
   invalidDate:sample.replace('2026-12-01','2026-02-29'),
   invalidEntity:sample.replace('Nordic','&#1114112;'),
@@ -81,14 +82,14 @@ for (const [label, body] of Object.entries({
   brokenTotals:sample.replace('2000.00','2000.01'),
 })) test('withhold exports for '+label,()=>{
   const result=invoice(body);
-  assert.equal(result.valid,false); assert(!result.epc_girocode_payload);assert(!result.datev_extf_csv);
+  assert.equal(result.valid,false); assert(!result.epc_girocode_payload);assert(!result.datev_extf_csv);assert(!result.invoice_review_csv);
 });
 test('partial batches keep a header and only include checked rows, oversized batches fail',async()=>{
   const batch=items=>check('/v1/compliance-batch',{method:'POST',headers:{'x-api-key':'fixture'},body:JSON.stringify({mode:'einvoice',items})},{GATEWAY_API_KEYS:'fixture'});
   const resp=await batch(['invalid',sample]);
   assert.match(resp.headers.get('cache-control'),/no-store/);
   const data=await resp.json();assert.equal(data.valid_count,1);
-  assert.equal(data.combined_datev_extf_csv.split('\n').length,3);
+  assert.equal(data.combined_invoice_review_csv.split('\n').length,2);
   assert.equal((await batch(Array(26).fill('a'))).status,400);
 });
 test('invoice POST never publicly cacheable',async()=>{

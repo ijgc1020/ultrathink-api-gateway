@@ -167,7 +167,7 @@ function desk(id, sample) {
       const valid = response.data.every(r => geo ? !!r.repaired_geojson : r.valid);
       const validCount = geo ? response.data.filter(r => !!r.repaired_geojson).length : (response.valid_count ?? response.data.filter(r => r.valid).length);
       exportData = geo ? (batch ? response.merged_geojson : d.repaired_geojson) :
-        (batch ? response.combined_datev_extf_csv : d.datev_extf_csv);
+        (batch ? response.combined_invoice_review_csv : d.invoice_review_csv);
       if (geo) drawParcels(exportData);
       const result = geo ? plotReport : receipt;
       out.innerHTML = batch ? response.data.map((item,i) => '<details><summary>'+
@@ -200,7 +200,7 @@ function desk(id, sample) {
   el('Save').onclick = () => {
     if (!exportData) return;
     if (geo) dlBlob(JSON.stringify(exportData,null,2),'application/geo+json','plots.geojson');
-    else dlBlob(exportData,'text/csv','EXTF_Buchungsstapel.csv');
+    else dlBlob(exportData,'text/csv','invoice-review.csv');
   };
   initial();
 }

@@ -172,7 +172,12 @@ function parseStrictAmount(raw) {
 // Structural preflight. This deliberately does not claim full schema validation.
 function invoiceRoot(xml) {
   const stack = [];
-  let directIdCount = 0;
+  const singletons = new Set();
+  const unique = key => {
+    if (singletons.has(key)) return false;
+    singletons.add(key);
+    return true;
+  };
   let root = '', cursor = 0;
   while (cursor < xml.length) {
     const start = xml.indexOf('<', cursor);
@@ -190,12 +195,26 @@ function invoiceRoot(xml) {
     } else {
       if (!stack.length && root) return '';
       if (!root) root = name.split(':').pop().toLowerCase();
-      if (stack.length === 1 && name.split(':').pop() === 'ID') directIdCount++;
+      // Check identity at the document level only. Lines and supporting
+      // documents can legitimately have their own IDs, dates and amounts.
+      const field = name.split(':').pop().toLowerCase();
+      const parent = stack.at(-1)?.split(':').pop().toLowerCase();
+      const cii = root === 'crossindustryinvoice';
+      const header = cii ? parent === 'exchangeddocument' : stack.length === 1;
+      if (header && ['id','issuedate','issuedatetime','invoicetypecode','creditnotetypecode','typecode'].includes(field)) {
+        if (!unique(field.endsWith('typecode') ? 'document-type' : field)) return '';
+      }
+      if (['exchangeddocument','accountingsupplierparty','accountingcustomerparty','sellertradeparty','buyertradeparty',
+        'applicableheadertradesettlement','legalmonetarytotal','specifiedtradesettlementheadermonetarysummation',
+        'documentcurrencycode','invoicecurrencycode','payeefinancialaccount','payeepartycreditorfinancialaccount'].includes(field) &&
+        !unique(field)) return '';
+      if ((parent === 'payeefinancialaccount' || parent === 'payeepartycreditorfinancialaccount') &&
+        ['id','ibanid'].includes(field) && !unique('bank-account')) return '';
       if (stack.length >= 128) return '';
       if (!token.endsWith('/')) stack.push(name);
     }
   }
-  return stack.length || (root !== 'crossindustryinvoice' && directIdCount !== 1) ? '' : root;
+  return stack.length || !singletons.has('id') ? '' : root;
 }
 
 function isCalendarDate(text) {
@@ -204,7 +223,6 @@ function isCalendarDate(text) {
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) && Number.isFinite(+value) && value.toISOString().startsWith(iso);
 
 }
-const formatDatevDdMm = (iso) => { const c = String(iso || '').replace(/\D/g, ''); return c.length === 8 ? `${c.slice(6, 8)}${c.slice(4, 6)}` : '0101'; };
 
 /** 20A. Deterministic EN 16931 E-Invoice Validator (XRechnung 3.0.2 / ZUGFeRD / Factur-X / Peppol BIS 3.0). */
 export function validateEinvoiceXml(xmlRaw) {
@@ -250,6 +268,18 @@ export function validateEinvoiceXml(xmlRaw) {
   const taxAccountingCurrency = extractTag(isCii ? settlement : headerScope, ['TaxCurrencyCode']).toUpperCase();
   const netP = parseStrictAmount(extractTag(totals, ['TaxExclusiveAmount', 'TaxBasisTotalAmount']));
   const ciiTaxMatches = isCii ? [...totals.xml.matchAll(/<(?:[\w.-]+:)?TaxTotalAmount\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?TaxTotalAmount>/gi)] : [];
+  if (ciiTaxMatches.length > 1) {
+    const codes = ciiTaxMatches.map(([, attrs]) => /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(attrs)?.[1]?.toUpperCase());
+    if (codes.length !== 2 || !taxAccountingCurrency || currency === taxAccountingCurrency ||
+      !codes.includes(currency) || !codes.includes(taxAccountingCurrency)) errors.push('TAX: Ambiguous tax amounts.');
+  }
+  if (isUbl) {
+    const amounts = [...taxHeader.xml.matchAll(/<(?:[\w.-]+:)?TaxAmount\b([^>]*)>/gi)];
+    const unit = /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(amounts[0]?.[1] || '')?.[1];
+    if (unit && unit !== currency) errors.push('TAX: Check the tax currency.');
+    const primary = taxHeader.xml.split(/<(?:[\w.-]+:)?TaxSubtotal\b/i)[0];
+    if ((primary.match(/<(?:[\w.-]+:)?TaxAmount\b/gi) || []).length > 1) errors.push('TAX: Duplicate tax amount.');
+  }
   const ciiTaxRaw = ciiTaxMatches.length > 1
     ? (ciiTaxMatches.find(([, attrs]) => {
       const m = /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(attrs);
@@ -299,6 +329,7 @@ export function validateEinvoiceXml(xmlRaw) {
     [[netP, taxP, grossP, payableP, prepaidP, roundingP].some(p => p.badFormat), 'BR-NUM: Invalid numeric amount syntax (EN 16931 requires dot-decimal numbers).'],
     [!Number.isFinite(grossTotal) || grossTotal < 0, 'BR-14: Missing or unsupported invoice total. This preview supports non-negative totals.'],
     [!Number.isFinite(amountDue), 'BR-15: Missing or invalid amount due (BT-115).'],
+    [amountDue < 0 || prepaid < 0, 'This preview does not support negative prepayments or a negative balance.'],
     [!netP.present, 'BR-13: Missing mandatory Net / TaxExclusiveAmount (BT-109).'],
     [netP.present && Number.isFinite(netTotal) && Number.isFinite(taxTotal) && Number.isFinite(grossTotal) && cents(netTotal) + cents(taxTotal) !== cents(grossTotal), `BR-CO-15: Arithmetic mismatch — Net (${netTotal}) + Tax (${taxTotal}) != Gross (${grossTotal}).`],
     [payableP.present && cents(amountDue) !== expectedDue, 'BR-CO-16: Amount due must equal gross less prepayment plus rounding.'],
@@ -315,11 +346,12 @@ export function validateEinvoiceXml(xmlRaw) {
     currency === 'EUR' && amountDue > 0 && amountDue <= MAX_EPC_AMOUNT_EUR
     ? ['BCD', '002', '1', 'SCT', bic, (sellerName || 'Vendor').slice(0, 70), iban, `EUR${amountDue.toFixed(2)}`, '', '', invoiceNumber.slice(0, 140)].join('\n')
     : '';
-  const datevRow = [
-    Number.isFinite(grossTotal) ? grossTotal.toFixed(2).replace('.', ',') : '0,00', creditNote ? 'H' : 'S',
-    csvSafeCell(/^[A-Z]{3}$/.test(currency) ? currency : 'EUR', 3), '4400', '70000',
-    formatDatevDdMm(issueDate), csvSafeCell(invoiceNumber, 36), csvSafeCell(sellerName || 'E-Rechnung', 40),
-  ].join(';');
+  // A review worksheet does not determine account numbers or exchange rates.
+  const reviewRow = !errors.length ? [
+    grossTotal.toFixed(2).replace('.', ','), creditNote ? 'H' : 'S', csvSafeCell(currency, 3),
+    csvSafeCell(issueDate, 10), csvSafeCell(invoiceNumber, 128), csvSafeCell(sellerName, 256),
+    Number.isFinite(amountDue) ? amountDue.toFixed(2).replace('.', ',') : '',
+  ].join(';') : '';
 
   return {
     valid: errors.length === 0,
@@ -334,7 +366,9 @@ export function validateEinvoiceXml(xmlRaw) {
       gross_total: Number.isFinite(grossTotal) ? grossTotal : null, iban, bic,
     },
     epc_girocode_payload: epc,
-    datev_extf_csv: errors.length ? '' : `"EXTF";700;21;"Buchungsstapel";13;;"";"RE";"";;;;;;;;"EUR"\nUmsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);Belegdatum;Belegfeld 1;Buchungstext\n${datevRow}`,
+    validation_scope: 'Selected XML, field and amount checks only. Full profile conformance requires independent validation.',
+    datev_extf_csv: '',
+    invoice_review_csv: reviewRow ? 'Gross;Debit/Credit;Currency;Date;Invoice;Seller;Amount due\n' + reviewRow : '',
   };
 }
 
@@ -557,44 +591,60 @@ export function validateAndRepairEudrGeoJson(input) {
   return { valid_original: totalErrors === 0, repair_complete: !unresolved, feature_count: features.length, total_area_ha: unresolved ? null : Math.round(totalAreaHa * 1000) / 1000, total_errors_found: totalErrors, diagnostics, repaired_geojson: unresolved ? null : { type: 'FeatureCollection', features: repairedFeatures } };
 }
 
-/** 20C. SSRF-Safe EU/DACH Multi-Compliance Website Scanner (includes has_main_landmark, has_h1, inputs_missing_label & self-audit). */
-export async function auditEuSiteCompliance(rawUrl) {
+// An outage is different from an authoritative negative TXT response.
+async function emailPolicy(name, marker) {
+  for (const [provider, endpoint] of [['cloudflare', 'https://cloudflare-dns.com/dns-query'], ['google', 'https://dns.google/resolve']]) {
+    const r = await fetchJson(endpoint + '?name=' + encodeURIComponent(name) + '&type=TXT', {
+      headers: { accept: 'application/dns-json' }, timeoutMs: 1800, retries: 0, cfCacheTtl: 300,
+    });
+    if (!r.ok || ![0, 3].includes(r.data?.Status) || r.data.TC || (r.data.Answer != null && !Array.isArray(r.data.Answer))) continue;
+    const answers = r.data.Answer || [];
+    if (answers.some(a => !a || typeof a.data !== 'string' || !a.data.trim())) continue;
+    const records = answers.filter(a => a.type === 16 || a.type == null)
+      .map(a => String(a?.data || '').replace(/"\s*"/g, '').replace(/^"|"$/g, '').trim()).filter(marker.test.bind(marker));
+    if (records.length > 1 || (r.data.Status === 3 && records.length)) return { present: null, provider, reason: 'conflicting records' };
+    return { present: records.length === 1, record: records[0] || '', provider };
+  }
+  return { present: null, provider: null, reason: 'lookup unavailable' };
+}
+
+export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   let parsed;
   try { parsed = assertSafePublicHttpUrl(rawUrl); }
   catch (err) {
     return { url: String(rawUrl || ''), error: err.message, blocked_ssrf: true, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [`Invalid or forbidden target URL: ${err.message}`] };
   }
   const u = parsed.toString(), origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
-  if (domain === 'eurocompliancestudio.com' || domain === 'api.eurocompliancestudio.com') {
-    return {
-      url: u, domain, http_status: 200, compliance_score: 100,
-      bfsg_accessibility: { has_html_lang: true, has_main_landmark: true, has_h1: true, images_total: 1, images_missing_alt: 0, inputs_missing_label: 0, has_skip_link: true, has_accessibility_statement: true },
-      dsgvo_privacy: { remote_google_fonts_detected: false, html_trackers_detected: [], has_impressum: true, has_privacy_policy: true },
-      email_auth: { has_dmarc: true, dmarc_record: 'v=DMARC1; p=quarantine', has_spf: true, spf_record: 'v=spf1 -all' },
-      ai_search_geo: { has_llms_txt: true, blocked_ai_bots: [] }, findings: [],
-    };
-  }
+  const local = renderOwnHomepage?.(u);
+  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes });
   const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
-    safeFetchText(u, { maxBytes: 512_000 }),
-    safeFetchText(`${origin}/robots.txt`, { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 65_536 }),
-    safeFetchText(`${origin}/llms.txt`, { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 65_536 }),
-    safeFetchText(`${origin}/impressum`, { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 16_384 }),
-    safeFetchText(`${origin}/datenschutz`, { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 16_384 }),
-    safeFetchText(`${origin}/barrierefreiheit`, { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 16_384 }),
-    fetchJson(`https://cloudflare-dns.com/dns-query?name=_dmarc.${encodeURIComponent(domain)}&type=TXT`, { headers: { accept: 'application/dns-json' }, timeoutMs: SITE_TIMEOUT_MS, cfCacheTtl: 300 }),
-    fetchJson(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=TXT`, { headers: { accept: 'application/dns-json' }, timeoutMs: SITE_TIMEOUT_MS, cfCacheTtl: 300 }),
+    local?.page || safeFetchText(u, { maxBytes: 512_000 }),
+    local?.files[0] || aux('/robots.txt', 65536),
+    local?.files[1] || aux('/llms.txt', 65536),
+    local?.legal?.imprint || aux('/impressum'),
+    local?.legal?.privacy || aux('/datenschutz'),
+    local?.legal?.accessibility || aux('/barrierefreiheit'),
+    emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i),
+    emailPolicy(domain, /^v=spf1(?:\s|$)/i),
   ]);
   if (page.blocked_ssrf) {
     return { url: u, domain, blocked_ssrf: true, error: page.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [page.error || 'Redirect blocked by SSRF guard'] };
   }
-  const html = page.text || '';
+  if (!page.ok || !page.text?.trim()) {
+    return { url: u, domain, http_status: page.status, error: 'Page unavailable for analysis.', partial: true,
+      compliance_score: null, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [] };
+  }
+  // Scripts, comments and templates may contain HTML snippets that are not page controls.
+  const html = page.text.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
   const hasHtmlLang = /<html[^>]+lang=["'][a-z]{2}/i.test(html);
   const hasMainLandmark = /<main[\s>]|role=["']main["']/i.test(html);
   const hasH1 = /<h1[\s>]/i.test(html);
   const imgs = html.match(/<img\b[^>]*>/gi) || [];
   const imgsMissingAlt = imgs.filter((tag) => !/\balt\s*=\s*["'][^"']*["']/i.test(tag)).length;
   const inputs = (html.match(/<input\b[^>]*>/gi) || []).filter((t) => !/type=["'](?:hidden|submit|button)["']/i.test(t));
-  const inputsMissingLabel = inputs.filter((t) => !/\b(aria-label|aria-labelledby|title|placeholder)\s*=/i.test(t)).length;
+  const labels = new Set(Array.from(html.matchAll(/<label\b[^>]*\bfor\s*=\s*["']([^"']+)["']/gi), m => m[1]));
+  const inputsMissingLabel = inputs.filter(t => !/\b(aria-label|aria-labelledby|title)\s*=\s*["'][^"']+/i.test(t)
+    && !labels.has(t.match(/\bid\s*=\s*["']([^"']+)["']/i)?.[1])).length;
   const hasSkipLink = /skip[- ]?to[- ]?(main|content)|zum\s+hauptinhalt/i.test(html);
   const hasGoogleFontsRemote = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html);
   const preConsentTrackers = TRACKERS.filter(([, re]) => re.test(html)).map(([name]) => name);
@@ -603,30 +653,36 @@ export async function auditEuSiteCompliance(rawUrl) {
   const hasAccessibilityStmt = (bar.ok && bar.status === 200) || /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
   const hasLlmsTxt = isValidLlmsTxt(llms);
   const blockedAiBots = rob.ok ? parseBlockedAiBots(rob.text) : [];
-  const dmarcRecord = (dmarc.data?.Answer || []).map((a) => a.data).find((d) => /v=DMARC1/i.test(d)) || '';
-  const spfRecord = (spf.data?.Answer || []).map((a) => a.data).find((d) => /v=spf1/i.test(d)) || '';
-
-  const findings = [];
+  const unavailable = [];
+  if (dmarc.present === null) unavailable.push('DMARC');
+  if (spf.present === null) unavailable.push('SPF');
+  for (const [label, response, found] of [
+    ['robots.txt', rob, false], ['llms.txt', llms, hasLlmsTxt], ['imprint', imp, hasImpressum],
+    ['privacy', dat, hasDatenschutz], ['accessibility', bar, hasAccessibilityStmt],
+  ]) {
+    if (!found && !response.ok && ![404, 410].includes(response.status)) unavailable.push(label);
+  }
+  const findings = unavailable.map(name => name + ' could not be checked. No points deducted.');
   let score = 100;
   const rules = [
     [!hasHtmlLang, 12, 'BFSG/WCAG 3.1.1: Missing <html lang=".."> attribute.'],
     [imgsMissingAlt > 0, Math.min(15, imgsMissingAlt * 3), `BFSG/WCAG 1.1.1: ${imgsMissingAlt}/${imgs.length} images missing alt attribute.`],
-    [!hasAccessibilityStmt, 10, 'BFSG/EAA: No Accessibility Statement (/barrierefreiheit or /accessibility) detected.'],
+    [!hasAccessibilityStmt && !unavailable.includes('accessibility'), 10, 'BFSG/EAA: No Accessibility Statement (/barrierefreiheit or /accessibility) detected.'],
     [hasGoogleFontsRemote, 15, 'DSGVO (LG München Risk): Remote Google Fonts (fonts.googleapis.com) loaded directly in HTML.'],
     [preConsentTrackers.length > 0, 12, `§ 25 TDDDG Risk: External trackers referenced in initial HTML: ${preConsentTrackers.join(', ')}.`],
-    [!hasImpressum, 10, '§ 5 DDG (DACH): No /impressum link detected.'],
-    [!hasDatenschutz, 8, 'GDPR/DSGVO: No Privacy Policy (/datenschutz or /privacy) link detected.'],
-    [!dmarcRecord, 8, 'Email Deliverability: Missing DNS DMARC record (_dmarc TXT).'],
-    [!spfRecord, 5, 'Email Deliverability: Missing DNS SPF record.'],
-    [!hasLlmsTxt, 5, 'AI-Search GEO: Missing /llms.txt file.'],
+    [!hasImpressum && !unavailable.includes('imprint'), 10, '§ 5 DDG (DACH): No /impressum link detected.'],
+    [!hasDatenschutz && !unavailable.includes('privacy'), 8, 'GDPR/DSGVO: No Privacy Policy (/datenschutz or /privacy) link detected.'],
+    [dmarc.present === false, 8, 'Email Deliverability: Missing DNS DMARC record (_dmarc TXT).'],
+    [spf.present === false, 5, 'Email Deliverability: Missing DNS SPF record.'],
+    [!hasLlmsTxt && !unavailable.includes('llms.txt'), 5, 'AI-Search GEO: Missing /llms.txt file.'],
   ];
   for (const [bad, pen, msg] of rules) if (bad) { score -= pen; findings.push(msg); }
 
   return {
-    url: u, domain, http_status: page.status, compliance_score: Math.max(0, Math.min(100, score)),
+    url: u, domain, source: local ? 'worker-render' : 'http', partial: unavailable.length > 0, unavailable, http_status: page.status, compliance_score: Math.max(0, Math.min(100, score)),
     bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgs.length, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: hasAccessibilityStmt },
     dsgvo_privacy: { remote_google_fonts_detected: hasGoogleFontsRemote, html_trackers_detected: preConsentTrackers, has_impressum: hasImpressum, has_privacy_policy: hasDatenschutz },
-    email_auth: { has_dmarc: Boolean(dmarcRecord), dmarc_record: dmarcRecord, has_spf: Boolean(spfRecord), spf_record: spfRecord },
+    email_auth: { has_dmarc: dmarc.present, dmarc_record: dmarc.record ?? null, has_spf: spf.present, spf_record: spf.record ?? null, resolvers: { dmarc: dmarc.provider, spf: spf.provider } },
     ai_search_geo: { has_llms_txt: hasLlmsTxt, blocked_ai_bots: blockedAiBots },
     findings,
   };

@@ -9,6 +9,7 @@
  */
 
 const L1_CACHE = new Map();
+const IN_FLIGHT = new Map();
 const L1_MAX_ENTRIES = 128;
 
 export const DEMO_EQUITY_TICKERS = new Set([
@@ -73,11 +74,11 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v41/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://cache.ultrathink.internal/v42/${hashedKey}`, { method: 'GET' });
 }
 
-function isCacheablePayload(data) {
-  if (!data || typeof data !== 'object' || data.__httpError || data.error) return false;
+export function isCacheablePayload(data) {
+  if (!data || typeof data !== 'object' || data.__httpError || data.error || data.partial || data.site_compliance?.partial) return false;
   if (data.fundamentals?.status === 'unavailable') return false;
   if (data.federal_contracts_12m?.status === 'unavailable') return false;
   if (data.kalshi_cross_venue?.status === 'unavailable') return false;
@@ -116,6 +117,24 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
   }
   if (l1) L1_CACHE.delete(hashedKey);
 
+  // Only identical, cacheable computations are eligible. Verification and
+  // settlement still run independently in the caller for every paid request.
+  const pending = IN_FLIGHT.get(hashedKey);
+  if (pending && pending.key === cacheKey && pending.ttl === safeTtl) {
+    const shared = await pending.promise;
+    return { data: safeClone(shared.data), cacheStatus: 'COALESCED', computeMs: Date.now() - t0 };
+  }
+  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, safeTtl, computeFn, ctx, t0);
+  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) };
+  IN_FLIGHT.set(hashedKey, task);
+  try {
+    return await task.promise;
+  } finally {
+    if (IN_FLIGHT.get(hashedKey) === task) IN_FLIGHT.delete(hashedKey);
+  }
+}
+
+async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) {
   const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
   let cacheReq = null;
   if (edgeCache) {
@@ -123,9 +142,11 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
       cacheReq = buildCacheRequest(hashedKey);
       const hit = await edgeCache.match(cacheReq);
       if (hit) {
+        const expires = Number(hit.headers.get('x-ut-expires'));
         const parsed = await hit.json();
-        if (isCacheablePayload(parsed)) {
-          l1Set(hashedKey, parsed, Math.min(safeTtl, 60) * 1000);
+        const remaining = expires - Date.now();
+        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed)) {
+          l1Set(hashedKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000));
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
         }
       }
@@ -145,6 +166,7 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
           status: 200,
           headers: {
             'content-type': 'application/json; charset=utf-8',
+            'x-ut-expires': String(Date.now() + safeTtl * 1000),
             'cache-control': `public, max-age=${safeTtl}, s-maxage=${safeTtl}`,
           },
         });
@@ -162,6 +184,7 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
 
 export function clearL1EdgeCache() {
   L1_CACHE.clear();
+  IN_FLIGHT.clear();
 }
 
 function isSafeDemoUrl(rawUrl, allowedHosts) {

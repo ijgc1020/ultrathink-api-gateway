@@ -95,7 +95,9 @@ test('discovery surfaces (/.well-known/x402, /.well-known/x402.json, /v1/x402/ca
   assert.equal(wk.x402Version, 2);
   assert.equal(wkJson.endpoints.length, 6);
   assert.equal(wk.endpoints.length, 6);
-  assert.equal(wk.guarantees.zero_charge_on_error, true);
+  assert.equal(wk.guarantees.no_settlement_on_engine_failure, true);
+  assert.equal(wk.guarantees.required_fields_checked_before_settlement,true);
+  assert.match(wk.guarantees.ambiguous_settlement,/SETTLEMENT_UNKNOWN/);
   assert.equal(wk.networks[0].payTo, DEFAULT_PAY_TO_BASE);
   assert.equal(wk.networks[1].payTo, DEFAULT_PAY_TO_SOLANA);
 
@@ -106,8 +108,12 @@ test('discovery surfaces (/.well-known/x402, /.well-known/x402.json, /v1/x402/ca
   assert(bHtml.includes('Ultrathink Agent Decision Desk') && bHtml.includes(DEFAULT_PAY_TO_BASE) && bHtml.includes(DEFAULT_PAY_TO_SOLANA));
   const bJson = await (await call('/benchmarks?format=json')).json();
   assert.equal(bJson.comparisons.length, 5);
+  assert(bJson.comparisons.every(row=>row.miss_ms>0 && row.hit_median_ms>0));
+  assert.match(bHtml,/baseline/);
+  assert.doesNotMatch(bHtml,/undefined|0% dropped|40ms warm|guaranteed output/);
   const bMd = await (await call('/benchmarks', { headers: { accept: 'text/markdown' } })).text();
   assert(bMd.includes('# Ultrathink Agent Decision Desk'));
+  assert(!bMd.includes('undefined') && bMd.includes('135 ms'));
 
   const skill = await (await call('/skill.md')).text();
   assert(skill.includes('name: ultrathink-agent-decision-desk') && skill.includes(DEFAULT_PAY_TO_SOLANA) && skill.includes('/v1/demo/equity-dd'));
@@ -135,7 +141,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.1.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -263,7 +269,7 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
     if (url.endsWith('/settle')) return new Response(JSON.stringify({ success: true, transaction: '0xtxhash123', network: BASE_NETWORK, payer: '0x1111' }), { status: 200 });
     return new Response('{}', { status: 404 });
   };
-  const res1 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ provider: 'ultrathink-labs', ok_flag: true }), { fetchImpl: mockOkFetch });
+  const res1 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockOkFetch });
   assert.equal(res1.status, 200);
   assert.equal(calls.length, 2);
   const payResp = JSON.parse(fromBase64Utf8(res1.headers.get('payment-response')));
@@ -281,9 +287,57 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
   const mockSettleFail = async (url) => url.endsWith('/verify')
     ? new Response(JSON.stringify({ isValid: true, payer: '0x1111' }), { status: 200 })
     : new Response(JSON.stringify({ success: false, errorReason: 'insufficient_funds' }), { status: 200 });
-  const res3 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ secret_alpha: 'DO_NOT_LEAK' }), { fetchImpl: mockSettleFail });
+  const res3 = await handleX402Request(new Request(`${ORIGIN}${spec.path}`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, secret_alpha: 'DO_NOT_LEAK' }), { fetchImpl: mockSettleFail });
   assert.equal(res3.status, 402);
   assert(!(await res3.text()).includes('DO_NOT_LEAK'));
+
+  const paid = (fn, fetchImpl, cacheKey) => handleX402Request(
+    new Request(ORIGIN + spec.path, {headers: {'payment-signature':validHeader}}),
+    OPEN_ENV, ORIGIN, spec, fn, {fetchImpl, cacheKey, cacheTtlSec:60});
+  for (const bad of [{}, { ...spec.outputExample, signal_score:NaN },
+    { ...spec.outputExample, company:null },{ ...spec.outputExample, company:{} },
+    { ...spec.outputExample, sources_checked:null },{ ...spec.outputExample, fundamentals:undefined },
+    { ...spec.outputExample, verdict:'' },{ ...spec.outputExample, signal_score:'90' },
+    { ...spec.outputExample, company:undefined }, { ...spec.outputExample, partial:true },
+    { ...spec.outputExample, sources_checked:['sec_unavailable'] }]) {
+    calls.length = 0;
+    const r = await paid(async () => bad, mockOkFetch, 'payment-incomplete');
+    assert.equal(r.status,503);
+    assert.equal((await r.json()).charged,false);
+    assert.equal(calls.length,1);
+  }
+  calls.length = 0;
+  let computed = 0;
+  const requests = await Promise.all([1,2,3].map(() => paid(async () => {
+    computed++;
+    return spec.outputExample;
+  },mockOkFetch,'payment-incomplete')));
+  assert.equal(computed,1);
+  assert.equal(calls.filter(c => c.endsWith('/verify')).length,3);
+  assert.equal(calls.filter(c => c.endsWith('/settle')).length,3);
+  for (const r of requests) assert.equal(r.status,200);
+  for (const verify of [{isValid:'true'}, {isValid:true,network:'bad'}, {isValid:true,invalidReason:'rejected'}]) {
+    let executed=false;
+    const response=await paid(async()=>{executed=true; return spec.outputExample;},async()=>Response.json(verify));
+    assert.equal(response.status,503);
+    assert(!executed);
+  }
+  const receipt={success:true,network:BASE_NETWORK,transaction:'fixture'};
+  for (const outcome of [null, {}, {success:'false'}, {success:true},
+    {...receipt,transaction:'  '},{...receipt,transaction:{}},{...receipt,txHash:'other'},
+    {...receipt,success:false},{...receipt,errorReason:'refused'},{...receipt,network:null}, {success:true,network:'wrong',transaction:'test'}]) {
+    let attempts=0;
+    const r = await paid(async () => spec.outputExample, async url => {
+      if (url.endsWith('/verify')) return Response.json({isValid:true});
+      attempts++;
+      if (!outcome) throw new Error('connection lost');
+      return Response.json(outcome);
+    });
+    assert.equal(attempts,1);
+    assert.equal(r.status,502);
+    assert.equal((await r.json()).charged,null);
+    assert(!r.headers.has('payment-required'));
+  }
 });
 
 test('SSRF (incl. lvh.me/vcap.me) and strict parameter validation guards reject bad inputs with 400', async () => {
@@ -419,8 +473,8 @@ test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filt
     const title = 'Will the experimental weather station record snow in December?';
     globalThis.fetch = async (raw) => {
       const u = new URL(raw.url || raw);
-      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '1', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
-      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE', title, yes_ask_dollars: '0.60', yes_bid_dollars: '0.52' }] }] });
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '1', question: title, liquidity: 50000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ close_time: '2099-12-31T00:00:00Z', ticker: 'FIXTURE', title, yes_ask_size_fp: '1000', yes_bid_size_fp: '1000', yes_ask_dollars: '0.60', yes_bid_dollars: '0.52' }] }] });
       if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
       if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.58', size: '100000' }], bids: [{ price: '0.42', size: '100000' }] });
       throw new Error(`Unexpected fixture ${u}`);
@@ -428,49 +482,53 @@ test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filt
     clearKalshiCache();
     const lossPred = await enginePredictionEdge({});
     assert.notEqual(lossPred.verdict, 'ARB_SIGNAL', 'Negative executable cross must NEVER emit ARB_SIGNAL');
-    assert.equal(lossPred.kalshi_cross_venue.executable_gross_spread_bps, -600);
-    assert(lossPred.kalshi_cross_venue.executable_net_edge_bps < -600);
+    assert.equal(lossPred.kalshi_cross_venue.indicative_gross_spread_bps, -600);
+    assert(lossPred.kalshi_cross_venue.indicative_net_edge_bps < -600);
     assert.equal(lossPred.kalshi_cross_venue.net_arb_edge_after_fees_bps, 0);
     assert.equal(lossPred.kalshi_cross_venue.executable_arbitrage_detected, false);
     assert.equal(lossPred.kalshi_cross_venue.resolution_rules_verified, false);
 
-    // 1B. Positive executable ask/bid cross (Poly 0.40/0.44 vs Kalshi 0.56/0.60 -> Buy Poly @ 0.44, Sell Kalshi @ 0.56 = +1200 bps gross > fees!)
+    // 1B. Positive indicative ask/bid cross (Poly 0.40/0.44 vs Kalshi 0.56/0.60 -> Buy Poly @ 0.44, Sell Kalshi @ 0.56 = +1200 bps gross > fees!)
     clearKalshiCache();
     globalThis.fetch = async (raw) => {
       const u = new URL(raw.url || raw);
-      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '2', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.42,0.58]' }]);
-      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE2', title, yes_ask_dollars: '0.60', yes_bid_dollars: '0.56' }] }] });
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '2', question: title, liquidity: 50000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["yes","no"]', outcomePrices: '[0.42,0.58]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ close_time: '2099-12-31T00:00:00Z', ticker: 'FIXTURE2', title, yes_ask_size_fp: '1000', yes_bid_size_fp: '1000', yes_ask_dollars: '0.60', yes_bid_dollars: '0.56' }] }] });
       if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
       if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.44', size: '100000' }], bids: [{ price: '0.40', size: '100000' }] });
       throw new Error(`Unexpected fixture ${u}`);
     };
     const gainPred = await enginePredictionEdge({});
-    assert.equal(gainPred.verdict, 'ARB_SIGNAL');
-    assert.equal(gainPred.kalshi_cross_venue.executable_gross_spread_bps, 1200);
-    assert(gainPred.kalshi_cross_venue.executable_net_edge_bps > 900);
-    assert.equal(gainPred.kalshi_cross_venue.executable_arbitrage_detected, true);
+    assert.equal(gainPred.kalshi_cross_venue.comparison_status, 'INDICATIVE');
+    assert.notEqual(gainPred.verdict, 'ARB_SIGNAL');
+    assert.equal(gainPred.kalshi_cross_venue.executable_net_edge_bps, null);
+    assert.equal(gainPred.kalshi_cross_venue.indicative_gross_spread_bps, 1200);
+    assert(gainPred.kalshi_cross_venue.indicative_net_edge_bps > 900);
+    assert.equal(gainPred.kalshi_cross_venue.executable_arbitrage_detected, false);
     assert.equal(gainPred.kalshi_cross_venue.resolution_rules_verified, false);
 
     // 1C. R5-1: null Kalshi ask must NEVER coerce to $0.00 (+4900 bps), and $1.30 thin bid depth must NEVER trigger ARB_SIGNAL
     clearKalshiCache();
     globalThis.fetch = async (raw) => {
       const u = new URL(raw.url || raw);
-      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '3', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
-      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE3', title, yes_ask_dollars: null, yes_ask: null, yes_bid_dollars: '0.48' }] }] });
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '3', question: title, liquidity: 50000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["yes","no"]', outcomePrices: '[0.50,0.50]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ close_time: '2099-12-31T00:00:00Z', ticker: 'FIXTURE3', title, yes_ask_dollars: null, yes_ask: null, yes_bid_dollars: '0.48' }] }] });
       if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
       if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.51', size: '5000' }], bids: [{ price: '0.49', size: '5000' }] });
       throw new Error(`Unexpected fixture ${u}`);
     };
     const nullAskPred = await enginePredictionEdge({});
     assert.equal(nullAskPred.kalshi_cross_venue.yes_ask, null);
-    assert.equal(nullAskPred.kalshi_cross_venue.executable_gross_spread_bps, -300);
+    assert.equal(nullAskPred.kalshi_cross_venue.comparison_status, 'INVALID_OR_ONE_SIDED_BOOK');
+    assert.equal(nullAskPred.kalshi_cross_venue.indicative_gross_spread_bps, null);
+    assert.equal(nullAskPred.kalshi_cross_venue.executable_gross_spread_bps, null);
     assert.notEqual(nullAskPred.verdict, 'ARB_SIGNAL');
 
     clearKalshiCache();
     globalThis.fetch = async (raw) => {
       const u = new URL(raw.url || raw);
-      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '4', question: title, liquidity: 50000, clobTokenIds: '["yes","no"]', outcomePrices: '[0.66,0.34]' }]);
-      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ ticker: 'FIXTURE4', title, yes_ask_dollars: '0.55', yes_bid_dollars: '0.53' }] }] });
+      if (u.hostname.includes('gamma-api')) return Response.json([{ id: '4', question: title, liquidity: 50000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["yes","no"]', outcomePrices: '[0.66,0.34]' }]);
+      if (u.hostname.includes('kalshi')) return Response.json({ events: [{ title, markets: [{ close_time: '2099-12-31T00:00:00Z', ticker: 'FIXTURE4', title, yes_ask_dollars: '0.55', yes_bid_dollars: '0.53' }] }] });
       if (u.pathname === '/fee-rate') return Response.json({ base_fee: 0 });
       if (u.pathname === '/book') return Response.json({ asks: [{ price: '0.67', size: '5000' }], bids: [{ price: '0.65', size: '2' }] });
       throw new Error(`Unexpected fixture ${u}`);
@@ -485,8 +543,8 @@ test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filt
       const u = new URL(raw.url || raw);
       if (u.hostname.includes('gamma-api')) {
         return Response.json([
-          { id: '10', question: 'Limoges: Jenny Lim vs Lucrezia Stefanini', slug: 'wta-limoges-main-final', liquidity: 90000, clobTokenIds: '["y1","n1"]', outcomePrices: '[0.5,0.5]' },
-          { id: '11', question: 'Will OpenAI release GPT-6 before July 2027?', slug: 'openai-gpt-6', liquidity: 80000, clobTokenIds: '["y2","n2"]', outcomePrices: '[0.4,0.6]' },
+          { id: '10', question: 'Limoges: Jenny Lim vs Lucrezia Stefanini', slug: 'wta-limoges-main-final', liquidity: 90000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["y1","n1"]', outcomePrices: '[0.5,0.5]' },
+          { id: '11', question: 'Will OpenAI release GPT-6 before July 2027?', slug: 'openai-gpt-6', liquidity: 80000, outcomes: '["Yes","No"]', endDate: '2099-12-31T00:00:00Z', clobTokenIds: '["y2","n2"]', outcomePrices: '[0.4,0.6]' },
         ]);
       }
       if (u.hostname.includes('kalshi')) return Response.json({ events: [] });

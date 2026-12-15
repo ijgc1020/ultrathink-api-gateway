@@ -1,5 +1,6 @@
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
+import { FeedUnavailable } from './engines_core.js';
 import { clampInt, fetchJson, fetchText, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
 
 const TW_INDUSTRY_MAP = {
@@ -18,36 +19,58 @@ const TW_SYMBOL_EN = {
 
 const SEC301_RE = /9903\.88|9903\.9|section 301/i;
 const asArray = (v) => (Array.isArray(v) ? v : v ? [v] : []);
-const toNum = (v) => { const n = Number(String(v ?? '').replace(/,/g, '').trim()); return Number.isFinite(n) ? n : 0; };
-const rocYmToIso = (s) => { const str = String(s || '').trim(); return str.length < 4 ? str : `${Number(str.slice(0, -2)) + 1911}-${str.slice(-2)}`; };
+function sourceNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string' || !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value.trim())) return null;
+  return parseOptionalNumber(value.replaceAll(',', ''));
+}
+
+const percent = value => sourceNumber(value) == null ? null : round(sourceNumber(value));
+
+function feedError(source, status) {
+  return Object.assign(new FeedUnavailable(source, status || 503), { statusCode: 503 });
+}
+
+function inputError(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+// These feeds request the first page only. A positive count with no rows is inconsistent.
+function validPage(rows, total) {
+  return Array.isArray(rows) && Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0);
+}
 
 /** 11. Taiwan TWSE Monthly Revenue (edge-cached 1h). */
 export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyPct = null, limit = 25 }) {
   const safeLimit = clampInt(limit, 25, 1, 100);
   const safeMinYoy = parseOptionalNumber(minYoyPct);
   const r = await fetchJson('https://openapi.twse.com.tw/v1/opendata/t187ap05_L', { timeoutMs: 12000, maxBytes: 2_500_000, cfCacheTtl: 3600 });
-  if (!r.ok || !Array.isArray(r.data)) return [];
+  if (!completeJson(r) || !Array.isArray(r.data) || !r.data.length) throw feedError('TWSE', r.status);
   const symSet = new Set(toStringArray(symbols, []));
   const indLow = String(industry || '').toLowerCase().trim();
   const rows = [];
   for (const item of r.data) {
-    const code = String(item['公司代號'] || '').trim();
+    const code = item?.['公司代號'];
+    const period = item?.['資料年月'];
+    const revenue = sourceNumber(item?.['營業收入-當月營收']);
+    if (!completeRecord(item) || !hasText(code) || !hasText(item['公司名稱']) || !hasText(period)
+      || !/^\d{3}(?:0[1-9]|1[0-2])$/.test(period) || revenue == null) throw feedError('TWSE', r.status);
     if (symSet.size && !symSet.has(code)) continue;
     const rawInd = String(item['產業別'] || '').trim();
     const indEn = TW_INDUSTRY_MAP[rawInd] || rawInd;
     if (indLow && !indEn.toLowerCase().includes(indLow) && !rawInd.includes(industry)) continue;
-    const yoy = toNum(item['營業收入-去年同月增減(%)']);
-    if (safeMinYoy !== null && yoy < safeMinYoy) continue;
+    const yoy = sourceNumber(item['營業收入-去年同月增減(%)']);
+    if (safeMinYoy !== null && (yoy == null || yoy < safeMinYoy)) continue;
     rows.push({
       ticker: `${code}.TW`, company_code: code, company_name_zh: item['公司名稱'] || '',
       company_name_en: TW_SYMBOL_EN[code] || item['公司名稱'] || '', industry_en: indEn, industry_zh: rawInd,
-      period_iso: rocYmToIso(item['資料年月']),
-      monthly_revenue_twd_thousands: toNum(item['營業收入-當月營收']),
-      prior_month_twd_thousands: toNum(item['營業收入-上月營收']),
-      prior_year_month_twd_thousands: toNum(item['營業收入-去年當月營收']),
-      mom_change_pct: round(toNum(item['營業收入-上月比較增減(%)'])), yoy_change_pct: round(yoy),
-      ytd_revenue_twd_thousands: toNum(item['累計營業收入-當月累計營收']),
-      ytd_change_pct: round(toNum(item['累計營業收入-前期比較增減(%)'])), note_zh: item['備註'] || '',
+      period_iso: `${Number(period.slice(0, 3)) + 1911}-${period.slice(3)}`,
+      monthly_revenue_twd_thousands: revenue,
+      prior_month_twd_thousands: sourceNumber(item['營業收入-上月營收']),
+      prior_year_month_twd_thousands: sourceNumber(item['營業收入-去年當月營收']),
+      mom_change_pct: percent(item['營業收入-上月比較增減(%)']), yoy_change_pct: percent(yoy),
+      ytd_revenue_twd_thousands: sourceNumber(item['累計營業收入-當月累計營收']),
+      ytd_change_pct: percent(item['累計營業收入-前期比較增減(%)']), note_zh: item['備註'] || '',
     });
   }
   rows.sort((a, b) => b.monthly_revenue_twd_thousands - a.monthly_revenue_twd_thousands);
@@ -56,7 +79,9 @@ export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyP
 
 export class TariffSourceUnavailable extends Error {
   constructor(status, source = 'USITC') {
-    super(source + ' tariff data unavailable. Please retry later.');
+    super(source + ' tariff data unavailable. Retry later or check the official tariff service.');
+    this.statusCode = 503;
+    this.officialUrl = source === 'HMRC' ? 'https://www.trade-tariff.service.gov.uk/' : 'https://hts.usitc.gov/';
     this.source = source;
     this.status = status;
   }
@@ -64,7 +89,7 @@ export class TariffSourceUnavailable extends Error {
 
 export class KybSourceUnavailable extends Error {
   constructor(status, source = 'KYB_REGISTRY') {
-    super(`${source} lookup unavailable (HTTP ${status || 'error'})`);
+    super(status === 200 ? `${source} returned incomplete or inconsistent data.` : `${source} lookup unavailable (HTTP ${status || 'error'})`);
     this.name = 'KybSourceUnavailable';
     this.source = source;
     this.status = status || 503;
@@ -80,24 +105,35 @@ const USITC_HEADERS = {
 /** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
 export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
-  const cc = String(country || 'US').toUpperCase();
+  const cc = String(country || 'US').trim().toUpperCase();
+  if (!['US', 'UK', 'GB'].includes(cc)) {
+    const error = new Error('Select the US or UK tariff schedule.');
+    error.statusCode = 400;
+    throw error;
+  }
   if (cc === 'UK' || cc === 'GB') {
     const r = await fetchJson(`https://www.trade-tariff.service.gov.uk/api/v2/search?q=${encodeURIComponent(keyword)}`, { cfCacheTtl: 3600 });
     const attrs = r.data?.data?.attributes;
-    if (!r.ok || !attrs || typeof attrs !== 'object' || Array.isArray(attrs)) {
+    if (!completeJson(r) || !completeRecord(attrs)) {
       throw new TariffSourceUnavailable(r.status, 'HMRC');
     }
-    const results = (attrs.goods_nomenclature_match?.commodities || []).slice(0, safeLimit).map((c) => ({
+    if (attrs.type === 'exact_match' && attrs.entry?.id && attrs.entry?.endpoint) {
+      return [{ jurisdiction: 'UK_HMRC', code: attrs.entry.id, endpoint: attrs.entry.endpoint, match_type: attrs.type, keyword }];
+    }
+    const items = attrs.goods_nomenclature_match?.commodities;
+    if (!Array.isArray(items) || items.some(c => !c?._source?.goods_nomenclature_item_id)) {
+      throw new TariffSourceUnavailable(r.status, 'HMRC');
+    }
+    return items.slice(0, safeLimit).map((c) => ({
       jurisdiction: 'UK_HMRC', hts_code: c._source?.goods_nomenclature_item_id || '',
       description: c._source?.description || '', declarable: Boolean(c._source?.declarable),
     }));
-    return results.length ? results : attrs.entry ? [{ jurisdiction: 'UK_HMRC', code: attrs.entry.id, endpoint: attrs.entry.endpoint, match_type: attrs.type, keyword }] : [];
   }
   // Cache only successful gateway responses. An upstream denial must never
   // become a successful empty search or a zero-rate duty calculation.
   const r = await fetchJson(`https://hts.usitc.gov/reststop/search?keyword=${encodeURIComponent(keyword)}`, { headers: USITC_HEADERS });
-  if (!r.ok || !Array.isArray(r.data) || r.data.some(row =>
-    !row || (typeof row.htsno !== 'string' && typeof row.description !== 'string'))) {
+  if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(row =>
+    !completeRecord(row) || (typeof row.htsno !== 'string' && typeof row.description !== 'string'))) {
     throw new TariffSourceUnavailable(r.status);
   }
   return r.data.slice(0, safeLimit).map((row) => {
@@ -116,7 +152,8 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
   const safeLimit = clampInt(limit, 15, 1, 50);
   const since = new Date(Date.now() - clampInt(daysBack, 14, 1, 90) * 86_400_000).toISOString().slice(0, 10).replace(/-/g, '');
   const clauses = [`publication-date >= ${since}`];
-  const validCountries = toStringArray(countries, []).map((c) => sanitizeToken(c, '', 3).toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c));
+  const validCountries = toStringArray(countries).map(c => c.toUpperCase());
+  if (validCountries.some(c => !/^[A-Z]{3}$/.test(c))) throw inputError('Use three-letter country codes such as DEU or FRA.');
   if (validCountries.length) clauses.push(`buyer-country IN (${validCountries.join(' ')})`);
   const cleanKw = sanitizeOdsql(keyword);
   if (cleanKw) clauses.push(`FT~"${cleanKw}"`);
@@ -128,13 +165,20 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
       page: 1, limit: safeLimit,
     },
   });
+  const payload = r.data;
+  if (!completeJson(r) || payload.timedOut !== false || !validPage(payload.notices, payload.totalNoticeCount)) {
+    throw feedError('EU_TED', r.status);
+  }
   const pickText = (obj) => {
     if (!obj) return '';
     if (typeof obj === 'string') return obj;
     const p = Array.isArray(obj) ? obj[0] : (obj.eng || obj.deu || obj.fra || obj.spa || Object.values(obj)[0]);
-    return Array.isArray(p) ? String(p[0] || '') : String(p || '');
+    const value = Array.isArray(p) ? p[0] : p;
+    return hasText(value) ? value : '';
   };
-  return (r.data?.notices || []).map((n) => ({
+  if (payload.notices.some(n => !completeRecord(n) || !hasText(n['publication-number']) ||
+    !hasText(n['publication-date']) || !pickText(n['notice-title']))) throw feedError('EU_TED', r.status);
+  return payload.notices.slice(0, safeLimit).map((n) => ({
     publication_number: n['publication-number'] || '', publication_date: n['publication-date'] || '',
     deadline_date: pickText(n['deadline-receipt-tender-date-lot']), buyer_country: pickText(n['buyer-country']),
     buyer_name: pickText(n['buyer-name']), title: pickText(n['notice-title']),
@@ -143,121 +187,230 @@ export async function engineEuTedTenders({ countries = [], keyword = '', daysBac
   }));
 }
 
-/** 14. Pan-EU + LATAM + Global KYB Registry & Live EU VIES VAT Validator. */
-const mapGleifRows = (data) => (data?.data || []).map((rec) => {
-  const e = rec.attributes?.entity || {};
-  return {
-    registry: 'GLEIF_GLOBAL_LEI',
-    lei: rec.id,
-    legal_name: e.legalName?.name || '',
-    jurisdiction: e.jurisdiction || '',
-    status: e.status || '',
-    city: e.headquartersAddress?.city || '',
-    country: e.headquartersAddress?.country || e.legalAddress?.country || '',
-    registration_status: rec.attributes?.registration?.status || '',
-  };
-});
+/** 14. Registry search and EU VAT checks. Validation failures are distinct from no match. */
+export class KybInvalidInput extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'KybInvalidInput';
+    this.statusCode = 400;
+  }
+}
+
+const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
+const rowObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+
+function requirePayload(ok, source) {
+  if (!ok) throw new KybSourceUnavailable(200, source + '_INVALID_RESPONSE');
+}
+
+// A 206 payload, explicit partial flag or error object is never complete evidence.
+export function completeRecord(value) {
+  return rowObject(value) && !value.error && !value.partial && !value.incomplete && !value.truncated
+    && value.success !== false && value.ok !== false && value.complete !== false
+    && (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0));
+}
+
+export function completeJson(response) {
+  return response?.ok && response.status === 200 && (Array.isArray(response.data) || completeRecord(response.data));
+}
+
+function validResultSet(payload, total) {
+  if (!completeRecord(payload) || !Array.isArray(payload.results)) return false;
+  return total == null || (Number.isInteger(total) && total >= payload.results.length
+    && (total === 0 || payload.results.length > 0));
+}
+
+function requireId(query, digits, message) {
+  const value = query.replace(/[ .\/-]/g, '');
+  if (!/^\d+$/.test(value) || value.length !== digits || /^0+$/.test(value)) throw new KybInvalidInput(message);
+  return value;
+}
+
+function normalizeSiren(value) {
+  if (typeof value !== 'string' && !Number.isSafeInteger(value)) return '';
+  const id = String(value).trim().replace(/\s/g, '');
+  return /^\d{9}$/.test(id) && id !== '000000000' ? id : '';
+}
+
+const FR_REGISTER_AUTHORITIES = new Set(['RA000189', 'RA000192']); // SIRENE and RCS
+function mapGleifRows(data) {
+  requirePayload(completeRecord(data) && Array.isArray(data.data), 'GLEIF_GLOBAL_LEI');
+  if (data.meta?.pagination?.total != null) {
+    requirePayload(validPage(data.data, data.meta.pagination.total), 'GLEIF_GLOBAL_LEI');
+  }
+  return data.data.map((rec) => {
+    const e = rec?.attributes?.entity;
+    requirePayload(completeRecord(rec) && completeRecord(e) && hasText(rec.id) && hasText(e?.legalName?.name), 'GLEIF_GLOBAL_LEI');
+    const authority = e.registeredAt?.id || '';
+    const country = e.legalAddress?.country || e.headquartersAddress?.country || '';
+    const french = country === 'FR' && (!e.jurisdiction || e.jurisdiction === 'FR');
+    const siren = french && FR_REGISTER_AUTHORITIES.has(authority) ? normalizeSiren(e.registeredAs) : '';
+    return {
+      registry: 'GLEIF_GLOBAL_LEI', lei: rec.id, legal_name: e.legalName.name,
+      jurisdiction: e.jurisdiction || '', status: e.status || '', city: e.headquartersAddress?.city || '',
+      country, registration_status: rec.attributes.registration?.status || '',
+      registration_authority: authority, registered_as: e.registeredAs || '', siren,
+    };
+  });
+}
 
 const KYB_HANDLERS = {
   PL: async (query) => {
-    const nip = query.replace(/\D/g, '');
-    if (nip.length !== 10) return [{ registry: 'PL_BIALA_LISTA', error: 'Provide a 10-digit Polish NIP' }];
+    const nip = requireId(query, 10, 'Provide a 10-digit Polish NIP.');
     const r = await fetchJson(`https://wl-api.mf.gov.pl/api/search/nip/${nip}?date=${new Date().toISOString().slice(0, 10)}`, { cfCacheTtl: 600 });
-    if (!r.ok) {
-      if (r.status === 404) return [];
+    if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'PL_BIALA_LISTA');
     }
     const s = r.data?.result?.subject;
-    return s ? [{ registry: 'PL_BIALA_LISTA_VAT_IBAN', nip: s.nip, legal_name: s.name || '', vat_status: s.statusVat || '', regon: s.regon || '', krs: s.krs || '', address: s.workingAddress || s.residenceAddress || '', verified_bank_ibans: s.accountNumbers || [], request_id: r.data?.result?.requestId || '' }] : [];
+    requirePayload(completeRecord(r.data?.result), 'PL_BIALA_LISTA');
+    if (s === null) return [];
+    requirePayload(completeRecord(s) && hasText(s.name) && s.nip === nip, 'PL_BIALA_LISTA');
+    return [{ registry: 'PL_BIALA_LISTA_VAT_IBAN', nip, legal_name: s.name, vat_status: s.statusVat || '', regon: s.regon || '', krs: s.krs || '', address: s.workingAddress || s.residenceAddress || '', verified_bank_ibans: s.accountNumbers || [], request_id: r.data.result.requestId || '' }];
   },
   CZ: async (query) => {
-    const ico = query.replace(/\D/g, '');
-    if (ico.length !== 8) return [{ registry: 'CZ_ARES', error: 'Provide an 8-digit Czech ICO' }];
+    const ico = requireId(query, 8, 'Provide an 8-digit Czech ICO.');
     const r = await fetchJson(`https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/${ico}`, { cfCacheTtl: 600 });
-    if (!r.ok) {
-      if (r.status === 404) return [];
+    if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'CZ_ARES');
     }
     const d = r.data;
-    return d ? [{ registry: 'CZ_ARES', ico: d.ico || ico, dic_vat: d.dic || '', legal_name: d.obchodniJmeno || '', created_date: d.datumVzniku || '', address: d.sidlo?.textovaAdresa || '', nace_codes: (d.czNace || []).slice(0, 8) }] : [];
+    requirePayload(hasText(d?.obchodniJmeno) && d.ico === ico, 'CZ_ARES');
+    return [{ registry: 'CZ_ARES', ico, dic_vat: d.dic || '', legal_name: d.obchodniJmeno, created_date: d.datumVzniku || '', address: d.sidlo?.textovaAdresa || '', nace_codes: Array.isArray(d.czNace) ? d.czNace.slice(0, 8) : [] }];
   },
   NO: async (query, lim) => {
     const r = await fetchJson(`https://data.brreg.no/enhetsregisteret/api/enheter?navn=${encodeURIComponent(query)}&size=${Math.min(15, lim)}`, { cfCacheTtl: 600 });
-    if (!r.ok) throw new KybSourceUnavailable(r.status, 'NO_BRREG');
-    return (r.data?._embedded?.enheter || []).map((e) => ({ registry: 'NO_BRREG', org_number: e.organisasjonsnummer || '', legal_name: e.navn || '', org_form: e.organisasjonsform?.beskrivelse || '', employees: e.antallAnsatte || 0, registered_vat: Boolean(e.registrertIMvaregisteret), bankrupt: Boolean(e.konkurs), city: e.forretningsadresse?.poststed || '' }));
+    if (!completeJson(r)) throw new KybSourceUnavailable(r.status, 'NO_BRREG');
+    const rows = r.data?._embedded?.enheter;
+    requirePayload(!r.data?._embedded || completeRecord(r.data._embedded), 'NO_BRREG');
+    if (rows == null && r.data?.page?.totalElements === 0) return [];
+    requirePayload((r.data?.page?.totalElements == null || validPage(rows, r.data.page.totalElements))
+      && Array.isArray(rows) && rows.every(e => completeRecord(e) && hasText(e.navn) && hasText(e.organisasjonsnummer) && /^\d{9}$/.test(e.organisasjonsnummer)), 'NO_BRREG');
+    return rows.map((e) => ({ registry: 'NO_BRREG', org_number: e.organisasjonsnummer, legal_name: e.navn, org_form: e.organisasjonsform?.beskrivelse || '', employees: e.antallAnsatte || 0, registered_vat: Boolean(e.registrertIMvaregisteret), bankrupt: Boolean(e.konkurs), city: e.forretningsadresse?.poststed || '' }));
   },
   BR: async (query) => {
-    const cnpj = query.replace(/\D/g, '');
-    if (cnpj.length !== 14) return [{ registry: 'BR_CNPJ', error: 'Provide a 14-digit Brazilian CNPJ' }];
+    const cnpj = requireId(query, 14, 'Provide a 14-digit Brazilian CNPJ.');
     const r = await fetchJson(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { cfCacheTtl: 600 });
-    if (!r.ok) {
-      if (r.status === 404) return [];
+    if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'BR_BRASILAPI_CNPJ');
     }
     const d = r.data;
-    return d ? [{ registry: 'BR_BRASILAPI_CNPJ', cnpj: d.cnpj, legal_name: d.razao_social || '', trade_name: d.nome_fantasia || '', status: d.descricao_situacao_cadastral || '', activity: d.cnae_fiscal_descricao || '', state: d.uf || '', city: d.municipio || '', share_capital_brl: d.capital_social || 0, partners: (d.qsa || []).map((p) => ({ name: p.nome_socio, role: p.qualificacao_socio })).slice(0, 10) }] : [];
+    requirePayload(hasText(d?.razao_social) && d.cnpj === cnpj, 'BR_BRASILAPI_CNPJ');
+    return [{ registry: 'BR_BRASILAPI_CNPJ', cnpj, legal_name: d.razao_social, trade_name: d.nome_fantasia || '', status: d.descricao_situacao_cadastral || '', activity: d.cnae_fiscal_descricao || '', state: d.uf || '', city: d.municipio || '', share_capital_brl: d.capital_social || 0, partners: Array.isArray(d.qsa) ? d.qsa.slice(0, 10) : [] }];
   },
   GLOBAL: async (query, lim) => {
     const r = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&page[size]=${lim}`, { cfCacheTtl: 600, headers: { accept: 'application/vnd.api+json' } });
-    if (!r.ok) throw new KybSourceUnavailable(r.status, 'GLEIF_GLOBAL_LEI');
+    if (!completeJson(r)) throw new KybSourceUnavailable(r.status, 'GLEIF_GLOBAL_LEI');
     return mapGleifRows(r.data);
   },
   FR: async (query, lim) => {
-    const qClean = String(query || '').trim();
-    const r = await fetchJson(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(qClean)}&per_page=${lim}`, { cfCacheTtl: 600, retries: 1, headers: { accept: 'application/json' } });
+    const r = await fetchJson(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(query)}&per_page=${lim}`, { cfCacheTtl: 600, retries: 1, headers: { accept: 'application/json' } });
     if (r.ok && Array.isArray(r.data?.results)) {
-      return r.data.results.map((c) => ({ registry: 'FR_INSEE_DINUM', siren: c.siren || '', legal_name: c.nom_complet || c.nom_raison_sociale || '', naf_code: c.activite_principale || '', category: c.categorie_entreprise || '', created_date: c.date_creation || '', open_establishments: c.nombre_etablissements_ouverts || 0, city: c.siege?.libelle_commune || '', postal_code: c.siege?.code_postal || '', directors: (c.dirigeants || []).map((d) => `${d.prenoms || ''} ${d.nom || d.denomination || ''}`.trim()).slice(0, 6) }));
+      requirePayload(completeJson(r) && validResultSet(r.data, r.data.total_results), 'FR_INSEE_DINUM');
+      return r.data.results.map((c) => {
+        const siren = normalizeSiren(c?.siren);
+        const name = c?.nom_complet || c?.nom_raison_sociale;
+        requirePayload(completeRecord(c) && siren && hasText(name), 'FR_INSEE_DINUM');
+        return {
+          registry: 'FR_INSEE_DINUM', siren, legal_name: name, status: c.etat_administratif || '',
+          naf_code: c.activite_principale || '', category: c.categorie_entreprise || '', created_date: c.date_creation || '',
+          open_establishments: c.nombre_etablissements_ouverts || 0, city: c.siege?.libelle_commune || '', postal_code: c.siege?.code_postal || '',
+          directors: Array.isArray(c.dirigeants) ? c.dirigeants.filter(rowObject).map((d) => `${d.prenoms || ''} ${d.nom || d.denomination || ''}`.trim()).slice(0, 6) : [],
+        };
+      });
     }
-    // Primary FR INSEE failed (e.g. 429/503 on shared egress IP) — fall back to GLEIF FR before failing closed with 503
-    const fb = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(qClean)}&filter[entity.legalAddress.country]=FR&page[size]=${lim}`, { cfCacheTtl: 600, retries: 0, headers: { accept: 'application/vnd.api+json' } });
-    if (fb.ok && Array.isArray(fb.data?.data)) {
-      return mapGleifRows(fb.data);
-    }
+    // An LEI search covers a subset of French companies. Empty fallback results cannot prove absence.
+    const fb = await fetchJson(`https://api.gleif.org/api/v1/lei-records?filter[entity.legalName]=${encodeURIComponent(query)}&filter[entity.legalAddress.country]=FR&page[size]=${lim}`, { cfCacheTtl: 600, retries: 0, headers: { accept: 'application/vnd.api+json' } });
+    if (completeJson(fb) && Array.isArray(fb.data?.data) && fb.data.data.length) return mapGleifRows(fb.data);
     throw new KybSourceUnavailable(r.status || fb.status || 503, 'FR_INSEE_DINUM');
   },
 };
 
-export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatCountry = '', vatNumber = '', limit = 10 }) {
-  const safeLimit = clampInt(limit, 10, 1, 20);
-  if (vatCountry && vatNumber) {
-    const vcc = sanitizeToken(vatCountry, '', 2).toUpperCase();
-    let cleanVat = vatNumber.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    if (vcc && cleanVat.startsWith(vcc)) cleanVat = cleanVat.slice(vcc.length);
-    const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', { method: 'POST', jsonBody: { countryCode: vcc, vatNumber: cleanVat } });
-    if (!r.ok || !r.data) throw new KybSourceUnavailable(r.status || 503, 'EU_VIES_VAT');
-    return [{ registry: 'EU_VIES_VAT', ...r.data }];
+const VIES_COUNTRIES = new Set('AT BE BG CY CZ DE DK EE EL ES FI FR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK XI'.split(' '));
+const vatCode = value => value === 'GR' ? 'EL' : value;
+
+export function normalizeVat({ country = '', vatCountry = '', vatNumber = '' }) {
+  const explicit = vatCode(String(vatCountry || '').trim().toUpperCase());
+  let number = String(vatNumber || '').trim().toUpperCase().replace(/[ .-]/g, '');
+  if (!explicit && !String(vatNumber || '').trim()) return null;
+  const prefix = vatCode(number.slice(0, 2));
+  const prefixed = VIES_COUNTRIES.has(prefix);
+  const cc = explicit || (prefixed ? prefix : vatCode(String(country || '').trim().toUpperCase()));
+  if (!VIES_COUNTRIES.has(cc) || (prefixed && cc !== prefix)) throw new KybInvalidInput('Provide a matching VIES vat_country and vat_number.');
+  if (prefixed) number = number.slice(2);
+  if (!/^[A-Z0-9]{2,12}$/.test(number) || !/\d/.test(number) || /^0+$/.test(number) || (cc === 'DE' && !/^\d{9}$/.test(number))) {
+    throw new KybInvalidInput('Provide a valid VAT number for the issuing country.');
   }
-  const cc = String(country || 'FR').toUpperCase();
-  const fn = KYB_HANDLERS[cc === 'LEI' ? 'GLOBAL' : cc] || KYB_HANDLERS.FR;
-  return fn(String(query || ''), safeLimit);
+  return { countryCode: cc, vatNumber: number };
 }
 
-/** 15. France BODACC Real-Time Corporate Insolvency, M&A & Deregistration Events. */
-export async function engineFranceBodacc({ query = '', family = '', department = '', limit = 15 }) {
+async function lookupVat(input) {
+  const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', { method: 'POST', jsonBody: input });
+  if (!completeJson(r)) throw new KybSourceUnavailable(r.status, 'EU_VIES_VAT');
+  const d = r.data;
+  const valid = d?.valid ?? d?.isValid;
+  const errors = d?.errorWrappers;
+  requirePayload(typeof valid === 'boolean' && (d.valid == null || d.isValid == null || d.valid === d.isValid)
+    && !d.error && (!errors || (Array.isArray(errors) && !errors.length))
+    && (!d.userError || d.userError === (valid ? 'VALID' : 'INVALID'))
+    && (!d.countryCode || d.countryCode === input.countryCode)
+    && (!d.vatNumber || (hasText(d.vatNumber) && d.vatNumber.toUpperCase() === input.vatNumber)), 'EU_VIES_VAT');
+  return [{ ...d, registry: 'EU_VIES_VAT', valid }];
+}
+
+export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatCountry = '', vatNumber = '', limit = 10 }) {
+  const vat = normalizeVat({ country, vatCountry, vatNumber });
+  if (vat) return lookupVat(vat);
+  const cc = String(country || 'FR').trim().toUpperCase();
+  const fn = KYB_HANDLERS[cc === 'LEI' ? 'GLOBAL' : cc];
+  if (!fn) throw new KybInvalidInput('Choose FR, PL, CZ, NO, BR or GLOBAL (GLEIF), or use a VIES VAT number.');
+  const name = String(query || '').trim();
+  if (!name) throw new KybInvalidInput('Provide a company name or registration number.');
+  return fn(name, clampInt(limit, 10, 1, 20));
+}
+
+/** France BODACC. Company dossiers query exact registration IDs, never the first page of a name search. */
+export async function engineFranceBodacc({ query = '', family = '', department = '', limit = 15, sirens = null }) {
   const parts = [`limit=${clampInt(limit, 15, 1, 50)}`, 'order_by=dateparution%20desc'];
+  const ids = sirens === null ? null : [...new Set(sirens.map(normalizeSiren))];
+  if (ids && (!ids.length || ids.length > 8 || ids.includes(''))) throw new KybInvalidInput('Provide 1 to 8 French SIRENs.');
   const where = [
     sanitizeOdsql(family) && `familleavis="${sanitizeOdsql(family)}"`,
     sanitizeOdsql(department) && `numerodepartement="${sanitizeOdsql(department)}"`,
-    sanitizeOdsql(query) && `search(commercant,"${sanitizeOdsql(query)}")`,
+    ids ? '(' + ids.map(id => `registre="${id}"`).join(' OR ') + ')'
+      : sanitizeOdsql(query) && `search(commercant,"${sanitizeOdsql(query)}")`,
   ].filter(Boolean);
   if (where.length) parts.push(`where=${encodeURIComponent(where.join(' AND '))}`);
   const r = await fetchJson(`https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records?${parts.join('&')}`, { cfCacheTtl: 300 });
-  if (!r.ok || !Array.isArray(r.data?.results)) {
-    throw new KybSourceUnavailable(r.status || 503, 'FR_BODACC');
-  }
-  return r.data.results.map((rec) => ({
-    id: rec.id || '', published_date: rec.dateparution || '', family_code: rec.familleavis || '', family_label: rec.familleavis_lib || '',
-    notice_type: rec.typeavis_lib || '', company_name: rec.commercant || '', city: rec.ville || '', department: rec.departement_nom_officiel || '',
-    court: rec.tribunal || '', siren: Array.isArray(rec.registre) ? rec.registre[0] || '' : String(rec.registre || ''), official_url: rec.url_complete || '',
-  }));
+  if (!completeJson(r) || !Array.isArray(r.data?.results)) throw new KybSourceUnavailable(r.status, 'FR_BODACC');
+  const results = r.data.results;
+  requirePayload(validResultSet(r.data, r.data.total_count)
+    && (!ids || r.data.total_count == null || r.data.total_count === results.length), 'FR_BODACC');
+  return results.map((rec) => {
+    requirePayload(completeRecord(rec), 'FR_BODACC');
+    const numbers = asArray(rec.registre).map(normalizeSiren).filter(Boolean);
+    const siren = ids ? numbers.find(n => ids.includes(n)) : numbers[0];
+    if (ids) requirePayload(siren && (!rec.familleavis || rec.familleavis === family), 'FR_BODACC');
+    return {
+      id: rec.id || '', published_date: rec.dateparution || '', family_code: rec.familleavis || '', family_label: rec.familleavis_lib || '',
+      notice_type: rec.typeavis_lib || '', company_name: rec.commercant || '', city: rec.ville || '', department: rec.departement_nom_officiel || '',
+      court: rec.tribunal || '', siren: siren || '', official_url: rec.url_complete || '',
+    };
+  });
 }
+
 
 /** 16. Spain BOE Gazette — parallel 2-day probe + edge cache. */
 export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 }) {
   const safeLimit = clampInt(limit, 25, 1, 50);
-  const cleanReq = String(dateYmd || '').replace(/\D/g, '');
+  const dateText = String(dateYmd || '').trim();
   const dates = [];
-  if (cleanReq.length === 8) dates.push(cleanReq);
+  if (dateText) {
+    const compact = dateText.replaceAll('-', '');
+    const parsed = new Date(compact.slice(0, 4) + '-' + compact.slice(4, 6) + '-' + compact.slice(6));
+    if (!/^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(dateText) || !Number.isFinite(+parsed)
+      || parsed.toISOString().slice(0, 10).replaceAll('-', '') !== compact) throw inputError('Use a calendar date in YYYYMMDD or YYYY-MM-DD format.');
+    dates.push(compact);
+  }
   else {
     const now = Date.now();
     for (let step = 0; step < 5; step++) {
@@ -266,31 +419,50 @@ export async function engineSpainBoe({ dateYmd = '', keyword = '', limit = 25 })
     }
   }
   const kwLow = String(keyword || '').toLowerCase().trim();
-  const extractBoe = (ymd, data) => {
+  async function readIssue(ymd) {
+    const response = await fetchJson(`https://www.boe.es/datosabiertos/api/boe/sumario/${ymd}`, { cfCacheTtl: 3600 });
+    return { ymd, response };
+  }
+  let checked = false;
+  // The newest issue may not yet be published. Only a 404 permits an automatic date fallback.
+  const first = await Promise.all(dates.slice(0, 2).map(readIssue));
+  for (let i = 0; i < dates.length; i++) {
+    const { ymd, response: r } = first[i] || await readIssue(dates[i]);
+    if (r.status === 404 && !dateText) continue;
+    const summary = r.data?.data?.sumario;
+    if (!completeJson(r) || String(r.data.status?.code) !== '200' || !completeRecord(summary)
+      || summary.metadatos?.fecha_publicacion !== ymd) throw feedError('ES_BOE', r.status);
     const out = [];
-    for (const diario of asArray(data?.data?.sumario?.diario)) {
-      for (const sec of asArray(diario?.seccion)) {
-        for (const dep of asArray(sec?.departamento)) {
-          for (const ep of asArray(dep?.epigrafe)) {
-            for (const it of asArray(ep?.item)) {
-              const title = String(it?.titulo || '');
-              if (kwLow && !title.toLowerCase().includes(kwLow) && !String(dep?.nombre || '').toLowerCase().includes(kwLow)) continue;
-              out.push({ date: ymd, boe_id: it?.identificador || '', section: sec?.nombre || '', department: dep?.nombre || '', title, html_url: it?.url_html || '', pdf_url: it?.url_pdf?.texto || '' });
-              if (out.length >= safeLimit) return out;
-            }
+    let itemCount = 0;
+    for (const diario of asArray(summary.diario)) {
+      if (!completeRecord(diario)) throw feedError('ES_BOE', r.status);
+      for (const sec of asArray(diario.seccion)) {
+        if (!completeRecord(sec)) throw feedError('ES_BOE', r.status);
+        for (const dep of asArray(sec.departamento)) {
+          if (!completeRecord(dep)) throw feedError('ES_BOE', r.status);
+          // BOE reports some entries directly under departments and others under epigraphs.
+          const items = asArray(dep.item).slice();
+          for (const ep of asArray(dep.epigrafe)) {
+            if (!completeRecord(ep)) throw feedError('ES_BOE', r.status);
+            items.push(...asArray(ep.item));
+          }
+          for (const it of items) {
+            if (!completeRecord(it) || !hasText(it.titulo) || !hasText(it.identificador)) throw feedError('ES_BOE', r.status);
+            itemCount++;
+            const title = it.titulo;
+            if (out.length >= safeLimit || (kwLow && !title.toLowerCase().includes(kwLow)
+              && !String(dep.nombre || '').toLowerCase().includes(kwLow))) continue;
+            out.push({ date: ymd, boe_id: it.identificador, section: sec.nombre || '', department: dep.nombre || '',
+              title, html_url: it.url_html || '', pdf_url: it.url_pdf?.texto || '' });
           }
         }
       }
     }
-    return out;
-  };
-  const firstTwo = await Promise.all(dates.slice(0, 2).map(async (ymd) => [ymd, await fetchJson(`https://www.boe.es/datosabiertos/api/boe/sumario/${ymd}`, { cfCacheTtl: 3600 })]));
-  for (const [ymd, r] of firstTwo) { const rows = extractBoe(ymd, r.data); if (rows.length) return rows; }
-  for (const ymd of dates.slice(2)) {
-    const r = await fetchJson(`https://www.boe.es/datosabiertos/api/boe/sumario/${ymd}`, { cfCacheTtl: 86400 });
-    const rows = extractBoe(ymd, r.data);
-    if (rows.length) return rows;
+    if (!itemCount) throw feedError('ES_BOE', r.status);
+    checked = true;
+    if (out.length) return out;
   }
+  if (!checked) throw feedError('ES_BOE', 404);
   return [];
 }
 
@@ -300,11 +472,17 @@ export async function engineChinaModelScope({ query = '', sortBy = 'GmtModified'
   const body = { PageSize: safeLimit, PageNumber: 1, SortBy: sanitizeToken(sortBy, 'GmtModified', 24) };
   if (query) body.Name = String(query).slice(0, 120);
   const r = await fetchJson('https://modelscope.cn/api/v1/dolphin/models', { method: 'PUT', jsonBody: body });
-  return (r.data?.Data?.Model?.Models || []).slice(0, safeLimit).map((m) => ({
+  const model = r.data?.Data?.Model;
+  if (!completeJson(r) || r.data.Success !== true || r.data.Code !== 200 || !completeRecord(model)
+    || !validPage(model.Models, model.TotalCount) || model.Models.some(m => !completeRecord(m)
+      || !hasText(m.Path) || !hasText(m.Name) || (m.Tasks != null && !Array.isArray(m.Tasks)))) {
+    throw feedError('MODELSCOPE', r.status);
+  }
+  return model.Models.slice(0, safeLimit).map((m) => ({
     repo_id: `${m.Path || ''}/${m.Name || ''}`, org: m.Path || '', name: m.Name || '', chinese_name: m.ChineseName || '',
-    license: m.License || '', downloads: m.Downloads || 0, stars: m.Stars || 0,
-    tasks: (m.Tasks || []).map((t) => t.Name).filter(Boolean).slice(0, 4),
-    updated_unix: m.LastUpdatedTime || m.GmtModified || 0, model_url: `https://modelscope.cn/models/${m.Path || ''}/${m.Name || ''}`,
+    license: m.License || '', downloads: sourceNumber(m.Downloads), stars: sourceNumber(m.Stars),
+    tasks: (m.Tasks || []).map((t) => t?.Name).filter(hasText).slice(0, 4),
+    updated_unix: m.LastUpdatedTime ?? m.GmtModified ?? null, model_url: `https://modelscope.cn/models/${m.Path || ''}/${m.Name || ''}`,
   }));
 }
 
@@ -314,15 +492,20 @@ export async function engineEuCtisTrials({ keyword = 'oncology', limit = 15 }) {
   const r = await fetchJson('https://euclinicaltrials.eu/ctis-public-api/search', {
     method: 'POST', jsonBody: { pagination: { page: 1, size: safeLimit }, searchCriteria: { containAll: String(keyword || '').slice(0, 120) } }, timeoutMs: 12000,
   });
-  return (r.data?.data || []).slice(0, safeLimit).map((t) => ({
+  const rows = r.data?.data;
+  if (!completeJson(r) || r.data.showWarning || !validPage(rows, r.data.pagination?.totalRecords)
+    || rows.some(t => !completeRecord(t) || !hasText(t.ctNumber) || !hasText(t.ctTitle || t.shortTitle))) {
+    throw feedError('EU_CTIS', r.status);
+  }
+  return rows.slice(0, safeLimit).map((t) => ({
     source: 'EU_CTIS', ct_number: t.ctNumber || '', title: t.ctTitle || t.shortTitle || '', sponsor: t.sponsor || '',
-    status_code: t.ctStatus ?? '', conditions: t.conditions || '', countries: t.eudraCtInfo?.memberStates || t.decisionDateOverall || '',
-    product: t.product || '', start_date: t.startDateEU || t.decisionDate || '',
+    status_code: t.ctStatus ?? '', conditions: t.conditions || '', countries: asArray(t.trialCountries ?? t.eudraCtInfo?.memberStates).filter(hasText).join(', '),
+    product: t.product || '', start_date: t.startDateEU || null, decision_date: t.decisionDateOverall || t.decisionDate || null,
     portal_url: `https://euclinicaltrials.eu/search-for-clinical-trials/?lang=en&EUCT=${encodeURIComponent(t.ctNumber || '')}`,
   }));
 }
 
-/** 19. Global Product Recall & GTIN/EAN Safety Feed — PARALLEL across FR + US + EU (~3x faster). */
+/** 19. Global Product Recall & GTIN/EAN Safety Feed — FR, US and EU with per-source coverage. */
 export async function engineGlobalProductRecalls({ query = '', gtin = '', source = 'ALL', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const src = String(source || 'ALL').toUpperCase();
@@ -340,7 +523,10 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
       if (barcode) parts.push('where=' + encodeURIComponent('search(identification_produits,"' + barcode + '")'));
       else if (cleanQ) parts.push(`where=${encodeURIComponent(`search(libelle,"${cleanQ}")`)}`);
       const r = await fetchJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records?${parts.join('&')}`, { cfCacheTtl: 600 });
-      if (!r.ok || !Array.isArray(r.data?.results)) throw new Error('FR feed unavailable');
+      if (!completeJson(r) || !Array.isArray(r.data?.results) ||
+        r.data.results.some(rec => !completeRecord(rec) || !(rec.numero_fiche || rec.identification_produits || rec.gtin))) {
+        throw new Error('FR feed unavailable');
+      }
       return r.data.results.flatMap(rec => {
         const rows = rec.identification_produits;
         const codes = [...new Set((Array.isArray(rows) ? rows : [rows || rec.gtin])
@@ -360,7 +546,13 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
       const sinceIso = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
       const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
       const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}${qParam}`, { cfCacheTtl: 600 });
-      if (!r.ok || !Array.isArray(r.data)) throw new Error('US feed unavailable');
+      // CPSC may return an error as an array element even with HTTP 200.
+      if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
+        !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
+        !Number.isFinite(Date.parse(rec.RecallDate)) || !(rec.Title || rec.Products?.[0]?.Name) ||
+        /error retrieving recalls/i.test(String(rec.Title || rec.Description || '')))) {
+        throw new Error('US feed unavailable');
+      }
       return r.data.slice(0, Math.min(15, safeLimit)).map((rec) => ({
         source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
         brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
@@ -372,9 +564,14 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
     feeds.push('EU_RASFF');
     tasks.push((async () => {
       const r = await fetchText('https://webgate.ec.europa.eu/rasff-window/backend/public/consumer/rss/all/', { timeoutMs: 7000, maxBytes: 512_000, cfCacheTtl: 600 });
-      if (!r.ok || !/<(?:rss|feed|rdf:RDF)\b/i.test(r.text)) throw new Error('EU feed unavailable');
+      if (r.status !== 200 || !/<(?:rss|rdf:RDF)\b/i.test(r.text) ||
+        !/<\/(?:rss|rdf:RDF)>/i.test(r.text)) throw new Error('EU feed unavailable');
+      const notices = parseRssItems(r.text, safeLimit * 2);
+      if ((!notices.length && /<item\b/i.test(r.text)) || notices.some(it => !it.title || !it.link)) {
+        throw new Error('EU feed unavailable');
+      }
       const qLow = String(query || '').toLowerCase();
-      return parseRssItems(r.text, safeLimit * 2)
+      return notices
         .filter((it) => !qLow || it.title.toLowerCase().includes(qLow))
         .slice(0, safeLimit)
         .map((it) => ({

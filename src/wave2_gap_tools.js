@@ -1,5 +1,6 @@
 /** Wave-2 Gap-Breaker Pure Engines: EU GPSR Safety Block (Liquid-SSTI safe), WooCommerce UCP Pack, Shopify HTS CSV Sanitizer (v3.1). */
 
+import { validateGs1Gtin } from './wave3_gap_tools.js';
 import { generateUcpManifest } from './engines_ucp.js';
 import { escHtml, parseCsvLine } from './utils.js';
 
@@ -8,31 +9,48 @@ const singleLine = (s, max = 140) => String(s ?? '').replace(/[\r\n]+/g, ' ').tr
 const csvEscape = (val) => { const raw = String(val ?? ''); const s = /^\s*[=+@-]/.test(raw) ? "'"+raw : raw; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 /** Deterministic EU GPSR Manufacturer / Responsible Person Safety Block Generator (HTML, Shopify Liquid & Markdown). */
-export function buildEuGpsrBlock({
-  productName = 'Wireless Smart Sensor', sku = 'SKU-001', gtin = '',
-  manufacturerName = 'Acme Manufacturing Inc.', manufacturerAddress = '100 Industrial Way, Austin, TX 78701, USA', manufacturerEmail = 'safety@manufacturer.example',
-  euRpName = 'EU Authorized Rep GmbH', euRpAddress = 'Friedrichstrasse 123, 10117 Berlin, Germany', euRpEmail = 'gpsr@eurep.example',
-  warnings = 'Keep away from children under 3 years. Read included user manual before use. CE marked.', ageGrade = '3+ years / General consumer use',
-}) {
-  const p = {
-    productName: singleLine(productName, 140), sku: singleLine(sku, 64), gtin: singleLine(gtin, 32).replace(/[^0-9A-Za-z-]/g, ''),
-    manufacturerName: singleLine(manufacturerName, 140), manufacturerAddress: singleLine(manufacturerAddress, 240), manufacturerEmail: singleLine(manufacturerEmail, 140),
-    euRpName: singleLine(euRpName, 140), euRpAddress: singleLine(euRpAddress, 240), euRpEmail: singleLine(euRpEmail, 140),
-    warnings: singleLine(warnings, 600), ageGrade: singleLine(ageGrade, 120),
+export function buildEuGpsrBlock(input) {
+  const data = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const limits = {
+    productName: 140, sku: 64, gtin: 32, manufacturerName: 140, manufacturerAddress: 240, manufacturerEmail: 140,
+    euRpName: 140, euRpAddress: 240, euRpEmail: 140, warnings: 600, ageGrade: 120,
   };
+  const invalid = [];
+  const p = {};
+  for (const [key, limit] of Object.entries(limits)) {
+    const value = data[key] === undefined ? '' : data[key];
+    if (typeof value !== 'string' || value.length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF]/u.test(value)) {
+      invalid.push(`${key} must contain up to ${limit} printable characters.`);
+      p[key] = '';
+    } else {
+      p[key] = singleLine(value, limit);
+    }
+  }
+  const email = value => /^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$/.test(value);
+  const validGtin = !p.gtin || validateGs1Gtin(p.gtin).valid;
   const missing = [
-    (!p.manufacturerName || !p.manufacturerAddress || !p.manufacturerEmail) && 'GPSR Art. 9(5)-(6): Manufacturer name, postal address & electronic contact required.',
-    (!p.euRpName || !p.euRpAddress || !p.euRpEmail) && 'GPSR Art. 16 & Art. 19: EU Responsible Person name, EU postal address & electronic contact required for non-EU manufacturers.',
-    !p.warnings && 'GPSR Art. 19(d): Clear safety warnings / instructions in destination EU language(s) required.',
+    ...invalid,
+    !p.productName && 'Supply the product name.',
+    !validGtin && 'Check the GTIN digits and checksum.',
+    (!p.manufacturerName || !p.manufacturerAddress || !email(p.manufacturerEmail)) &&
+      'Supply the manufacturer name, postal address and a valid email address.',
+    (!p.euRpName || !p.euRpAddress || !email(p.euRpEmail)) &&
+      'Supply the EU responsible person name, postal address and a valid email address.',
+    !p.warnings && 'Supply the applicable safety warnings or instructions.',
   ].filter(Boolean);
-
+  const result = {
+    compliant_checklist: missing.length === 0, missing_fields: missing, fields: p,
+    validation_scope: 'Supplied field checklist only. Review safety instructions and contact details before publication.',
+    recall_check_url: validGtin && p.gtin ? `https://api.eurocompliancestudio.com/v1/global-recalls?gtin=${p.gtin}` : null,
+  };
+  if (missing.length) return { ...result, snippet_html: '', snippet_shopify_liquid: '', snippet_markdown: '' };
   const safeMail = (m) => encodeURIComponent(m.replace(/[\r\n]/g, '')).replace(/%40/g, '@');
   const html = `<section class="eu-gpsr-compliance" aria-label="EU GPSR Product Safety Information" style="border:1px solid #cbd5e1;border-radius:10px;padding:16px;font-family:system-ui,sans-serif;font-size:13px;line-height:1.5">
   <h3 style="margin:0 0 8px;font-size:15px">EU Product Safety Information (Regulation (EU) 2023/988 — GPSR)</h3>
   <p style="margin:4px 0"><strong>Product / Identifier:</strong> ${escHtml(p.productName)}${p.sku ? ` (SKU: ${escHtml(p.sku)})` : ''}${p.gtin ? ` · GTIN/EAN: ${escHtml(p.gtin)}` : ''}</p>
   <p style="margin:4px 0"><strong>Manufacturer:</strong> ${escHtml(p.manufacturerName)}, ${escHtml(p.manufacturerAddress)} · Contact: <a href="mailto:${safeMail(p.manufacturerEmail)}">${escHtml(p.manufacturerEmail)}</a></p>
   <p style="margin:4px 0"><strong>EU Responsible Person (Art. 16 GPSR):</strong> ${escHtml(p.euRpName)}, ${escHtml(p.euRpAddress)} · Contact: <a href="mailto:${safeMail(p.euRpEmail)}">${escHtml(p.euRpEmail)}</a></p>
-  <p style="margin:4px 0"><strong>Target Age / Usage:</strong> ${escHtml(p.ageGrade)}</p>
+  ${p.ageGrade ? `<p style="margin:4px 0"><strong>Target Age / Usage:</strong> ${escHtml(p.ageGrade)}</p>` : ''}
   <p style="margin:6px 0 0"><strong>Safety Warnings &amp; Instructions:</strong> ${escHtml(p.warnings)}</p>
 </section>`;
 
@@ -47,13 +65,11 @@ export function buildEuGpsrBlock({
   </div>
 </details>`;
 
-  const markdown = `### EU Product Safety Information (GPSR Regulation (EU) 2023/988)\n- **Product:** ${p.productName}${p.sku ? ` (SKU: ${p.sku})` : ''}${p.gtin ? ` · GTIN/EAN: ${p.gtin}` : ''}\n- **Manufacturer:** ${p.manufacturerName}, ${p.manufacturerAddress} (${p.manufacturerEmail})\n- **EU Responsible Person (Art. 16):** ${p.euRpName}, ${p.euRpAddress} (${p.euRpEmail})\n- **Age / Use:** ${p.ageGrade}\n- **Safety Warnings:** ${p.warnings}`;
-
-  return {
-    compliant_checklist: missing.length === 0, missing_fields: missing, fields: p,
-    recall_check_url: p.gtin ? `https://api.eurocompliancestudio.com/v1/global-recalls?gtin=${encodeURIComponent(p.gtin)}` : 'https://eurocompliancestudio.com/gpsr-recall-checker',
-    snippet_html: html, snippet_shopify_liquid: shopifyLiquid, snippet_markdown: markdown,
-  };
+  const md = Object.fromEntries(Object.entries(p).map(([field, value]) => [
+    field, escHtml(value).replace(/([\\`*_{}[\]()!|])/g, '\\$1'),
+  ]));
+  const markdown = `### EU Product Safety Information (GPSR Regulation (EU) 2023/988)\n- **Product:** ${md.productName}${md.sku ? ` (SKU: ${md.sku})` : ''}${md.gtin ? ` · GTIN/EAN: ${md.gtin}` : ''}\n- **Manufacturer:** ${md.manufacturerName}, ${md.manufacturerAddress} (${md.manufacturerEmail})\n- **EU Responsible Person (Art. 16):** ${md.euRpName}, ${md.euRpAddress} (${md.euRpEmail})${md.ageGrade ? `\n- **Age / Use:** ${md.ageGrade}` : ''}\n- **Safety Warnings:** ${md.warnings}`;
+  return { ...result, snippet_html: html, snippet_shopify_liquid: shopifyLiquid, snippet_markdown: markdown };
 }
 
 /** Generate Non-Shopify / WooCommerce / Custom Store /.well-known/ucp + agents.md + Server Config Bundle. */

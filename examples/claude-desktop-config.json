@@ -2,7 +2,12 @@
   "mcpServers": {
     "ultrathink-decision-desk": {
       "command": "npx",
-      "args": ["-y", "github:ijgc1020/ultrathink-decision-desk"]
+      "args": [
+        "-y",
+        "github:ijgc1020/ultrathink-decision-desk",
+        "mcp",
+        "--free"
+      ]
     }
   }
 }

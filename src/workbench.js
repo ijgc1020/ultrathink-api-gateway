@@ -8,7 +8,7 @@ const copy = {
     paste:'Paste', check:'Check invoice', checkMap:'Check geometry', sample:'Try example', example:'Example',
     clear:'Clear', print:'Print', preview:'Invoice preview', geo:'Plot preview', seller:'From', buyer:'To', net:'Net', tax:'Tax', gross:'Gross', prepaid:'Prepaid', rounding:'Rounding', due:'Amount due',
     privacy:'Processed on our server when you run a check. Files are not saved.',
-    guide:'These checks cover selected fields and totals. Verify accounts 4400 and 70000 in the CSV before posting.',
+    guide:'Check selected fields and totals against the original. The CSV is a review worksheet. Account assignment is separate.',
     batch:'Process multiple files', tools:'More tools', wait:'Run a check to see the result here.', pass:'Checks passed', fail:'Needs review',
     search:'Find a tool', empty:'No matching tools.', pro:'Verify key', run:'Run check',
   },
@@ -19,7 +19,7 @@ const copy = {
     paste:'Einfügen', check:'Rechnung prüfen', checkMap:'Geometrie prüfen', sample:'Beispiel testen', example:'Beispiel',
     clear:'Leeren', print:'Drucken', preview:'Rechnungsvorschau', geo:'Kartenvorschau', seller:'Von', buyer:'An', net:'Netto', tax:'Steuer', gross:'Brutto', prepaid:'Anzahlung', rounding:'Rundung', due:'Offener Betrag',
     privacy:'Verarbeitung auf dem Server erst bei der Prüfung. Keine Dateispeicherung.',
-    guide:'Vorprüfung für die E-Rechnungspflicht (ausgewählte Felder und Summen). Vor dem Buchen Original sowie die DATEV-Konten 4400 und 70000 in der CSV prüfen.',
+    guide:'Prüfen Sie Felder und Summen am Original. Die Prüf-CSV enthält keine Kontierung für DATEV.',
     batch:'Mehrere Dateien prüfen', tools:'Weitere Werkzeuge', wait:'Nach der Prüfung erscheint hier das Ergebnis.', pass:'Prüfungen bestanden', fail:'Prüfung erforderlich',
     search:'Werkzeug suchen', empty:'Keine Treffer.', pro:'Schlüssel prüfen', run:'Prüfen',
   },
@@ -30,7 +30,7 @@ const copy = {
     paste:'Coller', check:'Vérifier la facture', checkMap:'Vérifier le tracé', sample:'Essayer un exemple', example:'Exemple',
     clear:'Effacer', print:'Imprimer', preview:'Aperçu de la facture', geo:'Aperçu du tracé', seller:'De', buyer:'À', net:'HT', tax:'TVA', gross:'TTC', prepaid:'Acompte', rounding:'Arrondi', due:'Solde à payer',
     privacy:'Traitement sur le serveur au lancement du contrôle. Aucun fichier conservé.',
-    guide:'Seuls certains champs et montants sont vérifiés. Vérifiez l’original ainsi que les comptes DATEV 4400 et 70000 dans le CSV avant saisie.',
+    guide:'Vérifiez les champs et les totaux avec la facture. Le CSV de contrôle ne contient aucune imputation comptable.',
     batch:'Traiter plusieurs fichiers', tools:'Autres outils', wait:'Lancez le contrôle pour afficher le résultat.', pass:'Contrôles réussis', fail:'À vérifier',
     search:'Rechercher un outil', empty:'Aucun résultat.', pro:'Vérifier la clé', run:'Vérifier',
   },
@@ -41,7 +41,7 @@ const copy = {
     paste:'Pegar', check:'Revisar factura', checkMap:'Revisar geometría', sample:'Probar ejemplo', example:'Ejemplo',
     clear:'Borrar', print:'Imprimir', preview:'Vista de la factura', geo:'Vista de la parcela', seller:'De', buyer:'Para', net:'Neto', tax:'IVA', gross:'Bruto', prepaid:'Anticipo', rounding:'Redondeo', due:'Por pagar',
     privacy:'Procesamos el archivo en el servidor al iniciar la revisión. No se guarda.',
-    guide:'Revisamos campos y totales específicos. Verifica el original y las cuentas DATEV 4400 y 70000 en el CSV antes de contabilizar.',
+    guide:'Coteja los datos y los totales con el original. El CSV de revisión no incluye cuentas contables.',
     batch:'Procesar varios archivos', tools:'Más herramientas', wait:'Ejecuta una revisión para ver el resultado.', pass:'Revisión superada', fail:'Requiere atención',
     search:'Buscar herramienta', empty:'Sin resultados.', pro:'Verificar clave', run:'Revisar',
   },
@@ -92,7 +92,7 @@ export function documentPanel(c, geo, selected) {
         ${geo ? map : ''}
         <div id="${out}" aria-live="polite" aria-atomic="true">${geo ? '' : exampleInvoice(c)}</div>
         <div class="row no-print" id="${id}Export" hidden>
-          <button id="${id}Save">${IC.dl}${geo ? 'GeoJSON' : 'DATEV CSV'}</button>
+          <button id="${id}Save">${IC.dl}${geo ? 'GeoJSON' : 'CSV'}</button>
           ${geo ? '' : `<button onclick="window.print()">${c.print}</button>`}</div>
         <div class="hint">${geo ? 'WGS84 · RFC 7946' : c.guide}</div>
         ${geo ? '' : `<button class="flat no-print" id="sampleDownload">${IC.dl}${c.example} UBL XML</button>`}

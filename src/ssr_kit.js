@@ -321,7 +321,10 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
     }
     const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
     if (cache) {
-      const hit = await cache.match(new Request(cacheKey));
+      // The regional cache is an optimization. A cache outage must not
+      // prevent a fresh computation from supplying the response.
+      let hit;
+      try { hit = await cache.match(new Request(cacheKey)); } catch { hit = null; }
       if (hit) {
         const hitEtag = hit.headers.get('etag');
         const hdrs = new Headers(hit.headers);
@@ -344,9 +347,12 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
   const status = result.status || 200;
   if (!isPrivate && ttlSec > 0) {
     const hitHeaders = { ...baseHeaders, 'x-edge-cache': 'MEM-HIT' };
-    memoSet(EDGE_MEMO, cacheKey, { bytes, status, hitHeaders, etag, exp: now + ttlSec * 1000 }, 256);
+    memoSet(EDGE_MEMO, cacheKey, { bytes, status, hitHeaders, etag, exp: Date.now() + ttlSec * 1000 }, 256);
     const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    if (cache && ctx?.waitUntil) ctx.waitUntil(cache.put(new Request(cacheKey), new Response(bytes, { status, headers: baseHeaders })));
+    if (cache && ctx?.waitUntil) {
+      const fill = async () => cache.put(new Request(cacheKey), new Response(bytes, { status, headers: baseHeaders }));
+      ctx.waitUntil(fill().catch(() => {}));
+    }
   }
   return new Response(bytes, { status, headers: { ...baseHeaders, 'x-edge-cache': isPrivate ? 'BYPASS' : 'MISS' } });
 }

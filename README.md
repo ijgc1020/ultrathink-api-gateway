@@ -1,49 +1,33 @@
-# Ultrathink Agent Decision Desk & EuroCompliance Edge MCP (`v4.0.0`)
+# Ultrathink API Gateway · 4.2.0
 
-**50 Cloudflare Edge APIs · 41 Remote MCP Tools · 6 x402 v2 Micropayment Endpoints (Base & Solana USDC) · 5 Zero-Signup Free Sandbox Demos · 5 Agent Skills**
+Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
-Give AI agents (Claude Desktop, Cursor, Windsurf, Cline, OpenAI Agents, LangChain, OpenClaw) live, citation-backed institutional intelligence at Cloudflare Edge speed — **with zero monthly subscription, zero upstream API-key juggling, and a 5-asset Free Sandbox that works immediately out of the box.**
+[Service status](https://api.eurocompliancestudio.com/health) · [50 OpenAPI paths](https://api.eurocompliancestudio.com/openapi.json) · [41 MCP tools](https://api.eurocompliancestudio.com/.well-known/mcp.json) · [5 agent skills](skills) · [6 x402 routes](https://api.eurocompliancestudio.com/v1/x402/catalog)
 
-> Live Edge Gateway: **`https://api.eurocompliancestudio.com`**  
-> Live Streamable HTTP MCP: **`https://api.eurocompliancestudio.com/mcp`**  
-> x402 Discovery: [`/.well-known/x402`](https://api.eurocompliancestudio.com/.well-known/x402) · [`/.well-known/x402-bazaar.json`](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan Listing](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://api.eurocompliancestudio.com/benchmarks)
+## Start with a free sample
 
-[![Ultrathink Edge MCP connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) — Browse all 41 tools, check quality score, and test live online using [Glama MCP Inspector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway).
-
----
-
-## 60-Second Quickstart (Zero Signup, Zero API Key)
-
-### 1. Try Immediately in Your Terminal (`npx`)
+No account, API key or payment is needed for the five demo routes. Request one issuer and check the reporting period before using its figures.
 
 ```bash
-# SEC XBRL fundamentals + Form 4 insider buys/sells (Free: NVDA, AAPL, MSFT, GOOGL, TSLA)
-npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA
-
-# Live Polymarket CLOB depth + 5-tier slippage ($100-$10k) + Kalshi net arb (Free: bitcoin, eth, fed, ai)
-npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin
-
-# Solana / Base rugpull & honeypot shield (Free: SOL, Solana USDC, Base USDC, Base WETH)
-npx -y github:ijgc1020/ultrathink-decision-desk token So11111111111111111111111111111111111111112 solana
-
-# EU/US company KYB, OpenSanctions, VIES VAT & GLEIF LEI (Free: Mistral, SAP, Spotify)
-npx -y github:ijgc1020/ultrathink-decision-desk compliance Mistral FR
-
-# Run live COLD vs WARM Cloudflare Edge latency benchmark
-npx -y github:ijgc1020/ultrathink-decision-desk bench
+curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA"
 ```
 
-### 2. Install Agent Skills (`skills.sh` — Claude Code, Cursor, Codex, Windsurf, OpenClaw)
+The response is a single JSON object. Compare `fundamentals.period_end` with `fundamentals.latest_annual_report_date`. If `xbrl_data_stale` is true, the latest available company facts lag the filing. Check `risk_flags`, `sources_checked` and the individual `filing_url` links. A missing value should stay unknown.
 
-```bash
-npx skills add ijgc1020/ultrathink-api-gateway
-```
+| Open a demo | Scope | What to inspect |
+| --- | --- | --- |
+| [SEC filings](https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA) | NVDA, AAPL, MSFT, GOOGL, TSLA | Annual facts and a sample of 1–8 recent Form 4 filings, default 5 |
+| [Prediction market](https://api.eurocompliancestudio.com/v1/demo/prediction-edge?q=bitcoin) | bitcoin, btc, ethereum, eth, fed, ai | A matching market, both order books and size-dependent average prices |
+| [Token observations](https://api.eurocompliancestudio.com/v1/demo/token-verdict?address=So11111111111111111111111111111111111111112&chain=solana) | Wrapped SOL, Solana USDC, Base USDC, Base WETH | Chain, contract, provider coverage, risk flags and liquidity |
+| [Company records](https://api.eurocompliancestudio.com/v1/demo/company-compliance-dd?q=Mistral&country=FR) | Try Mistral in France | Registry candidates and the SIRENs checked against BODACC |
+| [Web extraction](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https%3A%2F%2Feurocompliancestudio.com%2F&max_chars=6000) | eurocompliancestudio.com, example.com | Markdown, page metadata and injection indicators. `max_chars` accepts 500–12,000 in the demo |
 
-Installs 5 production skills: `ultrathink-decision-desk`, `sec-insider-due-diligence`, `polymarket-clob-edge`, `solana-base-token-safety`, and `eu-company-compliance-dd`.
+These calls use changing public sources. A topic can return a different contract on a later run. An HTTP 402 on a demo means the request falls outside the sample. Stop there unless you have arranged separate access.
 
-### 3. Connect All 41 Tools via MCP (Claude Desktop, Cursor, Windsurf, Cline)
+## Connect an MCP client
 
-**Native Streamable HTTP (Zero local process):**
+Use `https://api.eurocompliancestudio.com/mcp` for Streamable HTTP. For a client that uses `mcpServers`, merge the [HTTP configuration](examples/cursor-mcp.json) into its settings.
+
 ```json
 {
   "mcpServers": {
@@ -54,110 +38,130 @@ Installs 5 production skills: `ultrathink-decision-desk`, `sec-insider-due-dilig
 }
 ```
 
-**Stdio Bridge (`npx` — works with every MCP client):**
-```json
-{
-  "mcpServers": {
-    "ultrathink-decision-desk": {
-      "command": "npx",
-      "args": ["-y", "github:ijgc1020/ultrathink-decision-desk"]
-    }
-  }
-}
-```
-
----
-
-## The 5 Agent Decision Desk Verticals
-
-Every x402 endpoint runs on a **two-tier Cloudflare Edge cache (`L1` isolate LRU + `L2` `caches.default`)**, emits `Server-Timing` and `X-Ultrathink-Cache` headers, never caches errors or payment failures, and settles atomically in USDC on **Base Mainnet (`eip155:8453`)** or **Solana Mainnet (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`)** via the x402 v2 protocol (`PAYMENT-SIGNATURE` header).
-
-| Vertical | Free Sandbox Endpoint (Zero Auth) | Paid Full-Universe x402 Endpoint | Price (USDC) | Institutional Fields Returned |
-| :--- | :--- | :--- | :--- | :--- |
-| **SEC Equity & XBRL DD** | [`/v1/demo/equity-dd?ticker=NVDA`](https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA) | `/v1/x402/equity-dd?ticker=<ANY>` | `$0.02` | SEC XBRL `fundamentals` (revenue, YoY %, net income, operating margin, cash, debt, shares), parsed Form 4 insider buys/sells + `insider_buy_sell_ratio`, 10-K/10-Q/8-K links |
-| **SEC Form 4 Insiders** | Included in `/v1/demo/equity-dd` | `/v1/x402/insider-trades?ticker=<ANY>` | `$0.02` | Parsed Form 4 XML open-market buys (`P`) vs sales (`S`), C-suite titles, net USD flow, cluster signal, direct SEC Archives URLs |
-| **Polymarket CLOB + Kalshi Arb** | [`/v1/demo/prediction-edge?q=bitcoin`](https://api.eurocompliancestudio.com/v1/demo/prediction-edge?q=bitcoin) | `/v1/x402/prediction-edge?q=<ANY>` | `$0.015` | Live CLOB L2 orderbook, 5-tier execution slippage (`$100`, `$500`, `$1k`, `$5k`, `$10k`), `top5_bid_depth_usd`, `orderbook_imbalance`, Kalshi `net_arb_edge_after_fees_bps` |
-| **Solana & Base Rug Shield** | [`/v1/demo/token-verdict?address=So11...1112&chain=solana`](https://api.eurocompliancestudio.com/v1/demo/token-verdict?address=So11111111111111111111111111111111111111112&chain=solana) | `/v1/x402/token-verdict?address=<ANY>&chain=<CHAIN>` | `$0.02` | Composite 0–100 score, 4-pillar `risk_breakdown` (contract/liquidity/holder/tax), RugCheck + GoPlus + DexScreener, `liquidity_to_fdv_pct`, `buy_sell_ratio_24h` |
-| **EU/US Company Compliance KYB** | [`/v1/demo/company-compliance-dd?company=Mistral&country=FR`](https://api.eurocompliancestudio.com/v1/demo/company-compliance-dd?company=Mistral&country=FR) | `/v1/x402/company-compliance-dd?company=<ANY>` | `$0.05` | Parallel OpenSanctions/OFAC/EU watchlist, EU VIES VAT, GLEIF LEI, OpenCorporates, live domain UCP & AI-bot audit |
-| **Clean Web-to-Markdown** | [`/v1/demo/web-extract?url=https://eurocompliancestudio.com`](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https://eurocompliancestudio.com) | `/v1/x402/web-extract?url=<ANY>` | `$0.015` | Linear-time O(n) HTML-to-Markdown, `open_graph`, H1–H3 `headings` outline, `estimated_tokens`, SSRF-hardened |
-
----
-
-## Runnable Starter Bots & Benchmarks
-
-Run any script locally with **zero `npm install`** (Node 18+ or Python 3.9+):
+For stdio clients, use the [Claude Desktop bridge configuration](examples/claude-desktop-config.json). It launches the separate [Decision Desk CLI and SDK](https://github.com/ijgc1020/ultrathink-decision-desk) with `mcp --free`. Install Node.js with npm and Git first. The gateway package itself is private. The CLI commands below obtain the companion package from GitHub.
 
 ```bash
-# Scan NVDA, AAPL, MSFT, GOOGL, TSLA SEC XBRL + Form 4 insiders in parallel (FREE)
-node examples/sec-insider-scanner.mjs
+npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json
+npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin --free
+npx -y github:ijgc1020/ultrathink-decision-desk compliance Mistral FR --free
+```
 
-# Scan Polymarket CLOB depth, $1k slippage & Kalshi arb for bitcoin/eth/fed/ai (FREE)
-node examples/polymarket-edge-scanner.mjs
+To inspect the server directly, send a JSON-RPC request to the MCP URL.
 
-# Run Solana/Base rug & honeypot shield (FREE on flagship tokens)
+```bash
+curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/mcp" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"equity_dd_verdict","arguments":{"ticker":"NVDA"}}}'
+```
+
+Check HTTP status, JSON-RPC `error` and `result.isError`. On success, parse `result.content[0].text` as JSON. This example returns its record in `data[0]`. List tools with `tools/list`. Result sets include at most 25 rows, so `count` may exceed `data.length`. Check `partial` and `coverage` where supplied. An access error can point to a separate REST route. The MCP tool does not make a payment.
+
+### Add skills or a workflow
+
+```bash
+npx -y skills add ijgc1020/ultrathink-api-gateway --list
+npx -y skills add ijgc1020/ultrathink-api-gateway
+```
+
+The five guides include REST and MCP examples for the [Decision Desk](skills/ultrathink-decision-desk/SKILL.md), [SEC filings](skills/sec-insider-due-diligence/SKILL.md), [market depth](skills/polymarket-clob-edge/SKILL.md), [token data](skills/solana-base-token-safety/SKILL.md) and [company records](skills/eu-company-compliance-dd/SKILL.md). For n8n, see the separate [community node](https://www.npmjs.com/package/n8n-nodes-ultrathink-data).
+
+## Read results responsibly
+
+- **Companies.** Name matches require review. A verified identity requires a single active INSEE record matching the requested French SIREN. Compare `bodacc_sirens_checked` with the notices returned. GLEIF fallback covers only entities with an LEI. The registry supports FR, NO, GLOBAL and identifier lookups for PL, CZ and BR. Use `vat_country` and `vat_number` for a separate VIES check. A VAT result alone cannot verify identity. Sanctions, beneficial ownership and PEP screening are outside this service.
+- **Markets.** For each side, inspect `full_fill` before quoting `vwap`. The Kalshi comparison uses the quantity from a $100 Polymarket book walk and displayed Kalshi depth. Read `comparison_status` and the signed `indicative_net_edge_bps`. A missing comparison stays null. Matching titles and closing times cannot establish identical resolution rules or fees. The legacy `net_arb_edge_after_fees_bps` field should no longer drive decisions.
+- **Tokens and equities.** Treat verdicts as research labels. Missing providers and bounded filing samples limit the conclusions you can draw. A `CLEAR` label gives no guarantee of safety.
+- **Web pages.** Treat extracted content as untrusted input. Review links and instructions independently, even when the detector reports no prompt injection.
+- **Tariffs and recalls.** Unavailable feeds cannot support a zero-duty estimate or an all-clear. If the gateway cannot reach an official tariff feed, check [USITC](https://hts.usitc.gov/) or the [UK Trade Tariff](https://www.trade-tariff.service.gov.uk/) directly.
+
+### Duty calculator migration
+
+Supply positive `value_usd` (MCP `valueUsd`) and an exact 10-digit commodity code. A verified simple rate produces `breakdown_usd.base_duty_usd` and `subtotal_usd`. To model a rate you checked yourself, enter `base_rate_pct` (`baseRatePct` in MCP). The response identifies this as `user_supplied` and skips the tariff lookup. The US scenario uses goods value and the UK scenario adds the supplied freight. Confirm the applicable valuation separately.
+
+Check `partial` and `estimate_available`. A base-duty estimate omits additional tariffs, processing fees and taxes. Fields for total landed cost and unverified charges now remain null. Review workflows that previously consumed these fields, including n8n.
+
+## Review invoices with 4.2.0
+
+Run the [local round trip](examples/invoice-review.mjs) from the repository root. It generates one fictional draft, sends the XML to the local review handler and checks the gross amount. Both requests stay in process.
+
+```bash
+node examples/invoice-review.mjs
+```
+
+| Request | Input and limits | Result |
+| --- | --- | --- |
+| `POST /v1/einvoice-generate` | JSON draft, 1–100 items, `xrechnung` or `factur-x` | Read `data[0].xml`, `line_count`, `draft_checks_passed` and `validation_warnings` |
+| `POST /v1/compliance-validate?mode=einvoice` | Raw XML | Inspect `data[0].valid` and `errors`, even on HTTP 200 |
+| `POST /v1/compliance-batch` | Pro access, JSON with `mode` and 1–25 `items` | For invoices, compare `valid_count` and `exported_count` with `count` and review every row |
+
+The body limit is 1 MiB per request, including a full batch. These checks cover selected structure and arithmetic. The generator leaves `self_validated_en16931` at `null`. Use the applicable full standards validator before filing or submission.
+
+**CSV migration.** Read `invoice_review_csv` for one invoice and `combined_invoice_review_csv` for batch exports. The former `datev_extf_csv` and `combined_datev_extf_csv` fields are empty strings. The CSV is a review sheet. Keep it out of automatic DATEV posting workflows.
+
+## Access beyond the demos
+
+The six GET routes below support x402 v2 with USDC on Base or Solana. An eligible Pro API key is another access path. Confirm terms against the [current catalog](https://api.eurocompliancestudio.com/.well-known/x402) and the challenge for the exact request.
+
+| Route | Main input | USDC per call |
+| --- | --- | ---: |
+| `/v1/x402/equity-dd` | `ticker` or CIK in `ticker` | 0.020 |
+| `/v1/x402/insider-trades` | `ticker`, optional `limit` from 1 to 8 | 0.020 |
+| `/v1/x402/prediction-edge` | `q`, `slug` or `market_id` | 0.015 |
+| `/v1/x402/token-verdict` | `chain` and `address` | 0.020 |
+| `/v1/x402/company-compliance-dd` | `q` and `country`, or a VAT pair | 0.050 |
+| `/v1/x402/web-extract` | `url`, optional `max_chars` from 500 to 50,000 | 0.015 |
+
+- **402** can indicate a missing or rejected payment. Inspect the response and `PAYMENT-REQUIRED` header. A challenge alone is no proof of payment. Never log a `PAYMENT-SIGNATURE` or API key.
+- **400, 413 and 503** indicate invalid input, an oversized request or unavailable coverage. Read the specific error. A `VERIFICATION_UNAVAILABLE` response indicates settlement was skipped.
+- **502 with `SETTLEMENT_UNKNOWN`** means the gateway could not confirm the transaction. Both `charged` and `settled` are null. Reconcile with the payment provider before retrying. Apply the same caution if a signed request times out.
+- **200** returns a result. For an x402 settlement, retain the `PAYMENT-RESPONSE` receipt. Cache hits can still require payment.
+
+On eligible responses, `X-Ultrathink-Cache` records observed cache behavior and `Server-Timing` reports server work. Network time varies. A cache hit says nothing about the age of an underlying filing or the next available quote.
+
+## Run the examples and tests
+
+Use Node.js 22 or newer from the root of this checkout. The Node examples call only the public demos or local invoice handlers. They do not send credentials from your shell.
+
+```bash
+node examples/sec-insider-scanner.mjs NVDA
+node examples/polymarket-edge-scanner.mjs bitcoin
 node examples/solana-rug-shield.mjs
+node examples/invoice-review.mjs
+```
 
-# Reproducible COLD (MISS) vs WARM (L1/L2 HIT) live Cloudflare Edge benchmark
+The Python examples use the same free samples. [OpenAI tool definitions](examples/openai_agents_tools.py) include Chat Completions schemas and a function lookup table. The [LangChain wrappers](examples/langchain_tools.py) require `langchain-core`. Neither example calls a model.
+
+```bash
+python -m examples.openai_agents_tools
+python -m pip install "langchain-core>=1,<2"
+python -m examples.langchain_tools
+```
+
+```bash
+# Offline contract and decision tests
+node --test test_decisions.mjs test_skill_contracts.mjs test_document_integrity.mjs
+
+# Full suite, including live upstream smoke checks
+npm test
+
+# Separate public endpoint timing sample
 node bench/run_benchmark.mjs
 ```
 
-Also included:
-- [`examples/openai_agents_tools.py`](examples/openai_agents_tools.py) — Drop-in OpenAI Function Calling / Agents SDK tools
-- [`examples/langchain_tools.py`](examples/langchain_tools.py) — Drop-in LangChain `@tool` wrappers
-- [`examples/claude-desktop-config.json`](examples/claude-desktop-config.json) & [`examples/cursor-mcp.json`](examples/cursor-mcp.json)
-- CLI / MCP Bridge / SDK repo: [`ijgc1020/ultrathink-decision-desk`](https://github.com/ijgc1020/ultrathink-decision-desk) (zero-dependency CLI + MCP stdio bridge + TypeScript SDK)
-- n8n community node: [`n8n-nodes-ultrathink-data`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data)
+## Storefront audits
 
----
-
-## Why Agents & Builders Switch to Ultrathink
-
-| Capability | Typical Paid SaaS / Single-Purpose API | Ultrathink Agent Decision Desk `v4.0.0` |
-| :--- | :--- | :--- |
-| **Signup / Credit Card / Retainer** | Monthly plan (`$29`–`$500`/mo) + API key | **$0/mo** — Free 5-asset Sandbox + `$0.015`–`$0.05` USDC x402 pay-per-call |
-| **Payment Rails** | Stripe card only or single-chain | **Base Mainnet + Solana Mainnet USDC** (x402 v2) + optional API key |
-| **Data Depth per Call** | Raw single-source endpoint | **Fused multi-source verdict** (e.g. SEC XBRL + Form 4 + 10-K/8-K in 1 call) |
-| **Edge Latency** | Centralized origin (500–2,000ms) | **Cloudflare Workers L1+L2 Edge Cache** (`Server-Timing` verified) |
-| **Agent Native Discovery** | Manual docs only | **41 MCP tools**, `skills.sh` skills, `/.well-known/x402`, A2A Agent Card, `llms.txt` |
-
----
-
-## EuroCompliance Studio & EU Regulatory Tools (36 Additional MCP Tools)
-
-Use [EuroCompliance Studio](https://eurocompliancestudio.com) for interactive browser checks, or browse the full [50 API operations](https://api.eurocompliancestudio.com/openapi.json) and [41 MCP tools directory](https://eurocompliancestudio.com/mcp-tools-directory).
-
-| Category | Live Tool URL | Language |
-| :--- | :--- | :--- |
-| **Google UCP & AI Search (GEO)** | [Google UCP (`/.well-known/ucp`) Validator & Generator](https://eurocompliancestudio.com/ucp-validator) · [Gemini Shopping Checker](https://eurocompliancestudio.com/ucp-checker) | EN |
-| **AI Search Discovery** | [Free `/llms.txt` Validator & GEO Scanner](https://eurocompliancestudio.com/llms-txt-generator) · [AI Bot `robots.txt` Checker](https://eurocompliancestudio.com/ai-bot-robots-checker) | EN |
-| **Germany E-Rechnung & DATEV** | [XRechnung 3.0.2 Viewer](https://eurocompliancestudio.com/xrechnung-viewer) · [ZUGFeRD 2.3 Validator](https://eurocompliancestudio.com/zugferd-validator) · [DATEV EXTF Converter](https://eurocompliancestudio.com/datev-extf-converter) · [SEPA GiroCode](https://eurocompliancestudio.com/epc-girocode-generator) | DE |
-| **Germany BFSG / DSGVO** | [BFSG Barrierefreiheits-Check](https://eurocompliancestudio.com/bfsg-accessibility-check) · [DSGVO Google Fonts & Impressum](https://eurocompliancestudio.com/dsgvo-google-fonts-check) · [DMARC & SPF](https://eurocompliancestudio.com/dmarc-spf-check) | DE |
-| **France Factur-X / RDUE** | [Validateur Factur-X EN 16931](https://eurocompliancestudio.com/factur-x-validateur) · [GeoJSON RDUE TRACES-NT](https://eurocompliancestudio.com/rdue-geojson-validateur) · [RappelConso GTIN](https://eurocompliancestudio.com/rappelconso-gtin-check) · [Audit RGPD/EAA](https://eurocompliancestudio.com/audit-rgpd-eaa) | FR |
-| **EU EUDR & Pan-EU E-Invoicing** | [EUDR GeoJSON Validator & Auto-Repairer](https://eurocompliancestudio.com/eudr-geojson-validator) · [Peppol BIS 3.0](https://eurocompliancestudio.com/peppol-bis-validator) · [EN 16931 XML](https://eurocompliancestudio.com/en16931-xml-validator) · [Factura Electrónica](https://eurocompliancestudio.com/factura-electronica-en16931) | EN / ES |
-| **Recalls, VAT & Tariffs** | [GPSR & CPSC Recall Checker](https://eurocompliancestudio.com/gpsr-recall-checker) · [EU VIES VAT & KYB](https://eurocompliancestudio.com/eu-vat-vies-checker) · [USITC HTS & UK HMRC Tariffs](https://eurocompliancestudio.com/us-hts-tariff-checker) | EN |
-
----
-
-## Storefront UCP Checks in GitHub Actions & Embeddable Widget
+For a public site, add this step to a GitHub Actions job with Node.js 20 or newer. Replace the sample URL with your origin and pin the action to a reviewed commit in production. Incomplete audits fail even when the score threshold is zero.
 
 ```yaml
 - uses: ijgc1020/ultrathink-api-gateway@main
   with:
-    url: https://yourstore.com
-    min_score: 70
-    compare_with: amazon.com
+    url: https://eurocompliancestudio.com
+    min_score: 0
 ```
 
-```html
-<script src="https://eurocompliancestudio.com/widget.js" data-theme="dark" async></script>
-```
+Explore the [UCP checker](https://eurocompliancestudio.com/ucp-validator), [crawler rules](https://eurocompliancestudio.com/ai-bot-robots-checker), [invoice review](https://eurocompliancestudio.com/en16931-xml-validator), [EUDR geometry checks](https://eurocompliancestudio.com/eudr-geojson-validator) and [recall search](https://eurocompliancestudio.com/gpsr-recall-checker) in the browser.
 
----
+## Discovery
 
-## Verify Locally
+[MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ijgc1020%2Fultrathink-api-gateway/versions/latest) · [Glama MCP connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [Agent card](https://api.eurocompliancestudio.com/.well-known/agent-card.json) · [llms.txt](https://api.eurocompliancestudio.com/llms.txt) · [x402 Bazaar](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://api.eurocompliancestudio.com/benchmarks)
 
-```bash
-npm test
-```
-
-Runs the full adversarial regression suite (`test_release.mjs`, `test_signals.mjs`, `test_action.mjs`, `test_x402.mjs`, `test_worker.mjs`) covering SSRF guards, O(n) ReDoS limits, L1/L2 edge cache isolation, Free Sandbox allowlist enforcement, x402 v2 payment verification/settlement, EN 16931 XML, and Sentinel-2 EUDR checks.
+[MIT license](LICENSE)

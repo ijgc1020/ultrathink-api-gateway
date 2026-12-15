@@ -1,30 +1,38 @@
 ---
 name: eu-company-compliance-dd
-description: Run automated KYB, sanctions (OpenSanctions/OFAC/EU), EU VIES VAT validation, GLEIF LEI lookup, and AI-commerce UCP website compliance checks for any company via Ultrathink Decision Desk.
+description: Look up company records, compare French SIRENs with BODACC notices, or check a VAT number with VIES. Use for vendor research and disambiguation.
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.0.0"
+  version: "4.2.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
-# EU & Global Company Compliance / KYB Due Diligence
+# Company registry and insolvency checks
 
-Use this skill when onboarding B2B counterparties, vetting vendors, validating EU VAT IDs, checking sanctions exposure, or auditing whether a company's domain supports Google UCP and AI shopping agents.
+Start with the jurisdiction and the identifier supplied by the user. A company name may identify several unrelated entities. Keep each candidate separate.
 
-## Endpoints
+## Try the free example
 
-- **Free Sandbox (`mistral`, `sap`, `spotify`, `eurocompliancestudio`):**
-  `GET https://api.eurocompliancestudio.com/v1/demo/company-compliance-dd?company=Mistral&country=FR`
-- **Any Company Worldwide (`$0.05` USDC via x402 v2, 300s edge cache):**
-  `GET https://api.eurocompliancestudio.com/v1/x402/company-compliance-dd?company=<NAME>&country=<ISO2>&vat=<OPTIONAL_EU_VAT>&domain=<OPTIONAL_DOMAIN>`
-- **MCP Tool:** `company_compliance_dd` at `https://api.eurocompliancestudio.com/mcp`
+```bash
+curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/v1/demo/company-compliance-dd?q=Mistral&country=FR"
+```
 
-## What Runs in Parallel at Cloudflare Edge
-1. **Sanctions & PEP Screening** — OpenSanctions / OFAC / EU consolidated list fuzzy match + risk score.
-2. **Corporate Registry & LEI** — GLEIF Legal Entity Identifier status, jurisdiction, and registration dates + OpenCorporates lookup.
-3. **EU VIES VAT Verification** — Live European Commission VIES check when `vat` is supplied.
-4. **Domain & AI-Commerce Audit** — Live HTTPS/UCP/llms.txt/robots.txt check when `domain` is supplied.
+For MCP, send this request to `https://api.eurocompliancestudio.com/mcp` with `Content-Type: application/json`.
 
-## Bonus EU Regulatory Tools on the Same MCP Server (41 Total)
-Connect `https://api.eurocompliancestudio.com/mcp` to also access deterministic EN 16931 XRechnung / Factur-X e-invoice validation (`validate_einvoice_xml`), EUDR deforestation GeoJSON + Sentinel-2 satellite checks (`validate_eudr_geojson`, `check_eudr_forest_risk`), EU CBAM carbon tariff calculator (`validate_cbam_emissions`), and German EPR LUCID calculator (`calculate_epr_lucid_packaging`).
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"company_compliance_dd","arguments":{"q":"Mistral","country":"FR"}}}
+```
+
+Check the HTTP status, JSON-RPC `error` and `result.isError`. On MCP success, parse `result.content[0].text` as JSON and read `data[0]`. The REST demo returns the record directly. If access requires payment, stop and report the requirement.
+
+## Read the result
+
+- Check `query`, `sources_checked`, `partial` and `kyb_matches` before summarizing `verdict`.
+- For France, compare `bodacc_sirens_checked` with the exact nine-digit SIREN on each notice in `insolvency_notices`. Check `bodacc_status`. A notice for one candidate must never be attributed to another.
+- `identity_verified` only covers an exact, active INSEE registration. `CLEAR` is limited to the checks shown. `REVIEW` requires manual confirmation. `HIGH_RISK` warrants checking the underlying record and date.
+- If a site was requested, qualify any findings from `site_compliance` or `ucp_agentic_readiness` when coverage is partial. A failed lookup gives no evidence of absence.
+
+Use `q` with `country` set to FR or NO for name searches, PL for a ten-digit NIP, CZ for an eight-digit ICO, BR for a fourteen-digit CNPJ, or GLOBAL for a GLEIF legal-name search. French name searches can fall back to GLEIF. Its LEI coverage is limited.
+
+For a VAT check, supply `vat_country` and `vat_number` together. A validated number alone does not prove a company’s identity. Run a separate registry search for names and insolvency records. Treat 400 as an input or validation failure and 503 as missing required coverage. Never turn either into a clearance. This tool does not check watchlists or beneficial ownership.

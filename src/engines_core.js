@@ -20,43 +20,82 @@ const SHOPIFY_APPS = [
 
 const cleanDomain = (raw) => String(raw || '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
 
-/** 1. Direct ATS open jobs (Greenhouse, Ashby, Lever) — parallel fetch. */
+const hasText = value => typeof value === 'string' && value.trim().length > 0;
+const invalidInput = message => Object.assign(new Error(message), { statusCode: 400 });
+function completeRecord(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    !value.error && !value.partial && !value.incomplete && !value.truncated &&
+    value.success !== false && value.ok !== false && value.complete !== false &&
+    (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0));
+}
+const completeJson = r => r.status === 200 && r.ok && (Array.isArray(r.data) || completeRecord(r.data));
+
+// These APIs sometimes omit the total. When supplied it must agree with the first page.
+const validPage = (rows, total) => Array.isArray(rows) && (total === undefined ||
+  (Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0)));
+
+function atsBoard(raw) {
+  const [provider, slug, extra] = raw.includes(':') ? raw.split(':') : ['greenhouse', raw];
+  const prov = provider.trim().toLowerCase(), name = slug.trim();
+  if (!['greenhouse', 'ashby', 'lever'].includes(prov) || extra !== undefined ||
+      !/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) || name.includes('..')) {
+    throw invalidInput('Use a Greenhouse, Ashby or Lever company slug, for example greenhouse:stripe.');
+  }
+  const path = encodeURIComponent(name);
+  const url = prov === 'greenhouse' ? `https://boards-api.greenhouse.io/v1/boards/${path}/jobs`
+    : prov === 'ashby' ? `https://api.ashbyhq.com/posting-api/job-board/${path}`
+    : `https://api.lever.co/v0/postings/${path}?mode=json`;
+  return { prov, slug: name, id: `${prov}:${name}`, url };
+}
+
+function atsJob({ prov, slug }, job) {
+  const identity = { ats_provider: prov, company_slug: slug, job_id: String(job.id ?? '') };
+  if (prov === 'greenhouse') return {
+    ...identity, title: job.title, department: job.departments?.[0]?.name || '', location: job.location?.name || '',
+    is_remote: /remote/i.test(job.location?.name || ''), published_at: job.updated_at || '', apply_url: job.absolute_url || '',
+  };
+  if (prov === 'ashby') return {
+    ...identity, title: job.title, department: job.department || job.team || '', location: job.location || '',
+    is_remote: job.isRemote === true || /remote/i.test(job.location || ''), published_at: job.publishedAt || '',
+    apply_url: job.jobUrl || job.applyUrl || '',
+  };
+  const date = new Date(job.createdAt);
+  return {
+    ...identity, title: job.text, department: job.categories?.team || job.categories?.department || '',
+    location: job.categories?.location || '', is_remote: /remote/i.test(job.categories?.location || job.workplaceType || ''),
+    published_at: job.createdAt != null && Number.isFinite(date.getTime()) ? date.toISOString() : '',
+    apply_url: job.hostedUrl || job.applyUrl || '',
+  };
+}
+
+/** 1. Direct ATS open jobs. Keep board coverage independent of job filters and the result limit. */
 export async function engineAtsJobs({ companies = ['greenhouse:stripe', 'ashby:linear'], keywords = [], remoteOnly = false, limit = 20 }) {
   const safeLimit = clampInt(limit, 20, 1, 100);
-  const compList = toStringArray(companies, ['greenhouse:stripe', 'ashby:linear']).slice(0, 10);
-  const kws = toStringArray(keywords, []).map((k) => k.toLowerCase()).filter(Boolean);
-  const batches = await mapConcurrent(compList, 5, async (raw) => {
-    const [provRaw, slugRaw] = raw.includes(':') ? raw.split(':', 2) : ['greenhouse', raw];
-    const prov = provRaw.toLowerCase().trim();
-    const slug = String(slugRaw || '').trim().replace(/[^A-Za-z0-9._-]/g, '').replace(/^\.+/, '');
-    if (!slug || slug.includes('..')) return [];
-    let jobs = [];
-    if (prov === 'greenhouse') {
-      const r = await fetchJson(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs`, { cfCacheTtl: 120 });
-      jobs = (r.data?.jobs || []).map((j) => ({
-        ats_provider: 'greenhouse', company_slug: slug, job_id: String(j.id || ''), title: j.title || '',
-        department: j.departments?.[0]?.name || '', location: j.location?.name || '',
-        is_remote: /remote/i.test(j.location?.name || ''), published_at: j.updated_at || '', apply_url: j.absolute_url || '',
-      }));
-    } else if (prov === 'ashby') {
-      const r = await fetchJson(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(slug)}`, { cfCacheTtl: 120 });
-      jobs = (r.data?.jobs || []).map((j) => ({
-        ats_provider: 'ashby', company_slug: slug, job_id: String(j.id || ''), title: j.title || '',
-        department: j.department || j.team || '', location: j.location || '',
-        is_remote: Boolean(j.isRemote) || /remote/i.test(j.location || ''), published_at: j.publishedAt || '', apply_url: j.jobUrl || j.applyUrl || '',
-      }));
-    } else if (prov === 'lever') {
-      const r = await fetchJson(`https://api.lever.co/v0/postings/${encodeURIComponent(slug)}?mode=json`, { cfCacheTtl: 120 });
-      jobs = (Array.isArray(r.data) ? r.data : []).map((j) => ({
-        ats_provider: 'lever', company_slug: slug, job_id: String(j.id || ''), title: j.text || '',
-        department: j.categories?.team || j.categories?.department || '', location: j.categories?.location || '',
-        is_remote: /remote/i.test(j.categories?.location || j.workplaceType || ''),
-        published_at: j.createdAt ? new Date(j.createdAt).toISOString() : '', apply_url: j.hostedUrl || j.applyUrl || '',
-      }));
+  const names = toStringArray(companies, ['greenhouse:stripe', 'ashby:linear']);
+  if (!names.length || names.length > 10) throw invalidInput('Select between one and ten company boards.');
+  const boards = names.map(atsBoard);
+  const kws = toStringArray(keywords, []).map(k => k.toLowerCase());
+  const batches = await mapConcurrent(boards, 5, async board => {
+    const r = await fetchJson(board.url, { cfCacheTtl: 120 });
+    const jobs = board.prov === 'lever' ? r.data : r.data?.jobs;
+    if (!completeJson(r) || !validPage(jobs, r.data?.meta?.total) ||
+        jobs.some(job => !completeRecord(job) || !hasText(board.prov === 'lever' ? job.text : job.title))) {
+      return { id: board.id, status: r.status };
     }
-    return jobs.filter((j) => (!remoteOnly || j.is_remote) && (!kws.length || kws.some((k) => j.title.toLowerCase().includes(k))));
+    const rows = jobs.map(job => atsJob(board, job)).filter(job =>
+      (!remoteOnly || job.is_remote) && (!kws.length || kws.some(k => job.title.toLowerCase().includes(k))));
+    return { id: board.id, rows };
   });
-  return batches.flat().slice(0, safeLimit);
+  const checked = batches.filter(batch => Array.isArray(batch.rows));
+  if (!checked.length) throw new FeedUnavailable('ATS', batches[0].status);
+  const out = checked.flatMap(batch => batch.rows).slice(0, safeLimit);
+  if (checked.length !== batches.length) {
+    out.coverage = {
+      checked: checked.map(batch => batch.id),
+      unavailable: batches.filter(batch => !Array.isArray(batch.rows)).map(batch => batch.id),
+    };
+  }
+  return out;
 }
 
 export class FeedUnavailable extends Error {
@@ -79,7 +118,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     if (page.blocked_ssrf) {
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
     }
-    if (!page.ok || !page.text?.trim()) {
+    if (page.status !== 200 || !hasText(page.text)) {
       const error = 'The storefront did not return a readable page.';
       return { url:String(raw), http_status:page.status || 0, error, seo_score:null, ai_geo_score:null, issues:[error] };
     }
@@ -95,20 +134,27 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     const ogTags = (html.match(/property=["']og:/gi) || []).length;
     const jsonLdTypes = [...new Set([...html.matchAll(/"@type"\s*:\s*"([^"]+)"/g)].map((m) => m[1]))];
 
-    let hasRobots = false, hasSitemap = false, hasLlms = false, blockedAiBots = [];
+    let hasRobots = null, hasSitemap = null, hasLlms = null, blockedAiBots = [];
+    const unavailable = [];
     if (checkAux) {
       const [rob, llms, sm] = local?.files || await Promise.all([
         safeFetchText(`${origin}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
         safeFetchText(`${origin}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
         safeFetchText(`${origin}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 }),
       ]);
-      if (rob.ok && (/user-agent|sitemap/i.test(rob.text))) {
-        hasRobots = true;
-        hasSitemap = /sitemap:/i.test(rob.text);
-        blockedAiBots = parseBlockedAiBots(rob.text);
-      }
-      if (!hasSitemap) hasSitemap = Boolean(sm.ok && /<(urlset|sitemapindex)/i.test(sm.text));
-      hasLlms = isValidLlmsTxt(llms);
+      // Only a completed check can establish absence. A denial is different from a missing file.
+      const observed = (res, file, valid) => {
+        if (res.status === 200) return valid(res);
+        if ([404, 410].includes(res.status)) return false;
+        unavailable.push(file);
+        return null;
+      };
+      hasRobots = observed(rob, 'robots.txt', r => /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text));
+      if (hasRobots) blockedAiBots = parseBlockedAiBots(rob.text);
+      const announced = hasRobots && /^\s*sitemap:\s*https?:\/\/\S+/im.test(rob.text);
+      hasSitemap = announced || observed(sm, 'sitemap.xml', r => /<(?:urlset|sitemapindex)\b/i.test(r.text));
+      if (hasSitemap === false && hasRobots === null) hasSitemap = null;
+      hasLlms = observed(llms, 'llms.txt', isValidLlmsTxt);
     }
     const issues = [];
     let seo = 100;
@@ -116,16 +162,19 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
       [!title, 15, 'Missing <title> tag'], [!metaDesc, 12, 'Missing meta description'],
       [h1Count === 0, 12, 'Missing primary <h1>'], [!canonical, 8, 'Missing rel="canonical"'],
       [!hasViewport, 8, 'Missing viewport meta'], [ogTags < 2, 5, 'Incomplete OpenGraph tags'],
-      [!hasSitemap, 5, 'No XML sitemap found'],
+      [hasSitemap === false, 5, 'No XML sitemap found'],
     ];
     for (const [bad, pen, msg] of checks) if (bad) { seo -= pen; issues.push(msg); }
     const geo = 40 + (hasLlms ? 25 : 0) + (jsonLdTypes.length ? 20 : 0) + (html.length > 4000 ? 15 : 0) - Math.min(30, blockedAiBots.length * 10);
-    if (!hasLlms) issues.push('Missing /llms.txt for AI-Search (GEO)');
+    if (hasLlms === false) issues.push('Missing /llms.txt for AI-Search (GEO)');
     if (!jsonLdTypes.length) issues.push('Missing JSON-LD structured data');
     if (blockedAiBots.length) issues.push(`robots.txt blocks AI bots: ${blockedAiBots.join(', ')}`);
     return {
       url: page.url, final_url: page.url, http_status: page.status, ttfb_ms: local ? null : ttfb,
-      source: local ? 'worker-render' : 'http',
+      source: local ? 'worker-render' : 'http', auxiliary_checks_requested: checkAux,
+      partial: unavailable.length > 0, unavailable,
+      seo_score_range: [Math.max(0, seo - (hasSitemap === null ? 5 : 0)), seo],
+      ai_geo_score_range: [Math.max(0, geo - (hasRobots === null ? 30 : 0)), Math.min(100, geo + (hasLlms === null ? 25 : 0))],
       seo_score: Math.max(0, Math.min(100, seo)), ai_geo_score: Math.max(0, Math.min(100, geo)),
       title, title_len: title.length, meta_description_len: metaDesc.length, h1_count: h1Count, canonical,
       has_viewport: hasViewport, open_graph_tags: ogTags, json_ld_types: jsonLdTypes,
@@ -144,7 +193,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const params = new URLSearchParams({q: q+' when:'+wh, hl: lg+'-'+cc, gl: cc, ceid: cc+':'+lg});
     const r = await fetchText('https://news.google.com/rss/search?'+params, { maxBytes: 1_500_000, cfCacheTtl: 180, timeoutMs: 8500, retries: 0 });
     const unavailable = () => new FeedUnavailable('GOOGLE_NEWS', r.status, 'https://news.google.com/search?'+params);
-    if (!r.ok || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text) || !/<\/channel>\s*<\/rss>/i.test(r.text)) throw unavailable();
+    if (r.status !== 200 || !/<rss\b/i.test(r.text) || !/<channel\b/i.test(r.text) || !/<\/channel>\s*<\/rss>/i.test(r.text)) throw unavailable();
     const items = parseRssItems(r.text, safeLimit);
     if ((!items.length && /<item\b/i.test(r.text)) || items.some(it => !it.title || !it.link)) throw unavailable();
     return items.map((it) => ({
@@ -162,7 +211,16 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
     if (r.blocked_ssrf) {
       return { domain: dom, url: r.url, status: 'blocked_ssrf', blocked_ssrf: true, error: r.error, dns_resolves: false, emails: [], email_count: 0, linkedin: '', twitter_x: '', tech_stack: [] };
     }
-    const html = r.text || '';
+    if (r.status !== 200 || !hasText(r.text) || /\bjson\b/i.test(r.headers?.get('content-type') || '')) {
+      // Do not extract contact details or technology signatures from an upstream error page.
+      return {
+        domain: dom, url: r.url, status: r.status === 200 ? 'unreadable' : 'http_' + r.status,
+        http_status: r.status, dns_resolves: r.status > 0 ? true : null,
+        error: 'Website unavailable for domain enrichment.', partial: true,
+        emails: [], email_count: null, linkedin: '', twitter_x: '', tech_stack: [],
+      };
+    }
+    const html = r.text;
     const emails = [...new Set((html.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []).filter((e) => !/\.(png|jpg|svg|webp|css|js)$/i.test(e)))].slice(0, 10);
     return {
       domain: dom, url: r.url, status: r.ok ? 'ok' : `http_${r.status}`, dns_resolves: r.status > 0,
@@ -174,51 +232,74 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
   });
 }
 
-/** 5. Live 2026 Apple App Store reviews extractor — parallel, direct regex (zero double-JSON). */
-export async function engineAppStore({ appIds = ['1232780281'], countries = ['us'] }) {
-  const pairs = [];
-  for (const id of toStringArray(appIds, ['1232780281']).slice(0, 3)) {
-    const cleanId = id.replace(/\D/g, '');
-    if (!cleanId) continue;
-    for (const rawCc of toStringArray(countries, ['us']).slice(0, 2)) {
-      pairs.push([cleanId, sanitizeToken(rawCc, 'us', 4).toLowerCase()]);
-    }
-  }
-  const batches = await mapConcurrent(pairs, 4, async ([cleanId, cc]) => {
-    const r = await fetchText(`https://apps.apple.com/${cc}/app/id${encodeURIComponent(cleanId)}?see-all=reviews`, { maxBytes: 1_500_000, cfCacheTtl: 300 });
-    const m = r.text.match(/<script[^>]+id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) return [];
-    const rows = [];
-    for (const rev of [...m[1].matchAll(/"rating":(\d),"title":"([^"]{1,120})","review":"([^"]{1,400})"/g)].slice(0, 20)) {
-      const content = rev[3];
+// Apple's view data is structured JSON. Ratings, escaped text and field order vary by storefront.
+export function appReviewRows(text, appId, country) {
+  const raw = text.match(/<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+  if (!raw) throw new FeedUnavailable('APP_STORE', 200);
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new FeedUnavailable('APP_STORE', 200); }
+  const stack = [data], rows = [], seen = new Set();
+  while (stack.length && rows.length < 20) {
+    const entry = stack.pop();
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.$kind === 'Review' && entry.id) {
+      const rating = Number(entry.rating), title = String(entry.title || ''), content = String(entry.contents || '');
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5 || (!content && !title) || seen.has(entry.id)) continue;
+      seen.add(entry.id);
       const tags = [];
       if (/crash|bug|freeze|broken/i.test(content)) tags.push('bug_crash');
       if (/paywall|subscription|price|expensive/i.test(content)) tags.push('pricing_paywall');
-      rows.push({ app_id: cleanId, country: cc, rating: Number(rev[1]), title: rev[2], content, signal_tags: tags });
+      rows.push({ app_id: appId, country, rating, title, content, signal_tags: tags });
+      continue;
     }
-    return rows;
+    const values = Object.values(entry);
+    for (let i = values.length - 1; i >= 0; --i) if (values[i] && typeof values[i] === 'object') stack.push(values[i]);
+  }
+  if (!rows.length) throw new FeedUnavailable('APP_STORE', 200);
+  return rows;
+}
+
+export async function engineAppStore({ appIds = ['1232780281'], countries = ['us'] }) {
+  const pairs = [];
+  for (const id of toStringArray(appIds, ['1232780281']).slice(0, 3)) {
+    for (const cc of toStringArray(countries, ['us']).slice(0, 2)) {
+      if (!/^\d{1,16}$/.test(id) || !/^[a-z]{2}$/i.test(cc)) {
+        throw Object.assign(new Error('Use numeric App Store IDs and two-letter storefront codes.'), { statusCode: 400 });
+      }
+      pairs.push([id, cc.toLowerCase()]);
+    }
+  }
+  const batches = await mapConcurrent(pairs, 4, async ([id, cc]) => {
+    const r = await fetchText('https://apps.apple.com/' + cc + '/app/id' + id + '?see-all=reviews', { maxBytes: 1_500_000, cfCacheTtl: 300 });
+    if (r.status !== 200) throw new FeedUnavailable('APP_STORE', r.status);
+    return appReviewRows(r.text, id, cc);
   });
   return batches.flat();
 }
 
-/** 6. Apple Podcasts host email & RSS extractor — parallel + 24KB header-only RSS stream (10x-40x faster). */
+/** 6. Apple Podcasts host email & RSS extractor — parallel + bounded RSS header read. */
 export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }) {
   const safeLimit = clampInt(limit, 6, 1, 15);
   const kws = toStringArray(keywords, ['SaaS founders']).slice(0, 3);
   const searchResults = await mapConcurrent(kws, 3, async (kw) => {
     const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, { cfCacheTtl: 300 });
-    return (r.data?.results || []).slice(0, safeLimit).map((p) => ({ kw, p }));
+    if (!completeJson(r) || !validPage(r.data.results, r.data.resultCount) ||
+        r.data.results.some(p => !completeRecord(p) || !hasText(p.collectionName))) {
+      throw new FeedUnavailable('PODCASTS', r.status);
+    }
+    return r.data.results.slice(0, safeLimit).map((p) => ({ kw, p }));
   });
   const candidates = searchResults.flat().slice(0, safeLimit * 2);
   return mapConcurrent(candidates, 8, async ({ kw, p }) => {
-    let hostEmail = '';
+    let hostEmail = '', feedStatus = 'no_feed';
     if (p.feedUrl) {
       const rss = await safeFetchText(p.feedUrl, { timeoutMs: 4000, maxBytes: 24_576 });
-      if (rss.ok) hostEmail = (rss.text.match(/<itunes:email>([^<]+)<\/itunes:email>/i)?.[1] || '').trim();
+      feedStatus = rss.status === 200 && /<(?:rss|feed|channel)\b/i.test(rss.text) ? 'checked' : 'unavailable';
+      if (feedStatus === 'checked') hostEmail = (rss.text.match(/<itunes:email>([^<]+)<\/itunes:email>/i)?.[1] || '').trim();
     }
     return {
       keyword: kw, podcast_name: p.collectionName || '', host_name: p.artistName || '',
-      host_email: hostEmail, feed_url: p.feedUrl || '', primary_genre: p.primaryGenreName || '',
+      feed_status: feedStatus, partial: feedStatus === 'unavailable', host_email: hostEmail, feed_url: p.feedUrl || '', primary_genre: p.primaryGenreName || '',
     };
   });
 }
@@ -233,17 +314,20 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
       safeFetchText(`https://${dom}`, { maxBytes: 512_000 }),
     ]);
     if (prod.blocked_ssrf || home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error }];
-    if (!prod.ok || !Array.isArray(prod.data?.products)) {
-      return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable.' }];
+    if (!completeJson(prod) || !Array.isArray(prod.data?.products) ||
+        prod.data.products.some(p => !completeRecord(p) || (!p.id && !p.title) || (p.variants != null &&
+          (!Array.isArray(p.variants) || p.variants.some(v => !v || typeof v !== 'object' || Array.isArray(v)))))) {
+      return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable. For your own store, open the Shopify app or use a product export.' }];
     }
-    const apps = SHOPIFY_APPS.filter(([, re]) => re.test(home.text || '')).map(([name]) => name);
+    const apps = home.status === 200 && hasText(home.text)
+      ? SHOPIFY_APPS.filter(([, re]) => re.test(home.text)).map(([name]) => name) : null;
     return (prod.data?.products || []).slice(0, safeLimit).map((p) => {
       const variants = Array.isArray(p.variants) ? p.variants.filter(Boolean) : [];
       const prices = variants.map(v => String(v.price ?? '').trim()).filter(v => /^\d+(?:\.\d+)?$/.test(v)).map(Number).filter(Number.isFinite);
       const codes = new Set(variants.map(v => String(v.currency || p.currency || prod.data.currency || '').toUpperCase()));
       const candidate = codes.size === 1 ? [...codes][0] : '';
       const currency = /^[A-Z]{3}$/.test(candidate) ? candidate : null;
-      const known = codes.size === 1 && prices.length;
+      const known = codes.size === 1 && prices.length && prices.length === variants.length;
       const low = known ? Math.min(...prices) : null;
       const high = known ? Math.max(...prices) : null;
       const available = variants.some(v => v.available === true) ? true :
@@ -253,11 +337,13 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
         product_type: p.product_type || '', product_url: `https://${dom}/products/${p.handle || ''}`,
         currency, price_min:low, price_max:high,
         price_min_usd:currency === 'USD' ? low : null, price_max_usd:currency === 'USD' ? high : null,
-        in_stock:available, store_apps:home.ok ? apps : null,
+        in_stock:available, store_apps:apps, partial: apps === null,
       };
     });
   });
-  return batches.flat().slice(0, safeLimit);
+  // Preserve failure rows even when a successful store fills the product limit.
+  const rows = batches.flat();
+  return [...rows.filter(row => !row.error).slice(0, safeLimit), ...rows.filter(row => row.error)];
 }
 
 /** 8. Substack newsletter archive extractor (SSRF-safe, parallel). */
@@ -268,9 +354,14 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
     const base = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
     const r = await safeFetchJson(`${base}/api/v1/archive?sort=new&limit=${safeLimit}`, { maxBytes: 1_000_000 });
     if (r.blocked_ssrf) return [{ publication: pub, blocked_ssrf: true, error: r.error }];
-    return (Array.isArray(r.data) ? r.data : []).slice(0, safeLimit).map((p) => ({
+    // Different publication versions return either a bare list or a posts envelope.
+    const posts = Array.isArray(r.data) ? r.data : r.data?.posts;
+    if (!completeJson(r) || !Array.isArray(posts) || posts.some(post => !completeRecord(post) || !hasText(post.canonical_url))) {
+      throw new FeedUnavailable('SUBSTACK', r.status);
+    }
+    return posts.slice(0, safeLimit).map((p) => ({
       publication: base, title: p.title || '', subtitle: p.subtitle || '', post_date: p.post_date || '',
-      canonical_url: p.canonical_url || '', reaction_count: p.reaction_count || 0, comment_count: p.comment_count || 0,
+      canonical_url: p.canonical_url || '', reaction_count: p.reaction_count ?? null, comment_count: p.comment_count ?? null,
     }));
   });
   return batches.flat().slice(0, safeLimit);
@@ -285,7 +376,7 @@ async function readEdgar(url, maxBytes) {
   nextEdgarRequest = start + 150;
   if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
   const response = await fetchText(url, { maxBytes, cfCacheTtl: 180, retries: 0 });
-  if (!response.ok) throw new FeedUnavailable('SEC', response.status);
+  if (response.status !== 200) throw new FeedUnavailable('SEC', response.status);
   return response.text;
 }
 
@@ -340,8 +431,16 @@ export async function engineBiotech({ condition = '', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const condQ = condition ? `&query.cond=${encodeURIComponent(condition)}` : '';
   const r = await fetchJson(`https://clinicaltrials.gov/api/v2/studies?filter.overallStatus=ACTIVE_NOT_RECRUITING,RECRUITING&query.term=AREA[Phase]PHASE3+AND+AREA[LeadSponsorClass]INDUSTRY${condQ}&pageSize=${safeLimit}`, { cfCacheTtl: 300 });
-  return (r.data?.studies || []).slice(0, safeLimit).map((s) => {
-    const p = s.protocolSection || {};
+  const studies = r.data?.studies;
+  if (!completeJson(r) || !validPage(studies, r.data.totalCount) || (!studies.length && r.data.nextPageToken) ||
+      studies.some(study => {
+        const id = study?.protocolSection?.identificationModule;
+        return !completeRecord(study) || !hasText(id?.nctId) || !/^NCT\d{8}$/.test(id.nctId) || !hasText(id.briefTitle);
+      })) {
+    throw new FeedUnavailable('CLINICAL_TRIALS', r.status);
+  }
+  return studies.slice(0, safeLimit).map((s) => {
+    const p = s.protocolSection;
     return {
       nct_id: p.identificationModule?.nctId || '', title: p.identificationModule?.briefTitle || '',
       sponsor: p.sponsorCollaboratorsModule?.leadSponsor?.name || '', status: p.statusModule?.overallStatus || '',

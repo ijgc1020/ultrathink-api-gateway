@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import worker from './src/index.js';
+import { appReviewRows, FeedUnavailable } from './src/engines_core.js';
+import { auditEuSiteCompliance, validateEinvoiceXml } from './src/engines_compliance.js';
+import { runEdgeCached, clearL1EdgeCache, isCacheablePayload } from './src/edge_cache.js';
+
+const call = (path, body) => worker.fetch(new Request('https://api.eurocompliancestudio.com' + path,
+  body ? { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) } : {}), {}, {});
+const mcp = async (name, args) => (await (await call('/mcp', {jsonrpc:'2.0', id:1, method:'tools/call',
+  params:{name,arguments:args}})).json()).result;
+
+test('concurrent cache fills share one computation but never object references', async () => {
+  clearL1EdgeCache();
+  let count=0;
+  const fill = () => runEdgeCached('one',20,async () => ({rows:[++count]}));
+  const batch=await Promise.all(Array.from({length:128},fill));
+  assert.equal(count,1);
+  assert.equal(batch.filter(r=>r.cacheStatus === 'COALESCED').length,127);
+  batch[0].data.rows.push(2);
+  batch[1].data.rows.push(3);
+  assert.deepEqual(batch[2].data.rows,[1]);
+  assert.deepEqual((await fill()).data.rows,[1]);
+});
+test('a rejected or incomplete fill never poisons subsequent requests',async()=>{
+  clearL1EdgeCache();
+  let count=0;
+  const fail=()=>runEdgeCached('retry',30,async()=>{count++; throw Error('offline');});
+  const results=await Promise.allSettled([fail(),fail(),fail()]);
+  assert.equal(count,1);
+  assert(results.every(r=>r.status==='rejected'));
+  for (const payload of [{partial:true},{site_compliance:{partial:true}},{error:'bad'}, {sources_checked:['sec_unavailable']}]) {
+    assert(!isCacheablePayload(payload));
+    assert.equal((await runEdgeCached('retry',30,async()=>payload)).cacheStatus,'MISS');
+  }
+  assert.equal((await runEdgeCached('retry',30,async()=>({ok:true}))).cacheStatus,'MISS');
+});
+test('L2 promotion honors original expiration even one millisecond before expiry',async t=>{
+  clearL1EdgeCache();
+  const old=Object.getOwnPropertyDescriptor(globalThis,'caches');
+  let now=1e6, stored, count=0;
+  t.mock.method(Date,'now',()=>now);
+  Object.defineProperty(globalThis,'caches',{configurable:true,value:{default:{
+    async put(_,res){stored=res;}, async match(){return stored?.clone();}
+  }}});
+  t.after(()=>{if(old) Object.defineProperty(globalThis,'caches',old); else delete globalThis.caches; clearL1EdgeCache();});
+  const read=()=>runEdgeCached('ttl',90,async()=>({id:++count}));
+  assert.equal((await read()).cacheStatus,'MISS');
+  now+=89999;
+  assert.equal((await read()).cacheStatus,'L2_HIT');
+  now++;
+  assert.equal((await read()).data.id,2);
+});
+test('DNS resolver failure is unknown, NXDOMAIN is absent, fallback handles split TXT',async t=>{
+  const ok=text=>({ok:true,status:200,text});
+  const render=()=>({page:ok('<html lang="en"><label for="x">X</label><input id="x"><script>"<input>"</script></html>'),
+    files:[ok('User-agent: *'),ok('# Web\n\n> A short description.\n\n## Links\n- [Web](https://example.com)')],
+    legal:{imprint:ok('Imprint'),privacy:ok('Privacy'),accessibility:ok('Accessibility')}});
+  let mode='outage';
+  t.mock.method(globalThis,'fetch', async url=>{
+    if(String(url).includes('cloudflare-dns')) return Response.json({}, {status:503});
+    if(mode==='outage') return Response.json({Status:0,Answer:[{}]});
+    if(mode==='absent') return Response.json({Status:3});
+    const data=String(url).includes('_dmarc') ? '"v=DMA" "RC1; p=none"' : '"v=spf1 -all"';
+    return Response.json({Status:0,Answer:[{type:16,data}]});
+  });
+  const check=()=>auditEuSiteCompliance('https://example.com',render);
+  const offline=await check();
+  assert.equal(offline.source,'worker-render');
+  assert.equal(offline.bfsg_accessibility.inputs_missing_label,0);
+  assert.equal(offline.email_auth.has_dmarc,null);
+  assert.equal(offline.email_auth.has_spf,null);
+  assert(offline.partial);
+  mode='absent';
+  const absent=await check();
+  assert.equal(absent.email_auth.has_dmarc,false);
+  assert.equal(absent.compliance_score,offline.compliance_score-13);
+  mode='ok';
+  const complete=await check();
+  assert.equal(complete.email_auth.has_dmarc,true);
+  assert.equal(complete.email_auth.has_spf,true);
+  assert.equal(complete.email_auth.resolvers.spf,'google');
+  assert.equal(complete.compliance_score,offline.compliance_score);
+});
+test('Apple parses real Review entries in field-independent order with deduplication',()=>{
+  const review={contents:'A "crash" after subscription', title:'Update', id:'a', rating:2, $kind:'Review'};
+  const page=data=>'<script id="serialized-server-data">'+JSON.stringify(data)+'</script>';
+  const rows=appReviewRows(page([{review},review,{...review,rating:6,id:'b'}]),'42','us');
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].content,review.contents);
+  assert.deepEqual(rows[0].signal_tags,['bug_crash','pricing_paywall']);
+  for(const raw of ['<html>blocked</html>',page([]),page([{rating:null}])])
+    assert.throws(()=>appReviewRows(raw,'42','us'),FeedUnavailable);
+});
+for(const [path,empty,nonempty] of [
+  ['/v1/substack-posts', {posts:[]}, {posts:[{canonical_url:'https://example.com/p/example',title:'Example'}]}],
+  ['/v1/podcast-leads',{results:[]},{results:[{collectionName:'Test'}]}],
+  ['/v1/google-news','<rss><channel></channel></rss>','<rss><channel><item><title>T</title><link>https://example.com</link></item></channel></rss>']
+]) test(path+' separates malformed, unavailable, empty and legitimate feeds',async t=>{
+  let payload={}, status=200;
+  t.mock.method(globalThis,'fetch',async()=>typeof payload==='string'?new Response(payload,{status}):Response.json(payload,{status}));
+  for(const [value,code,want,n] of [[{},200,503],[{},403,503],[empty,200,200,0],[nonempty,200,200,1]]){
+    payload=value; status=code;
+    const result=await call(path);
+    assert.equal(result.status,want);
+    if(!n) assert.match(result.headers.get('cache-control'),/no-store/);
+    if(want===200) assert.equal((await result.json()).count,n);
+  }
+});
+test('mixed catalog responses preserve denied storefront and currency uncertainty',async t=>{
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(String(url).includes('bad.example.com')) return new Response('',{status:429});
+    if(!String(url).includes('products.json')) return new Response('<html></html>');
+    return Response.json({products:[{id:1,title:'Test',variants:[{price:'1.00',currency:'GBP'}]}]});
+  });
+  const denied=await call('/v1/shopify-catalog?store=bad.example.com');
+  assert.equal(denied.status,503);
+  assert.equal((await denied.json()).upstream_status,429);
+  const response=await call('/v1/shopify-catalog?stores=good.example.com,bad.example.com&limit=1');
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const mixed=await response.json();
+  assert.equal(mixed.partial,true);
+  assert.equal(mixed.data[0].price_min_usd,null);
+  assert.equal(mixed.data[0].price_min,1);
+  assert.equal(mixed.data[1].http_status,429);
+});
+for (const format of ['xrechnung','factur-x']) test(format+' high-value last item, ambiguous XML and rejected quantity on REST and MCP',async()=>{
+  const item={description:'Test',qty:1,unitPrice:1};
+  const form={format,invoiceNumber:'QA-77',issueDate:'2026-12-01',sellerName:'Example',buyerName:'Test',buyerReference:'BR-1',
+    vatRatePct:19,items:[...Array(50).fill(item),{...item,unitPrice:500}]};
+  const res=await call('/v1/einvoice-generate',form);
+  assert.equal(res.status,200);
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  const a=(await res.json()).data[0];
+  const b=JSON.parse((await mcp('generate_einvoice_xml',form)).content[0].text).data[0];
+  for(const draft of [a,b]){
+    assert.equal(draft.totals.net,550);
+    assert.equal(draft.line_count,51);
+    assert.equal(draft.draft_checks_passed,true);
+    assert.equal(draft.self_validated_en16931,null);
+    const usd=validateEinvoiceXml(draft.xml.replaceAll('EUR','USD'));
+    assert(usd.valid,JSON.stringify(usd.errors));
+    assert(usd.invoice_review_csv.includes('USD'));
+    assert(!usd.datev_extf_csv && !usd.epc_girocode_payload);
+  }
+  const tags=format==='xrechnung'?['cac:AccountingSupplierParty','cac:AccountingCustomerParty','cbc:InvoiceTypeCode','cac:LegalMonetaryTotal']:
+    ['rsm:ExchangedDocument','ram:BuyerTradeParty','ram:SellerTradeParty','ram:TypeCode','ram:ID'];
+  for(const tag of tags){
+    const pos=tag==='ram:ID'?a.xml.indexOf('<rsm:ExchangedDocument>'):0;
+    const ix=a.xml.indexOf('<'+tag+'>',pos);
+    assert(ix>=0,tag);
+    const bad=validateEinvoiceXml(a.xml.slice(0,ix)+'<'+tag+'>381</'+tag+'>'+a.xml.slice(ix));
+    assert(!bad.valid && !bad.invoice_review_csv && !bad.epc_girocode_payload,tag);
+  }
+  const bad={...form,items:[{...item,qty:0}]};
+  assert.equal((await call('/v1/einvoice-generate',bad)).status,400);
+  assert.equal((await mcp('generate_einvoice_xml',bad)).isError,true);
+});
+
+test('customs inputs are never clamped, supplied rates are labeled, incomplete codes withhold estimates',async t=>{
+  const url='/v1/import-duty-calc?hts=8471300100&';
+  let calls=0;
+  t.mock.method(globalThis,'fetch', async () => {
+    calls++;return Response.json([{htsno:'8471.30.0100',general:'5%'}]);
+  });
+  for (const args of ['','value_usd=0','value_usd=-1','value_usd=abc','value_usd=0.001','value_usd=',
+    ...['origin=','qty=0','qty=2.5','qty=','dest=CA','dest=GB','freight_usd=-1','base_rate_pct='].map(q=>'value_usd=100&'+q)]) {
+    assert.equal((await call(url+args)).status,400,args);
+  }
+  for (const valueUsd of [false,[],0,null,'0',-1,{}]) {
+    assert.equal((await mcp('calculate_import_duty',{hts:'8471300100',valueUsd})).isError,true);
+  }
+  for (const [dest,rate,due] of [['UK',10,12],['US',10,10],['US',0,0]]) {
+    const r=await call(url+'value_usd=100&freight_usd=20&dest='+dest+'&base_rate_pct='+rate);
+    const data=(await r.json()).data[0];
+    assert.equal(data.rate_source,'user_supplied');
+    assert.equal(data.breakdown_usd.base_duty_usd,due);
+    assert.equal(data.breakdown_usd.total_landed_cost_usd,null);
+    assert.equal(data.partial,true);
+  }
+  assert.equal(calls,0);
+  const result=(await (await call(url+'value_usd=0.10')).json()).data[0];
+  assert.equal(result.breakdown_usd.base_duty_usd,0.01);
+  assert.equal(calls,1);
+});
+test('a CPSC provider error in a successful response cannot clear a recall screen',async t=>{
+  t.mock.method(globalThis,'fetch',async u=>String(u).includes('saferproducts.gov')
+    ? Response.json([{RecallID:0,Title:'Error retrieving Recalls'}])
+    : String(u).includes('economie.gouv.fr') ? Response.json({results:[]}) : new Response('',{status:503}));
+  const r=await call('/v1/global-recalls?source=US');
+  assert.equal(r.status,503);
+  const all=await call('/v1/global-recalls');
+  const doc=await all.json();
+  assert(doc.partial && doc.coverage.unavailable.includes('US_CPSC'));
+  assert.match(all.headers.get('cache-control'),/no-store/);
+});
+test('accessibility draft preserves missing DNS coverage and does not claim a manual audit',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>new Response('',{status:503}));
+  const r=await call('/v1/bfsg-statement?url=https://eurocompliancestudio.com&lang=en');
+  const doc=await r.json();
+  assert(doc.partial && doc.data[0].partial);
+  assert.equal(doc.data[0].conformance_status,'not_assessed');
+  assert.equal(doc.data[0].manual_review_required,true);
+  assert.match(doc.data[0].statement_html,/Complete a manual review/);
+  assert.match(r.headers.get('cache-control'),/no-store/);
+});
+
+test('public REST still works when both regional cache operations fail',async t=>{
+  const old=Object.getOwnPropertyDescriptor(globalThis,'caches');
+  const fail=async()=>{throw Error('temporarily unavailable');};
+  Object.defineProperty(globalThis,'caches',{configurable:true,value:{default:{match:fail,put:fail}}});
+  t.after(()=>{if(old) Object.defineProperty(globalThis,'caches',old); else delete globalThis.caches;});
+  t.mock.method(globalThis,'fetch',async()=>Response.json({posts:[{canonical_url:'https://example.com/fallback'}]}));
+  const writes=[];
+  const response=await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/substack-posts?pub=fallback.example.com'),{},
+    {waitUntil:promise=>writes.push(promise)});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).count,1);
+  assert.equal(writes.length,1);
+  await Promise.all(writes);
+});
