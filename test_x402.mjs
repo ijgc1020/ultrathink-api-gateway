@@ -408,11 +408,24 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
   assert(pm.orderbooks.yes.dynamic_taker_fee_bps <= 500);
   assert.equal(pm.kalshi_cross_venue.status, 'ok', 'Kalshi events fetch must succeed without hitting stream byte cap');
 
-  // 4. Token Verdict: Solana WSOL (CLEAR + risk_breakdown), Solana USDC (NOT AVOID), Base USDC (~$1.00, NOT $127), Cross-chain ETH USDC on Base (400!)
+  // 4. A live token must reflect its current evidence, including unavailable contract checks.
   const wsol = await (await call('/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112', { headers: proHdr }, PRO_ENV)).json();
   for (const k of X402_ENDPOINTS[3].requiredOutputKeys) assert(k in wsol, `Missing ${k}`);
-  assert.equal(wsol.verdict, 'CLEAR');
-  assert(wsol.risk_breakdown && typeof wsol.risk_breakdown.contract_score === 'number');
+  assert.equal(wsol.chain, 'solana');
+  assert.equal(wsol.address, 'So11111111111111111111111111111111111111112');
+  assert(wsol.liquidity.pair_count > 0 && wsol.liquidity.total_liquidity_usd > 0);
+  assert(wsol.sources_checked.includes('dexscreener'));
+  if (wsol.warnings.includes('INCOMPLETE_CONTRACT_CHECKS')) {
+    assert.equal(wsol.verdict, 'WARN');
+    assert(wsol.safety_score <= 55);
+    assert(wsol.risk_breakdown.contract_score === null || wsol.risk_breakdown.tax_score === null);
+    assert.notEqual(process.env.REQUIRE_LIVE_TOKEN,'1','Live contract evidence incomplete');
+  } else {
+    assert.equal(wsol.verdict,'CLEAR');
+    assert.deepEqual(wsol.warnings,[]);
+    assert(wsol.sources_checked.includes('goplus_security'));
+    assert.equal(typeof wsol.risk_breakdown.contract_score, 'number');
+  }
 
   const solUsdc = await (await call('/v1/x402/token-verdict?chain=solana&address=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', { headers: proHdr }, PRO_ENV)).json();
   assert.notEqual(solUsdc.verdict, 'AVOID', 'Regulated Solana USDC must not be AVOID');
@@ -652,4 +665,9 @@ test('token evidence belongs to the requested chain and exact mint, and missing 
   const frozen=await engineTokenVerdict({address});
   assert.equal(frozen.security.freeze_authority_active,true);
   assert.equal(frozen.verdict,'AVOID');
+  result[address].freezable.status=0;
+  const verified=await engineTokenVerdict({address});
+  assert.equal(verified.verdict,'CLEAR');
+  assert.deepEqual(verified.warnings,[]);
+  assert.equal(verified.risk_breakdown.contract_score,100);
 });
