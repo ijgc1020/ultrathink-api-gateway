@@ -385,7 +385,10 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     throw Object.assign(new Error('SEC submission identity unavailable.'),{statusCode:503});
   }
   const company = {
-    ticker: (sub.tickers?.[0] || resolved.ticker).toUpperCase(),
+    // A CIK can cover multiple listed share classes. Keep the class resolved
+    // by the ticker map. A CIK-only request can use the first listed symbol.
+    ticker: /^\d+$/.test(resolved.ticker) && Array.isArray(sub.tickers) && typeof sub.tickers[0]==='string' && sub.tickers[0].trim()
+      ? sub.tickers[0].trim().toUpperCase() : resolved.ticker,
     cik: resolved.cik,
     name: String(sub.name || resolved.title || ''),
     sic: String(sub.sic || ''),
@@ -1084,32 +1087,66 @@ function tokenResponseIssue(response) {
   return completeRecord(data) ? null : 'UPSTREAM_ERROR';
 }
 
+// GoPlus reports application failures inside HTTP 200. Only documented reason
+// categories cross the diagnostic boundary, never its message or arbitrary codes.
+// https://docs.gopluslabs.io/reference/api-status-code
+const GOPLUS_FAILURES = new Map([
+  [2, 'PARTIAL_RESULT'],
+  [2004, 'INVALID_ADDRESS'],
+  [2018, 'UNSUPPORTED_CHAIN'],
+  [2020, 'NOT_CONTRACT'],
+  [2021, 'NO_INFORMATION'],
+  [2022, 'UNSUPPORTED_CHAIN'],
+  [4023, 'ACCESS_DENIED'],
+  [4029, 'RATE_LIMITED'],
+  [5000, 'PROVIDER_ERROR'],
+]);
+
+function goPlusRecord(value, flag = false) {
+  return completeRecord(value)
+    && ['complete', 'ok', 'success'].every(k => !Object.hasOwn(value, k) || value[k] === true)
+    && (!Object.hasOwn(value, 'code') || value.code === 1)
+    && (value.message == null || (typeof value.message === 'string' && /^(ok|success)?$/i.test(value.message.trim())))
+    && (flag ? knownFlag(value.status) : !Object.hasOwn(value, 'status') || value.status === 200 ||
+      (typeof value.status === 'string' && /^(ok|success|200)$/i.test(value.status.trim())));
+}
+
+function solFlag(row) {
+  return goPlusRecord(row, true) ? row.status : null;
+}
+
 function goPlusEvidence(response, matches, isSol) {
   const missing = (reason, status = 'unavailable') => ({ status: tokenStatus(response, status, reason) });
+  // HTTP denials and truncated bodies take precedence over any JSON content.
+  if (response.ok && response.status === 200) {
+    const raw = response.data?.code;
+    const failure = GOPLUS_FAILURES.get(typeof raw === 'string' && /^([1-9]\d{3}|2)$/.test(raw) ? Number(raw) : raw);
+    if (failure) return missing(failure);
+  }
   const issue = tokenResponseIssue(response);
   if (issue) return missing(issue);
   const { code, result } = response.data;
   if (code !== 1) return missing(code == null ? 'INVALID_RESPONSE' : 'UPSTREAM_ERROR');
-  if (!completeRecord(result)) return missing('INVALID_RESPONSE');
+  if (!goPlusRecord(response.data)) return missing('UPSTREAM_ERROR');
+  if (!goPlusRecord(result)) return missing('INVALID_RESPONSE');
   const keys = Object.keys(result);
   if (!keys.length) return missing('NO_RECORD', 'empty');
-  const matched = keys.filter(matches);
-  if (matched.length !== 1) return missing('IDENTITY_MISMATCH');
-  const gp = result[matched[0]];
-  if (!completeRecord(gp) || !Object.keys(gp).length) return missing('INVALID_RECORD');
+  if (keys.length !== 1 || !matches(keys[0])) return missing('IDENTITY_MISMATCH');
+  const gp = result[keys[0]];
+  if (!goPlusRecord(gp) || !Object.keys(gp).length) return missing('INVALID_RECORD');
   if (gp.address != null && !matches(gp.address)) return missing('IDENTITY_MISMATCH');
 
   // GoPlus reports EVM tax fractions and Solana fee basis points. Legacy mints can have an empty fee object.
   const fee = gp.transfer_fee;
-  const noFee = fee == null || (completeRecord(fee) && !Object.keys(fee).length);
+  const noFee = goPlusRecord(fee) && !Object.keys(fee).length;
   const solBps = noFee ? 0 : quoteNumber(fee?.current_fee_rate?.fee_basis_points);
-  const validSolFee = noFee || (completeRecord(fee) && completeRecord(fee.current_fee_rate)
+  const validSolFee = noFee || (goPlusRecord(fee) && goPlusRecord(fee.current_fee_rate)
     && Number.isInteger(solBps) && solBps <= 10_000);
   const validTax = n => quoteNumber(n) !== null && Number(n) <= 1;
   const taxesKnown = isSol ? validSolFee : validTax(gp.buy_tax) && validTax(gp.sell_tax);
   const taxPct = n => isSol ? (validSolFee ? round(solBps / 100, 2) : null)
     : validTax(n) ? round(Number(n) * 100, 2) : null;
-  const flags = isSol ? [gp.mintable, gp.freezable, gp.closable].map(v => completeRecord(v) ? v.status : null)
+  const flags = isSol ? [gp.mintable, gp.freezable, gp.closable].map(solFlag)
     : [gp.is_honeypot, gp.is_mintable, gp.is_blacklisted, gp.transfer_pausable];
   const contractKnown = flags.every(knownFlag);
   const reason = !contractKnown && !taxesKnown ? 'INCOMPLETE_CONTRACT_AND_FEES'
@@ -1202,7 +1239,8 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 
   const lookupAddr = isSol ? addr : addr.toLowerCase();
   const [gpRes, dexRes, rcRes] = await Promise.all([
-    fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 }),
+    // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.
+    fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual' }),
     fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 }),
     isSol ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { requireFull200: true, timeoutMs: 5500, cfCacheTtl: 60 }) : Promise.resolve({ ok: false, data: null }),
   ]);
@@ -1246,7 +1284,6 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const gpSafe = gp || {};
   const isHoneypot = gpSafe.is_honeypot === '1' || gpSafe.is_honeypot === 1;
   const enabled = v => v === 1 || v === '1';
-  const solFlag = row => completeRecord(row) ? row.status : null;
   const mintFlag = isSol ? solFlag(gpSafe.mintable) : gpSafe.is_mintable;
   const freezeFlags = isSol ? [solFlag(gpSafe.freezable), solFlag(gpSafe.closable)]
     : [gpSafe.is_blacklisted, gpSafe.transfer_pausable];

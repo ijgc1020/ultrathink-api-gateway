@@ -43,7 +43,15 @@ test('Discovery pages agree with the endpoint and tool lists and link to SEC eva
   assert.equal(manifest.tool_count,count);
   assert.equal(manifest.tools.length,count);
   assert.ok(manifest.description.includes(count+' MCP tools'));
-  assert.equal(manifest.sec_trial_url,origin+'/benchmarks');
+  const trial = 'https://eurocompliancestudio.com/benchmarks';
+  assert.equal(manifest.sec_trial_url,trial);
+  assert.equal((await (await get('/health')).json()).benchmarks_url,trial);
+  const card = await (await get('/.well-known/agent-card.json')).json();
+  assert.equal(card.interfaces.benchmarks,trial);
+  assert.equal(manifest.endpoint,origin+'/mcp');
+  for (const name of ['equity-dd','insider-trades']) {
+    assert.equal(api.paths['/v1/x402/'+name].get.externalDocs.url,trial);
+  }
   assert.ok(manifest.usage.includes('tools/list'));
   assert.equal(manifest.x402_catalog_url,origin+'/.well-known/x402');
   for (const path of ['/llms.txt','/llms-full.txt','/agents.md','/AGENTS.md']) {

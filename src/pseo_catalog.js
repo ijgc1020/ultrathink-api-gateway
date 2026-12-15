@@ -1,3 +1,4 @@
+import { SEC_TRIAL_URL } from './trial.js';
 import { actorGuide } from './actor_directory.js';
 /** 24-page Multilingual Capsule-Content pSEO Catalog, Sitemap XML & /llms-full.txt Builder (v3.2 — tuple-packed). */
 
@@ -165,7 +166,7 @@ export function buildSitemapXml(origin, extraPaths = []) {
 export function secDiscoveryGuide(origin) {
   return `## SEC filing research
 
-- [Try the SEC demo and preview unsigned x402 quotes](${origin}/benchmarks)
+- [Try the SEC demo and preview unsigned x402 quotes](${SEC_TRIAL_URL})
 - [Free NVDA sample](${origin}/v1/demo/equity-dd?ticker=NVDA&limit=5) or MCP tool \`equity_dd_verdict\`. Free tickers are NVDA, AAPL, MSFT, GOOGL and TSLA.
 - For other issuers, use an eligible Pro key or request a quote from [equity research](${origin}/v1/x402/equity-dd?ticker=NVDA&limit=5) or [insider trades](${origin}/v1/x402/insider-trades?ticker=NVDA&limit=5). Both quote 0.020 USDC. Limits count ownership filings, up to 8 for equity and 10 for insider trades.
 - REST returns one SEC record. In MCP, check result.isError before parsing result.content[0].text. Successful calls return JSON with the record at data[0]. Tool errors can be plain text.

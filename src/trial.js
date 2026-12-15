@@ -1,6 +1,8 @@
 import { escHtml } from './utils.js';
 import { BASE_NETWORK, BASE_USDC_ASSET, SOLANA_NETWORK, SOLANA_USDC_ASSET, getPayToConfig, X402_ROUTE_MAP } from './x402.js';
 
+export const SEC_TRIAL_URL = 'https://eurocompliancestudio.com/benchmarks';
+
 // Embedded verbatim. Use browser primitives only, including after bundling.
 const trialScript = String.raw`(function trialApp() {
   const id = name => document.getElementById(name);
@@ -15,6 +17,32 @@ const trialScript = String.raw`(function trialApp() {
     el.textContent = text;
     return el;
   }
+  function filingSources(rows) {
+    if (!rows.length) return node('p','No transaction rows in this sample.');
+    const filings = new Map();
+    for (const row of rows) {
+      if (!filings.has(row.filing_url)) {
+        filings.set(row.filing_url,{date:row.filing_date,names:new Set(),codes:new Map()});
+      }
+      const group = filings.get(row.filing_url);
+      if (row.name.trim()) group.names.add(row.name.trim());
+      const code = row.transaction_code + (row.table==='derivative' ? ' (derivative)' : '');
+      group.codes.set(code,(group.codes.get(code) || 0)+1);
+    }
+    const detail = node('details','');
+    detail.append(node('summary','Inspect filing sources (' + filings.size + ')'));
+    let i=0;
+    for (const [url,group] of filings) {
+      const label = [++i+'. '+group.date,...group.names].join(' · ');
+      const link = node('a',label+' ↗');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.append(node('span',Array.from(group.codes,([code,n])=>code+' × '+n).join(' · ')));
+      detail.append(link);
+    }
+    return detail;
+  }
   function output(data) {
     const summary = data.cluster_summary, rows = data.insider_trades;
     const cik = {NVDA:1045810,AAPL:320193,MSFT:789019,GOOGL:1652044,TSLA:1318605}[ticker];
@@ -28,7 +56,8 @@ const trialScript = String.raw`(function trialApp() {
           typeof r.name !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(r.filing_date) ||
           !/^[A-Z]$/.test(r.transaction_code) || !['non_derivative','derivative'].includes(r.table))) throw Error();
     const partial = data.partial || summary.filings_unavailable > 0;
-    const status = node('p', partial ? 'Partial sample · Some filings could not be read.' : 'Free preview · SEC ownership filings');
+    const status = node('p', summary.filings_unavailable > 0 ? 'Partial sample · Some filings could not be read.'
+      : partial ? 'Partial sample · Check source coverage in the JSON.' : 'Free preview · SEC ownership filings');
     status.className = partial ? 'warn' : 'eyebrow';
     const heading = node('h2',ticker + ' · ' + data.company.name);
     const figures = node('div','');
@@ -39,15 +68,7 @@ const trialScript = String.raw`(function trialApp() {
       pair.append(node('strong',value),node('span',label));
       figures.append(pair);
     }
-    const detail = node('details','');
-    detail.append(node('summary',rows.length ? 'Inspect transaction sources (' + rows.length + ')' : 'No transaction rows in this sample'));
-    for (const row of rows) {
-      const link = node('a',row.filing_date + '  ·  ' + row.transaction_code + '  ·  ' + row.name + ' ↗');
-      link.href = row.filing_url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      detail.append(link);
-    }
+    const detail = filingSources(rows);
     const date = new Date(data.timestamp_utc);
     if (!Number.isFinite(+date)) throw Error();
     result.replaceChildren(status,heading,figures,detail,node('small','Response issued ' + date.toISOString().slice(0,16).replace('T',' ') + ' UTC. Check each filing date.'));
@@ -64,10 +85,31 @@ const trialScript = String.raw`(function trialApp() {
     id('sample').href = '/v1/demo/equity-dd?ticker=' + ticker + '&limit=5';
     result.replaceChildren(node('h2',ticker),node('p','Select Preview to load up to five recent filings for this issuer.'));
     price.replaceChildren();
+    for (const label of document.querySelectorAll('.copy-state')) label.textContent='';
+  }
+  for (const button of document.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const code = id(button.dataset.copy), label = button.previousElementSibling;
+      const token = epoch;
+      label.textContent='';
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        if (token===epoch) label.textContent='Copied';
+      } catch {
+        if (token!==epoch) return;
+        const range=document.createRange(), selection=window.getSelection();
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        label.textContent='Selected. Copy manually.';
+      }
+    });
   }
   for (const tab of tabs) tab.addEventListener('click',() => select(tab));
   async function request(isQuote) {
     const token = epoch, btn = isQuote ? quote : preview, panel = isQuote ? price : result;
+    const initialY = window.scrollY;
+    if (isQuote) price.className='';
     btn.disabled = true;
     const controller = new AbortController();
     const stop = setTimeout(() => controller.abort(),18000);
@@ -96,12 +138,21 @@ const trialScript = String.raw`(function trialApp() {
           node('p','Base or Solana · Up to 10 filings. HTTP 402 received. No funds sent.'));
       }
     } catch {
+      if (isQuote && token === epoch) price.className='failed';
       if (token === epoch) panel.replaceChildren(node('p',isQuote ?
         'Quote unavailable or terms changed. No funds sent. Try again.' :
         'Could not verify the ' + ticker + ' sample. Try the preview again or open the JSON response.'));
     } finally {
       clearTimeout(stop);
       if (token === epoch) btn.disabled = false;
+      // Keep a low-screen price check in view without chasing readers who
+      // have moved on or scrolling to a response for a different issuer.
+      if (isQuote && token===epoch && Math.abs(window.scrollY-initialY)<16) {
+        const bounds=btn.getBoundingClientRect();
+        if (bounds.top>=0 && bounds.top<window.innerHeight && panel.getBoundingClientRect().bottom>window.innerHeight) {
+          panel.scrollIntoView({block:'nearest',behavior:'instant'});
+        }
+      }
     }
   }
   preview.addEventListener('click',() => request(false));
@@ -143,6 +194,11 @@ code{display:block;overflow-wrap:anywhere;font:14px/1.65 ui-monospace,Consolas,m
 summary{overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:16px}
 td,th{border-bottom:1px solid #cdd5cd;text-align:right;padding:12px 6px}td:first-child,th:first-child{text-align:left}
 footer{padding:20px 0 32px;border-top:1px solid #c8d1c9}footer a{overflow-wrap:anywhere}
+.cli-head,.copy-tools{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.cli-head{margin-top:18px}.copy-tools{margin-left:auto}.copy-tools button{min-height:44px;padding:7px 13px;font-size:14px}
+.copy-state{font-size:13px;color:#075b50}.cli-head+code{margin-top:4px;user-select:all;text-wrap:balance}
+.sheet details a span{display:block;color:#d0ded9;font-size:14px}.sheet details a+a{border-top:1px solid #43635a}
+#price{scroll-margin-bottom:14px}#price.failed{border-color:#b45309;background:#fcedd1}
 [hidden]{display:none!important}
 @media(max-width:870px){.grid{grid-template-columns:1fr}.tabs{margin-top:22px}header{min-height:70px}h1{max-width:18ch}}
 @media(max-width:480px){nav a+a{margin-left:12px}header{gap:0 12px}.brand{font-size:18px}.tabs button{flex:1 0 29%}th{font-size:11px}td{font-size:14px}td,th{padding:10px 3px}.links{gap:4px 16px}section+section{margin-top:30px;padding-top:26px}}
@@ -161,9 +217,9 @@ export function trialHtml(env,rows,method) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SEC filing preview and API benchmarks | Ultrathink Agent Decision Desk</title>
 <meta name="description" content="Inspect SEC ownership filings, open the sources and check an unsigned x402 quote. Includes free examples and measured API response times.">
-<link rel="canonical" href="https://eurocompliancestudio.com/benchmarks"><style>${style}</style></head>
+<link rel="canonical" href="${SEC_TRIAL_URL}"><style>${style}</style></head>
 <body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
-<header><a href="/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
+<header><a href="https://eurocompliancestudio.com/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
 <nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav></header>
 <main id="main"><section class="grid">
 <div><p class="eyebrow">Agent Decision Desk / SEC</p><h1>Read the filings behind the trades.</h1>
@@ -179,10 +235,12 @@ export function trialHtml(env,rows,method) {
 <section id="terms"><div class="row"><div><h2>Check the price first</h2><p>The insider trades endpoint covers other SEC issuers and up to 10 filings for ${spec.priceUsd} USDC per request. Choose Base or Solana in your own payment client.</p></div>
 <button id="quote" data-script hidden>Check price for NVDA</button></div><div id="price" role="status" aria-live="polite"></div></section>
 <section id="integrate"><h2>Try it in your terminal</h2><p>Run the free preview, then request the unsigned terms. Neither command sends a payment signature.</p>
-<h3 style="margin-top:22px">Free equity preview</h3><code id="command">${cli} equity NVDA --free --json</code>
-<h3>Insider trades quote</h3><code id="unsigned">${cli} quote insider-trades NVDA --json</code>
+<div class="cli-head"><h3>Free equity preview</h3><div class="copy-tools"><span class="copy-state" role="status"></span><button type="button" aria-label="Copy free equity preview command" data-copy="command" data-script hidden>Copy</button></div></div>
+<code id="command">${cli} equity NVDA --free --json</code>
+<div class="cli-head"><h3>Insider trades quote</h3><div class="copy-tools"><span class="copy-state" role="status"></span><button type="button" aria-label="Copy insider trades quote command" data-copy="unsigned" data-script hidden>Copy</button></div></div>
+<code id="unsigned">${cli} quote insider-trades NVDA --json</code>
 <p>Verify the amount, asset, network and recipient before signing. If settlement is uncertain, check the transaction before retrying.</p>
-<div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="/actors#sec-edgar-insider-clusters">SEC purchases on Apify</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
+<div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="https://eurocompliancestudio.com/actors#sec-edgar-insider-clusters">SEC purchases on Apify</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
 <details><summary>Published recipients</summary>Base<code>${escHtml(pay.base)}</code>Solana<code>${escHtml(pay.solana)}</code></details></section>
 <section id="timings"><h2>API benchmarks</h2><p>${escHtml(method)}</p>
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>

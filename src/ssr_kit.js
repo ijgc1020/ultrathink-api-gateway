@@ -29,11 +29,11 @@ export const IC = {
 };
 
 const CMD_STATIC = [
-  ['Invoice preview', '/#invoice', 'Studio', 'xrechnung factur-x datev'],
-  ['Plot review', '/#maps', 'Studio', 'map eudr geojson kml'],
-  ['Website checks', '/#website', 'Studio', 'bfsg dsgvo audit'],
-  ['Storefront audit', '/#commerce', 'Studio', 'ucp commerce'],
-  ['Recalls and APIs', '/#data', 'Studio', 'GTIN recall RappelConso'],
+  ['Invoice preview', 'https://eurocompliancestudio.com/#invoice', 'Studio', 'xrechnung factur-x datev'],
+  ['Plot review', 'https://eurocompliancestudio.com/#maps', 'Studio', 'map eudr geojson kml'],
+  ['Website checks', 'https://eurocompliancestudio.com/#website', 'Studio', 'bfsg dsgvo audit'],
+  ['Storefront audit', 'https://eurocompliancestudio.com/#commerce', 'Studio', 'ucp commerce'],
+  ['Recalls and APIs', 'https://eurocompliancestudio.com/#data', 'Studio', 'GTIN recall RappelConso'],
   ['Top-100 Google UCP Leaderboard', '/ucp-leaderboard', 'Data', 'ucp benchmark top 100 brands llms a2a'],
   ['Compare Allbirds and Amazon', '/compare/allbirds-vs-amazon', 'Compare', 'allbirds amazon vs ucp battle'],
   ['Compare Any Two Stores', '/compare', 'Compare', 'vs compare domains ucp'],
@@ -234,12 +234,12 @@ const EDGE_MEMO = new Map();
 const API_FILLS = new Map();
 
 export function renderFooterHtml() {
-  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
+  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="https://eurocompliancestudio.com/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
 }
 
 function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
   const navItems = [
-    ['studio', '/', 'Studio'],
+    ['studio', 'https://eurocompliancestudio.com/', 'Studio'],
     ['leaderboard', '/ucp-leaderboard', 'Leaderboard'],
     ['compare', '/compare', 'Compare'],
     ['api', '/mcp-tools-directory', 'API & MCP'],
@@ -249,7 +249,7 @@ function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
   const langHtml = showLangs
     ? `<div class="langs" role="navigation" aria-label="Language">${['en', 'de', 'fr', 'es'].map((l) => `<a href="/${l}" class="${lang === l ? 'act' : ''}">${l.toUpperCase()}</a>`).join('')}</div>`
     : '';
-  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" title="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd aria-hidden="true">⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
+  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="https://eurocompliancestudio.com/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" title="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd aria-hidden="true">⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
 }
 
 export function renderPage({

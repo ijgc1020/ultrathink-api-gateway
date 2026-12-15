@@ -1,3 +1,4 @@
+import { SEC_TRIAL_URL } from './trial.js';
 import release from '../server.json' with { type:'json' };
 /** Agentic Web Viral Stack (v3.1): A2A Agent Card, Markdown-for-Agents, RFC 8288 Link, Cached /compare & Shadow-DOM /widget.js. */
 
@@ -111,7 +112,7 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
     authentication: { schemes: ['none', 'apiKey', 'x402'] },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/markdown'],
-    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: `${o}/benchmarks`, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: SEC_TRIAL_URL, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
     toolCount: mcpToolCount,
     skills: [
       { id: 'ucp-commerce-audit', name: 'Google UCP, A2A & /llms.txt Agentic Commerce Audit', description: 'Validate /.well-known/ucp, /.well-known/agent-card.json, /llms.txt, Markdown-for-Agents, and AI shopping bot rules.', tags: ['google-ucp', 'agentic-commerce', 'llms-txt', 'a2a', 'geo'], examples: ['Audit allbirds.com for Google UCP and AI bot readiness', 'Compare gymshark.com vs nike.com on agentic commerce'] },

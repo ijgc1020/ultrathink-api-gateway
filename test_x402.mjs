@@ -165,7 +165,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.3.1');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.3.2');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -663,7 +663,7 @@ test('token evidence belongs to the requested chain and exact mint, and missing 
   assert.equal(row.liquidity.total_liquidity_usd,1500000);
   result={[address]:{token_name:'Unverified'}};
   assert.equal((await engineTokenVerdict({address})).verdict,'WARN');
-  result={[address]:{mintable:{status:0},freezable:{status:1},closable:{status:0}}};
+  result={[address]:{mintable:{status:0},freezable:{status:1},closable:{status:0},transfer_fee:{}}};
   const frozen=await engineTokenVerdict({address});
   assert.equal(frozen.security.freeze_authority_active,true);
   assert.equal(frozen.verdict,'AVOID');

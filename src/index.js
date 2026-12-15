@@ -1,3 +1,4 @@
+import { SEC_TRIAL_URL } from './trial.js';
 import release from '../server.json' with { type:'json' };
 import { decisionInput, upgradeDetails } from './decision_input.js';
 import { readFilings, readNewsletter, readNews, readPodcasts } from './public_feeds.js';
@@ -428,7 +429,7 @@ function renderHealth(origin) {
     engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, demo_endpoints: 5, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     apify_directory_url: ACTOR_URI, apify_actors_url: ACTOR_PAGE,
-    benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
+    benchmarks_url: SEC_TRIAL_URL, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
     demo_sandbox: {
       equity_dd: `${origin}/v1/demo/equity-dd?ticker=NVDA`,
       prediction_edge: `${origin}/v1/demo/prediction-edge?query=bitcoin`,

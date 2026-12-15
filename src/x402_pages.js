@@ -1,5 +1,5 @@
 import { actorGuide } from './actor_directory.js';
-import { trialHtml } from './trial.js';
+import { SEC_TRIAL_URL, trialHtml } from './trial.js';
 /**
  * Agent Discovery & Conversion Surfaces:
  * - /.well-known/x402 & /v1/x402/catalog (x402 v2 machine-readable index)
@@ -44,7 +44,7 @@ export function buildX402Catalog(origin, env) {
       ambiguous_settlement: 'SETTLEMENT_UNKNOWN. Check the transaction before retrying.',
     },
     links: {
-      benchmarks_html: `${o}/benchmarks`,
+      benchmarks_html: SEC_TRIAL_URL,
       benchmarks_json: `${o}/benchmarks?format=json`,
       skill_md: `${o}/skill.md`,
       mcp_endpoint: `${o}/mcp`,

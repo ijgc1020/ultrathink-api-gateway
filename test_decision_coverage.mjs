@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isCacheablePayload } from './src/edge_cache.js';
-import { clearKalshiCache, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './src/engines_agent_desk.js';
+import { engineEquityDd, clearKalshiCache, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './src/engines_agent_desk.js';
 
 const unavailable = { statusCode: 503 };
 const contract = '0x' + '1'.repeat(40);
@@ -271,3 +271,26 @@ for (const [reason, fee] of Object.entries({
     assert.equal(isCacheablePayload(result), false);
   });
 }
+
+test('a share class lookup preserves the requested ticker even when the primary symbol differs', async t=>{
+  const unexpected=[];
+  t.mock.method(globalThis,'fetch',async raw=>{
+    const u=new URL(raw);
+    if (u.pathname.endsWith('/company_tickers.json')) return Response.json({
+      0:{ticker:'ACME',cik_str:12345,title:'ACME'},
+      1:{ticker:'ACME-B',cik_str:12345,title:'ACME'},
+    });
+    if (u.pathname.includes('/submissions/')) return Response.json({
+      name:'ACME',cik:'0000012345',tickers:['ACME','ACME-B'],filings:{recent:{form:[]}},
+    });
+    if (u.pathname.includes('/companyfacts/')) return Response.json({}, {status:404});
+    if (u.hostname==='api.usaspending.gov') return Response.json({results:[]});
+    unexpected.push(u.hostname);
+    throw Error('Unexpected provider');
+  });
+  const result=await engineEquityDd({ticker:'ACME.B'});
+  assert.equal(result.company.cik,'0000012345');
+  assert.equal(result.company.ticker,'ACME-B');
+  assert.equal((await engineEquityDd({ticker:'12345'})).company.ticker,'ACME');
+  assert.deepEqual(unexpected,[]);
+});

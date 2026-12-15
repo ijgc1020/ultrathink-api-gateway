@@ -1,3 +1,4 @@
+import { SEC_TRIAL_URL } from './trial.js';
 import release from '../server.json' with { type:'json' };
 /** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway (50 live endpoints, memoized). */
 
@@ -265,7 +266,7 @@ export function buildOpenApi(origin) {
         if (path.endsWith('/prediction-edge')) op.description += ' Use only one of slug and market_id.';
       }
       if (token) op.description += ' Check source_status for each provider. Incomplete contract, fee or required chain evidence prevents a CLEAR label. Token coverage failures do not settle.';
-      op.externalDocs = {url:o+'/benchmarks',description:'Try SEC research and preview unsigned quotes'};
+      op.externalDocs = {url:SEC_TRIAL_URL,description:'Try SEC research and preview unsigned quotes'};
     }
     if (path === '/v1/compliance-batch') op.responses[402] = { description: 'Pro subscription required.' };
     paths[path] = { [method]: op };

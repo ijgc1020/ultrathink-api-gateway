@@ -1,3 +1,4 @@
+import { SEC_TRIAL_URL } from './trial.js';
 import { ACTOR_RESOURCE } from './actor_directory.js';
 /** Google UCP (/.well-known/ucp) Validator, Generator, MCP Discovery & SVG Trust/OG Cards (v3.1 — parallel 1-wave). */
 
@@ -50,7 +51,7 @@ export function buildMcpDiscoveryJson(origin, tools) {
   return {
     schema_version: '2026-01', name: 'Ultrathink Labs — EuroCompliance & Global Edge MCP',
     description: `${tools.length} MCP tools for SEC filings, market data, public registries, document review and storefront checks. Try equity_dd_verdict with NVDA for free.`,
-    sec_trial_url: `${o}/benchmarks`,
+    sec_trial_url: SEC_TRIAL_URL,
     x402_catalog_url: `${o}/.well-known/x402`,
     usage: 'Call resources/list and resources/read for the Apify directory. Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
     endpoint: `${o}/mcp`, transport: 'streamable-http-jsonrpc', openapi_url: `${o}/openapi.json`,

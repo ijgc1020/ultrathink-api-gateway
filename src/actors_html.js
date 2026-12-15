@@ -43,6 +43,8 @@ html{scroll-padding-top:67px}
 .ad-price strong{color:var(--fg);font-size:19px;letter-spacing:-.025em}
 .ad-price small{display:block;font:500 13px/1.45 var(--f-sans);color:var(--mut);margin-bottom:3px}
 .ad-price div+div{margin-top:2px}
+.ad-rate-note{display:none;margin-top:6px}
+.ad-item:target .ad-rate-note{display:block}
 .ad-actions{display:grid;gap:7px}
 .ad-actions .btn{font-size:14px;white-space:nowrap}
 .ad-actions .ic{width:14px;height:14px}
@@ -138,9 +140,10 @@ function listing(actor) {
     <h2 id="title-${esc(slug)}">${esc(title)}</h2>
     <p class="ad-text">${esc(summary)}</p>
   </div>
-  <div class="ad-price"><small>${rate_basis==='FREE' ? 'Apify FREE plan' : 'Flat event rate'}</small>
+  <div class="ad-price"><small>${rate_basis==='FREE' ? 'Apify FREE plan rates' : 'Flat event rate'} · USD</small>
     <div><strong>${usd.format(event_usd)}</strong> per ${esc(unit)}</div>
     <div>${start_usd===null ? 'No separate start event' : '+ '+usd.format(start_usd)+' per start event'}</div>
+    <span class="ad-rate-note">As of ${esc(ACTOR_DIRECTORY.as_of)} UTC. Check current Store rates and set a spending limit.${start_usd===null ? '' : ' A run can include multiple start events.'}</span>
   </div>
   <div class="ad-actions">
     <a class="btn pri" href="${esc(store)}" aria-label="Apify Store for ${esc(title)}">Apify Store ${IC.ext}</a>
@@ -190,7 +193,14 @@ const client = String.raw`
     output.textContent=n===index.length ? n+' Actors' : n+' of '+index.length+' Actors';
     empty.hidden=n!==0;
     clear.disabled=!input.value && !category.value;
+    if(event && event.type!=='pageshow' && location.hash && index.some(({item})=>item.hidden && item.id===location.hash.slice(1))) {
+      // A copied URL must not reopen a listing the current search just hid.
+      history.replaceState(history.state,'',location.pathname+location.search);
+    }
     if(offscreen)root.querySelector('.ad-bar').scrollIntoView({block:'start',behavior:'instant'});
+    if(event?.type==='input' && input===document.activeElement && input.getBoundingClientRect().top<67) {
+      form.scrollIntoView({block:'start',behavior:'instant'});
+    }
   }
   function reset(event) {
     input.value='';
