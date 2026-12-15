@@ -80,6 +80,7 @@ for (const { id, fn, path, tool, body, empty, noMatch, params } of sources) {
 }
 
 for (const [id, data] of [
+  ['TWSE', [{ ...company, '公司代號':'invalid' }]], ['TWSE', [{ ...company, '營業收入-當月營收':'9'.repeat(44) }]],
   ['TWSE', []], ['TWSE', [{ ...company, '營業收入-當月營收': '' }]],
   ['EU_TED', { ...procurement, timedOut: true }], ['EU_TED', { ...procurement, notices: [] }],
   ['EU_TED', { ...procurement, notices: [{}] }], ['EU_TED', { ...procurement, partial: true }],
@@ -151,3 +152,37 @@ for (const [country, data] of [
     await assert.rejects(engineEuLatamKyb({ country, query: 'Example' }), KybSourceUnavailable);
   });
 }
+
+const twseHeader = '資料年月,公司代號,公司名稱,營業收入-當月營收,營業收入-去年同月增減(%),備註\r\n';
+const twseRow = '"11511","2330","Example, ""A""","123,000","","multi\r\nline"';
+test('TWSE CSV matches JSON, including a BOM, quoted text, blank growth and the one-row minimum', async t => {
+  let input = twseHeader + twseRow + '\r\n11511,2317,B,3,-1.5,-\r\n';
+  t.mock.method(globalThis,'fetch',async()=>new Response('\ufeff'+input,{headers:{'content-type':'text/csv'}}));
+  const res = await call('/v1/taiwan-monthly-revenue?limit=-1');
+  assert.equal(res.status,200);
+  const { count, data } = await res.json();
+  assert.equal(count,1);
+  assert.equal(data[0].company_name_zh,'Example, "A"');
+  assert.equal(data[0].note_zh,'multi\r\nline');
+  assert.equal(data[0].monthly_revenue_twd_thousands,123000);
+  assert.equal(data[0].yoy_change_pct,null);
+  const rows = await engineTaiwanRevenue({symbols:['2317']});
+  assert.equal(rows[0].yoy_change_pct,-1.5);
+  input=twseHeader+'11511,2317,B,3,-1.5,';
+  assert.equal((await engineTaiwanRevenue({}))[0].note_zh,'');
+  input = JSON.stringify([{...company,'公司名稱':'Example, "A"','備註':'multi\r\nline'}]);
+  assert.deepEqual(await engineTaiwanRevenue({}),data);
+});
+test('TWSE rejects malformed CSV, duplicate codes, hidden partial content and oversized complete prefixes',async t=>{
+  let input,headers;
+  t.mock.method(globalThis,'fetch',async()=>new Response(input,{headers}));
+  const valid = twseHeader + twseRow;
+  for (input of [twseHeader, twseHeader.replace('公司名稱','公司代號')+twseRow,
+    valid.slice(0,-1), valid+'junk', valid+',1', valid+'\n'+twseRow,
+    valid+'\n11511,1234,short', valid+'\n11511,1234,bad"name,1,2,-', 'x'.repeat(2500001)]) {
+    await assert.rejects(engineTaiwanRevenue({symbols:['2330']}),FeedUnavailable);
+  }
+  input=valid;
+  headers={'content-range':'bytes 0-100/1000'};
+  await assert.rejects(engineTaiwanRevenue({}),FeedUnavailable);
+});

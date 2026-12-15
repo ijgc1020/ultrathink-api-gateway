@@ -22,8 +22,8 @@ export const DEMO_PREDICTION_QUERIES = new Set([
 ]);
 
 export const DEMO_TOKEN_ADDRESSES = new Set([
-  'so11111111111111111111111111111111111111112', // Wrapped SOL
-  'epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v', // Solana USDC
+  'So11111111111111111111111111111111111111112', // Wrapped SOL
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // Solana USDC
   '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', // Base USDC
   '0x4200000000000000000000000000000000000006', // Base WETH
 ]);
@@ -210,8 +210,11 @@ export function isFreeDemoAllowed(kind, params = {}) {
     return DEMO_PREDICTION_QUERIES.has(q);
   }
   if (kind === 'token') {
-    const addr = String(params.address || params.mint || '').trim().toLowerCase();
-    return DEMO_TOKEN_ADDRESSES.has(addr);
+    const addr = String(params.address || params.mint || '').trim();
+    const evm = addr.startsWith('0x');
+    const chain = String(params.chain || '').trim().toLowerCase();
+    return (evm ? ['', 'base', '8453'] : ['', 'sol', 'solana']).includes(chain)
+      && DEMO_TOKEN_ADDRESSES.has(evm ? addr.toLowerCase() : addr);
   }
   if (kind === 'compliance') {
     const q = String(params.q || params.query || params.company || '').trim().toLowerCase();

@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.1
+# Ultrathink API Gateway · 4.2.2
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 

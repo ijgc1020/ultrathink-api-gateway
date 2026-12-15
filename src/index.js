@@ -194,7 +194,7 @@ async function handleMcp(request, env, origin, ctx) {
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
-    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.2.1' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
+    return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: '4.2.2' }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {} } } });
   }
   if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${MCP_TOOLS_LIST_JSON}}}`);
   if (method === 'tools/call') {
@@ -282,7 +282,7 @@ async function handleComplianceBatch(request, env) {
 
 function renderHealth(origin) {
   return JSON.stringify({
-    status: 'ok', provider: 'ultrathink-labs', version: '4.2.1', runtime: 'cloudflare-workers-edge',
+    status: 'ok', provider: 'ultrathink-labs', version: '4.2.2', runtime: 'cloudflare-workers-edge',
     engines: OPENAPI_PATHS.length, mcp_tools: MCP_TOOL_DEFS.length, x402_endpoints: X402_ROUTE_MAP.size, demo_endpoints: 5, pseo_pages: Object.keys(PSEO_PAGES).length,
     markdown_for_agents: true, studio_url: `${origin}/studio`, leaderboard_url: `${origin}/ucp-leaderboard`,
     benchmarks_url: `${origin}/benchmarks`, skill_md_url: `${origin}/skill.md`, x402_catalog_url: `${origin}/.well-known/x402`,
@@ -469,7 +469,7 @@ export default {
             'cache-control': isCacheablePayload(cached.data) ? 'public, max-age=0, must-revalidate' : 'no-store',
             'server-timing': `engine;dur=${cached.computeMs}, cache;desc="${cached.cacheStatus}"`,
             'x-ultrathink-cache': cached.cacheStatus,
-            'x-ultrathink-version': '4.2.1',
+            'x-ultrathink-version': '4.2.2',
             'x-feedback-code': `ut-${stamped.receipt_sha256.slice(0, 12)}`,
           });
         } catch (err) {

@@ -96,7 +96,7 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '4.2.1',
+      version: '4.2.2',
       contact: {
         name: 'Ultrathink Labs',
         email: 'ijgc1020pr@gmail.com',

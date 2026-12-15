@@ -40,21 +40,62 @@ function validPage(rows, total) {
   return Array.isArray(rows) && Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0);
 }
 
+// The same TWSE endpoint serves a JSON array or a UTF-8 CSV file. Parse
+// complete records, including embedded newlines, before filtering by symbol.
+function decodeTwse(text) {
+  const invalid = () => feedError('TWSE', 200);
+  if (!text || /[\u0000\ufffd]/.test(text)) throw invalid();
+  if (text.trimStart().startsWith('[')) {
+    try { return JSON.parse(text); } catch { throw invalid(); }
+  }
+  const field = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n?|\n|$)/y;
+  let keys, cells = [];
+  const rows = [];
+  while (field.lastIndex < text.length) {
+    const m = field.exec(text);
+    if (!m || cells.length >= 64) throw invalid();
+    cells.push(m[1] === undefined ? m[2] : m[1].replaceAll('""', '"'));
+    if (m[3] === ',') {
+      if (field.lastIndex < text.length) continue;
+      cells.push(''); // optional final field, no trailing line break
+    }
+    if (!keys) {
+      keys = cells.map(k => k.trim());
+      if (keys.includes('') || new Set(keys).size !== keys.length ||
+          !['公司代號','公司名稱','資料年月','營業收入-當月營收'].every(k => keys.includes(k))) throw invalid();
+    } else {
+      if (cells.length !== keys.length || rows.length >= 10000) throw invalid();
+      rows.push(Object.fromEntries(keys.map((key,i) => [key,cells[i]])));
+    }
+    cells = [];
+  }
+  if (cells.length) throw invalid();
+  return rows;
+}
+
 /** 11. Taiwan TWSE Monthly Revenue (edge-cached 1h). */
 export async function engineTaiwanRevenue({ symbols = [], industry = '', minYoyPct = null, limit = 25 }) {
   const safeLimit = clampInt(limit, 25, 1, 100);
   const safeMinYoy = parseOptionalNumber(minYoyPct);
-  const r = await fetchJson('https://openapi.twse.com.tw/v1/opendata/t187ap05_L', { timeoutMs: 12000, maxBytes: 2_500_000, cfCacheTtl: 3600 });
-  if (!completeJson(r) || !Array.isArray(r.data) || !r.data.length) throw feedError('TWSE', r.status);
+  const r = await fetchText('https://openapi.twse.com.tw/v1/opendata/t187ap05_L', {
+    headers: { accept: 'application/json, text/csv' }, timeoutMs: 12000, maxBytes: 2_500_000, requireComplete: true, cfCacheTtl: 3600,
+  });
+  if (!r.ok || r.status !== 200 || r.headers?.has('content-range')) throw feedError('TWSE', r.status);
+  const data = decodeTwse(r.text);
+  if (!Array.isArray(data) || !data.length) throw feedError('TWSE', r.status);
+  const seen = new Set();
   const symSet = new Set(toStringArray(symbols, []));
   const indLow = String(industry || '').toLowerCase().trim();
   const rows = [];
-  for (const item of r.data) {
+  for (const item of data) {
     const code = item?.['公司代號'];
     const period = item?.['資料年月'];
     const revenue = sourceNumber(item?.['營業收入-當月營收']);
-    if (!completeRecord(item) || !hasText(code) || !hasText(item['公司名稱']) || !hasText(period)
+    if (!completeRecord(item) || typeof code !== 'string' || !/^\d{4,6}[A-Za-z]?$/.test(code) ||
+        !hasText(item['公司名稱']) || !hasText(period) || Math.abs(revenue) > Number.MAX_SAFE_INTEGER
       || !/^\d{3}(?:0[1-9]|1[0-2])$/.test(period) || revenue == null) throw feedError('TWSE', r.status);
+    if (seen.has(code)) throw feedError('TWSE', r.status);
+    seen.add(code);
     if (symSet.size && !symSet.has(code)) continue;
     const rawInd = String(item['產業別'] || '').trim();
     const indEn = TW_INDUSTRY_MAP[rawInd] || rawInd;

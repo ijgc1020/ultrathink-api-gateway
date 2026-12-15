@@ -165,7 +165,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.1');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.2');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -616,4 +616,40 @@ test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filt
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('token evidence belongs to the requested chain and exact mint, and missing flags stay unknown', async t => {
+  const {engineTokenVerdict}=await import('./src/engines_agent_desk.js');
+  const {isFreeDemoAllowed}=await import('./src/edge_cache.js');
+  const address='So11111111111111111111111111111111111111112';
+  const other=address.toLowerCase();
+  const base='0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  assert(isFreeDemoAllowed('token',{address,chain:'solana'}));
+  assert(!isFreeDemoAllowed('token',{address:other,chain:'solana'}));
+  assert(isFreeDemoAllowed('token',{address:base,chain:'base'}));
+  assert(!isFreeDemoAllowed('token',{address:base,chain:'ethereum'}));
+  const pair={chainId:'solana',baseToken:{address:other},priceUsd:999,liquidity:{usd:2000000}};
+  const pairs=[pair];
+  let result={[other]:{is_honeypot:'1'}};
+  t.mock.method(globalThis,'fetch',async url=>Response.json(
+    url.includes('gopluslabs') ? {code:1,result} :
+    url.includes('dexscreener') ? {pairs} : {mint:other,score:1}));
+  await assert.rejects(engineTokenVerdict({address}),e=>e.statusCode===503);
+  pairs.push({...pair,quoteToken:{address},liquidity:{usd:1500000}});
+  const row=await engineTokenVerdict({address});
+  assert.equal(row.liquidity.pair_count,1);
+  assert.equal(row.token.price_usd,null);
+  assert.equal(row.verdict,'WARN');
+  assert.equal(row.security.is_honeypot,null);
+  assert.equal(row.security.rugcheck_score,null);
+  assert.equal(row.risk_breakdown.contract_score,null);
+  assert.equal(row.security.buy_tax_pct,null);
+  assert.equal(row.risk_breakdown.tax_score,null);
+  assert.equal(row.liquidity.total_liquidity_usd,1500000);
+  result={[address]:{token_name:'Unverified'}};
+  assert.equal((await engineTokenVerdict({address})).verdict,'WARN');
+  result={[address]:{mintable:{status:0},freezable:{status:1},closable:{status:0}}};
+  const frozen=await engineTokenVerdict({address});
+  assert.equal(frozen.security.freeze_authority_active,true);
+  assert.equal(frozen.verdict,'AVOID');
 });

@@ -213,7 +213,7 @@ export async function readBoundedText(request, maxBytes = 1_048_576) {
   return readStream(request.body, maxBytes, true);
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0 } = {}) {
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(250, timeoutMs));
   try {
@@ -227,7 +227,9 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       resp.body?.cancel?.().catch(() => {});
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
-    const text = resp.body ? await readStream(resp.body, maxBytes, false) : await resp.text();
+    const text = requireComplete ? await readBoundedText(resp, maxBytes)
+      : resp.body ? await readStream(resp.body, maxBytes, false) : await resp.text();
+    if (text === null) return { ok:false, status:resp.status, text:'', headers:resp.headers, error:'Response exceeded byte limit' };
     return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers };
   } catch (err) {
     return { ok: false, status: 0, url, text: '', headers: null, error: String(err) };

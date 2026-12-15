@@ -77,7 +77,7 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
     protocolVersion: '0.3.0',
     name: 'Ultrathink Labs — EuroCompliance & Google UCP Agent',
     description: 'Stateless zero-storage European statutory compliance (XRechnung 3.0.2 / Factur-X EN 16931, invoice review CSV, EUDR TRACES GeoJSON & Sentinel-2, EU CBAM/DPP/GPSR, BFSG/DSGVO), Google UCP (/.well-known/ucp) & /llms.txt agentic commerce auditor, brand comparator, and dual-chain (Base+Solana) x402 v2 Agent Decision Desk.',
-    url: `${o}/mcp`, version: '4.2.1', documentationUrl: `${o}/llms-full.txt`,
+    url: `${o}/mcp`, version: '4.2.2', documentationUrl: `${o}/llms-full.txt`,
     provider: { organization: 'Ultrathink Labs', url: o },
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false },
     authentication: { schemes: ['none', 'apiKey', 'x402'] },

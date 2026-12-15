@@ -70,13 +70,13 @@ const CHAIN_ID_MAP = {
 };
 
 const KNOWN_USD_STABLECOINS = new Set([
-  '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', // Base USDC
-  '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', // Ethereum USDC
-  '0xdac17f958d2ee523a2206206994597c13d831ec7', // Ethereum USDT
-  '0xaf88d065e77c8cc2239327c5edb3a432268e5831', // Arbitrum USDC
-  '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', // Polygon USDC
-  'epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v', // Solana USDC
-  'es9vmfrzacermjfrf4h2fyd4kconky11mcce8benwnyb', // Solana USDT
+  'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', // Base USDC
+  'ethereum:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', // Ethereum USDC
+  'ethereum:0xdac17f958d2ee523a2206206994597c13d831ec7', // Ethereum USDT
+  'arbitrum:0xaf88d065e77c8cc2239327c5edb3a432268e5831', // Arbitrum USDC
+  'polygon:0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', // Polygon USDC
+  'solana:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // Solana USDC
+  'solana:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', // Solana USDT
 ]);
 
 
@@ -992,7 +992,7 @@ function detectTokenChain(chainArg, address) {
   const cKey = String(chainArg || '').trim().toLowerCase();
   // STRICT: If caller explicitly specifies an unsupported chain, reject immediately (never silently rewrite to Base!)
   if (cKey) {
-    return CHAIN_ID_MAP[cKey] ? { ok: true, cfg: CHAIN_ID_MAP[cKey] } : { ok: false, error: `Unsupported chain "${cKey}". Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.` };
+    return Object.hasOwn(CHAIN_ID_MAP,cKey) ? { ok: true, cfg: CHAIN_ID_MAP[cKey] } : { ok: false, error: `Unsupported chain "${cKey}". Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.` };
   }
   if (/^0x[a-fA-F0-9]{40}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.base };
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.solana };
@@ -1020,34 +1020,36 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     isSol ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { timeoutMs: 5500, cfCacheTtl: 60 }) : Promise.resolve({ ok: false, data: null }),
   ]);
 
-  const gpResult = gpRes.ok && gpRes.data?.code === 1 && gpRes.data?.result ? gpRes.data.result : {};
-  const gp = gpResult[lookupAddr] || gpResult[addr] || Object.values(gpResult)[0] || null;
-  const gpHasData = Boolean(gp && typeof gp === 'object' && Object.keys(gp).length > 0);
-  const rcHasData = Boolean(rcRes.ok && rcRes.data && typeof rcRes.data === 'object' && 'score' in rcRes.data);
-
-  // STRICT chain isolation: NEVER fall back to pairs from another chain!
-  const allPairs = Array.isArray(dexRes.data?.pairs) ? dexRes.data.pairs : [];
-  const pairs = allPairs
-    .filter((p) => String(p.chainId || '').toLowerCase() === chainCfg.dexChain)
+  // Network and address are both part of identity. Solana mints are case-sensitive.
+  const matches = value => typeof value === 'string' && (isSol ? value : value.toLowerCase()) === lookupAddr;
+  const gpResult = completeJson(gpRes) && gpRes.data.code === 1 && completeRecord(gpRes.data.result)
+    ? gpRes.data.result : null;
+  const matchKeys = Object.keys(gpResult || {}).filter(matches);
+  const candidate = matchKeys.length === 1 ? gpResult[matchKeys[0]] : null;
+  const gp = completeRecord(candidate) && Object.keys(candidate).length &&
+    (candidate.address == null || matches(candidate.address)) ? candidate : null;
+  const gpHasData = Boolean(gp);
+  const rcHasData = isSol && completeJson(rcRes) && Number.isFinite(rcRes.data.score) && rcRes.data.score >= 0
+    && (rcRes.data.mint == null || matches(rcRes.data.mint));
+  const dexValid = completeJson(dexRes) && Object.hasOwn(dexRes.data,'pairs')
+    && (dexRes.data.pairs === null || Array.isArray(dexRes.data.pairs));
+  const allPairs = dexValid ? dexRes.data.pairs || [] : [];
+  const sameChain = allPairs.filter(p => completeRecord(p) && String(p.chainId || '').toLowerCase() === chainCfg.dexChain);
+  const pairs = sameChain.filter(p => matches(p.baseToken?.address) || matches(p.quoteToken?.address))
     .sort((a, b) => Number(b.liquidity?.usd || 0) - Number(a.liquidity?.usd || 0));
 
-  // Fail closed: if neither security oracle nor DEX liquidity exists on the requested chain, do NOT charge!
-  if (!gpHasData && !rcHasData && pairs.length === 0) {
-    if (!gpRes.ok && !dexRes.ok) {
-      const err = new Error('Token intelligence upstreams are temporarily unavailable; payment not settled.');
-      err.statusCode = 503;
-      throw err;
+  if (!gpHasData && !rcHasData && !pairs.length) {
+    if (!gpResult || Object.keys(gpResult).length || !dexValid || sameChain.length ||
+        (isSol && !rcHasData && rcRes.status !== 404)) {
+      throw Object.assign(new Error('Token intelligence unavailable. No matching sources. Payment not settled.'), {statusCode:503});
     }
-    return badRequest(`Token "${addr}" was not found on chain "${chainCfg.canonical}". Verify the contract address and chain.`);
+    return badRequest('Token not found on the selected chain. Verify the contract address and chain.');
   }
 
   const topPair = pairs[0] || {};
-  // Correct baseToken vs quoteToken price attribution (prevents USDC quote pools reporting WETH price!)
-  const baseMatchedPair = pairs.find((p) => String(p.baseToken?.address || '').toLowerCase() === addr.toLowerCase());
-  const isKnownUsdStable = KNOWN_USD_STABLECOINS.has(addr.toLowerCase());
-  const resolvedPriceUsd = baseMatchedPair?.priceUsd
-    ? Number(baseMatchedPair.priceUsd)
-    : isKnownUsdStable ? 1.0 : null;
+  const baseMatchedPair = pairs.find(p => matches(p.baseToken?.address));
+  const isKnownUsdStable = KNOWN_USD_STABLECOINS.has(chainCfg.canonical + ':' + lookupAddr);
+  const resolvedPriceUsd = quoteNumber(baseMatchedPair?.priceUsd);
   const resolvedFdvUsd = baseMatchedPair?.fdv ? round(Number(baseMatchedPair.fdv), 2) : null;
 
   const totalLiq = round(pairs.slice(0, 10).reduce((s, p) => s + Number(p.liquidity?.usd || 0), 0), 2);
@@ -1065,19 +1067,28 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     : 0;
   const buyTaxPct = isSol ? solTransferFeePct : round(Number(gpSafe.buy_tax || 0) * 100, 2);
   const sellTaxPct = isSol ? solTransferFeePct : round(Number(gpSafe.sell_tax || 0) * 100, 2);
-  const mintActive = isSol ? gpSafe.mintable?.status === '1' : gpSafe.is_mintable === '1';
+  const enabled = v => v === 1 || v === '1';
+  const mintActive = isSol ? enabled(gpSafe.mintable?.status) : enabled(gpSafe.is_mintable);
   const freezeActive = isSol
-    ? (gpSafe.freezable?.status === '1' || gpSafe.closable?.status === '1')
-    : (gpSafe.is_blacklisted === '1' || gpSafe.transfer_pausable === '1');
-  const isProxy = gpSafe.is_proxy === '1';
-  const hiddenOwner = gpSafe.hidden_owner === '1' || gpSafe.can_take_back_ownership === '1';
+    ? (enabled(gpSafe.freezable?.status) || enabled(gpSafe.closable?.status))
+    : (enabled(gpSafe.is_blacklisted) || enabled(gpSafe.transfer_pausable));
+  const isProxy = enabled(gpSafe.is_proxy);
+  const hiddenOwner = enabled(gpSafe.hidden_owner) || enabled(gpSafe.can_take_back_ownership);
   const holderCount = Number(gpSafe.holder_count || 0) || null;
   const top10Pct = Array.isArray(gpSafe.holders) && gpSafe.holders.length
+    && gpSafe.holders.slice(0,10).every(h => quoteNumber(h?.percent) !== null && Number(h.percent) <= 1)
     ? round(gpSafe.holders.slice(0, 10).reduce((s, h) => s + Number(h.percent || 0) * 100, 0), 2)
     : null;
-  const rcScore = typeof rcRes.data?.score_normalised === 'number' ? rcRes.data.score_normalised : (typeof rcRes.data?.score === 'number' ? rcRes.data.score : null);
-  const lpLockedPct = typeof rcRes.data?.lpLockedPct === 'number' ? round(rcRes.data.lpLockedPct, 2) : null;
+  const rcScore = rcHasData ? (quoteNumber(rcRes.data.score_normalised) ?? rcRes.data.score) : null;
+  const lpLockedPct = rcHasData && typeof rcRes.data?.lpLockedPct === 'number' ? round(rcRes.data.lpLockedPct, 2) : null;
 
+  const knownFlag = v => ['0','1',0,1].includes(v);
+  const contractKnown = gpHasData && (isSol
+    ? [gpSafe.mintable?.status,gpSafe.freezable?.status,gpSafe.closable?.status].every(knownFlag)
+    : [gpSafe.is_honeypot,gpSafe.is_mintable,gpSafe.is_blacklisted,gpSafe.transfer_pausable].every(knownFlag));
+  const taxesKnown = gpHasData && (isSol ? gpSafe.transfer_fee == null || gpSafe.transfer_fee?.current_fee_rate == null ||
+      quoteNumber(gpSafe.transfer_fee.current_fee_rate.fee_basis_points) !== null
+    : [gpSafe.buy_tax,gpSafe.sell_tax].every(n => quoteNumber(n) !== null));
   const isEstablishedInstitutional = (isKnownUsdStable || (totalLiq >= 10_000_000 && (holderCount || 0) >= 100_000))
     && !isHoneypot && sellTaxPct === 0 && (rcScore === null || rcScore <= 10);
 
@@ -1089,6 +1100,10 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   // FAIL-CLOSED when security oracle returned no data!
   if (!gpHasData && !rcHasData) {
     warnings.push('SECURITY_ORACLE_NO_RECORD');
+    score = Math.min(score, 55);
+  }
+  if (!contractKnown || !taxesKnown) {
+    warnings.push('INCOMPLETE_CONTRACT_CHECKS');
     score = Math.min(score, 55);
   }
   if (isHoneypot) { hardVetoes.push('HONEYPOT_DETECTED'); score -= 80; }
@@ -1112,7 +1127,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 
   if (top10Pct !== null && top10Pct > 60 && !isEstablishedInstitutional) { warnings.push(`HIGH_TOP10_CONCENTRATION (${top10Pct}%)`); score -= 15; }
   if (rcScore !== null && rcScore >= 50) { warnings.push(`RUGCHECK_ELEVATED_SCORE (${rcScore})`); score -= 15; }
-  if (gpHasData && !isHoneypot && !freezeActive && !mintActive) positiveSignals.push('NO_HONEYPOT_OR_MINT_FREEZE_TRAPS');
+  if (contractKnown && !isHoneypot && !freezeActive && !mintActive) positiveSignals.push(isSol ? 'NO_ACTIVE_MINT_OR_FREEZE_AUTHORITY' : 'NO_HONEYPOT_OR_MINT_FREEZE_TRAPS');
   if (oldestAgeHours !== null && oldestAgeHours >= 720) positiveSignals.push('ESTABLISHED_POOL_AGE_30D_PLUS');
 
   const safetyScore = clampInt(score, 50, 0, 100);
@@ -1125,10 +1140,10 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const volToLiqRatio = totalLiq > 0 ? round(vol24h / totalLiq, 3) : null;
   const buySellRatio24h = (buys24h + sells24h) > 0 ? round(buys24h / (buys24h + sells24h), 4) : null;
   const riskBreakdown = {
-    contract_score: clampInt(100 - (isHoneypot ? 80 : 0) - (hiddenOwner ? 30 : 0) - (freezeActive ? (isEstablishedInstitutional ? 10 : 35) : 0) - (mintActive ? (isEstablishedInstitutional ? 5 : 18) : 0) - (isProxy ? (isEstablishedInstitutional ? 5 : 10) : 0), 50, 0, 100),
+    contract_score: !contractKnown ? null : clampInt(100 - (isHoneypot ? 80 : 0) - (hiddenOwner ? 30 : 0) - (freezeActive ? (isEstablishedInstitutional ? 10 : 35) : 0) - (mintActive ? (isEstablishedInstitutional ? 5 : 18) : 0) - (isProxy ? (isEstablishedInstitutional ? 5 : 10) : 0), 50, 0, 100),
     liquidity_score: clampInt(totalLiq >= 1_000_000 ? 100 : totalLiq >= 100_000 ? 80 : totalLiq >= 10_000 ? 55 : 15, 50, 0, 100),
     holder_score: clampInt(top10Pct === null ? 65 : isEstablishedInstitutional ? 90 : top10Pct > 60 ? 35 : top10Pct > 35 ? 70 : 95, 65, 0, 100),
-    tax_score: clampInt(sellTaxPct >= 15 || buyTaxPct >= 15 ? 10 : sellTaxPct > 2 || buyTaxPct > 2 ? 65 : 100, 100, 0, 100),
+    tax_score: !taxesKnown ? null : clampInt(sellTaxPct >= 15 || buyTaxPct >= 15 ? 10 : sellTaxPct > 2 || buyTaxPct > 2 ? 65 : 100, 100, 0, 100),
   };
 
   return {
@@ -1147,13 +1162,13 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
       holder_count: holderCount,
     },
     security: {
-      is_honeypot: isHoneypot,
-      buy_tax_pct: buyTaxPct,
-      sell_tax_pct: sellTaxPct,
-      mint_authority_active: mintActive,
-      freeze_authority_active: freezeActive,
-      is_proxy: isProxy,
-      hidden_owner: hiddenOwner,
+      is_honeypot: knownFlag(gpSafe.is_honeypot) ? isHoneypot : null,
+      buy_tax_pct: taxesKnown ? buyTaxPct : null,
+      sell_tax_pct: taxesKnown ? sellTaxPct : null,
+      mint_authority_active: contractKnown ? mintActive : null,
+      freeze_authority_active: contractKnown ? freezeActive : null,
+      is_proxy: knownFlag(gpSafe.is_proxy) ? isProxy : null,
+      hidden_owner: knownFlag(gpSafe.hidden_owner) || hiddenOwner ? hiddenOwner : null,
       top10_holder_pct: top10Pct,
       rugcheck_score: rcScore,
       lp_locked_pct: lpLockedPct,
