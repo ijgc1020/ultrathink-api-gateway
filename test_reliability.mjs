@@ -183,6 +183,40 @@ test('customs inputs are never clamped, supplied rates are labeled, incomplete c
   assert.equal(result.breakdown_usd.base_duty_usd,0.01);
   assert.equal(calls,1);
 });
+test('edge fetch does not retain redirects, partial responses or errors for a success TTL',async t=>{
+  const {fetchText}=await import('./src/utils.js');
+  const seen=[];
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    seen.push(init.cf);
+    return new Response('',{status:503});
+  });
+  for (const params of [{cfCacheTtl:180},{},{method:'POST',cfCacheTtl:180}]) {
+    const r=await fetchText('https://example.org',params);
+    assert.equal(r.status,503);
+  }
+  assert.deepEqual(seen,[{cacheEverything:true,cacheTtlByStatus:{'200':180,'201-599':-1}},undefined,undefined]);
+});
+test('CPSC uses a bounded UTC range, preserves search terms and selects recent notices first',async t=>{
+  const instant = Date.parse('2027-01-01T00:00:01Z');
+  t.mock.method(Date,'now',()=>instant);
+  let url;
+  t.mock.method(globalThis,'fetch',async u=>{
+    url=new URL(u);
+    return Response.json([
+      {RecallID:11,Title:'Old',RecallDate:'2026-12-19'},
+      {RecallID:12,Title:'New',RecallDate:'2026-12-31'},
+      {RecallID:13,Title:'Future',RecallDate:'2027-01-02'},
+    ]);
+  });
+  const r=await call('/v1/global-recalls?source=US&q=A%26B&limit=1');
+  const doc=await r.json();
+  assert.equal(r.status,200);
+  assert.equal(url.searchParams.get('RecallDateEnd'),'2027-01-01');
+  assert.equal(url.searchParams.get('RecallDateStart'),'2026-07-05');
+  assert.equal(url.searchParams.get('RecallDescription'),'A&B');
+  assert.deepEqual(doc.coverage,{checked:['US_CPSC'],unavailable:[]});
+  assert.deepEqual(doc.data.map(row=>row.reference),['12']);
+});
 test('a CPSC provider error in a successful response cannot clear a recall screen',async t=>{
   t.mock.method(globalThis,'fetch',async u=>String(u).includes('saferproducts.gov')
     ? Response.json([{RecallID:0,Title:'Error retrieving Recalls'}])

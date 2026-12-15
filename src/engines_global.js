@@ -543,9 +543,12 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   if (!barcode && (src === 'ALL' || src === 'US' || src === 'CPSC')) {
     feeds.push('US_CPSC');
     tasks.push((async () => {
-      const sinceIso = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
+      // Open-ended CPSC requests can return a provider error in a 200 response.
+      const now = Date.now();
+      const sinceIso = new Date(now - 180 * 86_400_000).toISOString().slice(0, 10);
+      const untilIso = new Date(now).toISOString().slice(0, 10);
       const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
-      const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}${qParam}`, { cfCacheTtl: 600 });
+      const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`);
       // CPSC may return an error as an array element even with HTTP 200.
       if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
         !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
@@ -553,7 +556,12 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
         /error retrieving recalls/i.test(String(rec.Title || rec.Description || '')))) {
         throw new Error('US feed unavailable');
       }
-      return r.data.slice(0, Math.min(15, safeLimit)).map((rec) => ({
+      const firstDay = Date.parse(sinceIso), afterLastDay = Date.parse(untilIso) + 86_400_000;
+      return r.data.filter(rec => {
+        const day = Date.parse(rec.RecallDate);
+        return day >= firstDay && day < afterLastDay;
+      }).sort((a,b) => Date.parse(b.RecallDate) - Date.parse(a.RecallDate))
+        .slice(0, Math.min(15, safeLimit)).map((rec) => ({
         source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
         brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
         category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',

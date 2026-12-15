@@ -218,7 +218,10 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
   const timer = setTimeout(() => ctrl.abort(), Math.max(250, timeoutMs));
   try {
     const init = { method, headers: { 'user-agent': USER_AGENT, ...headers }, body, signal: ctrl.signal, redirect };
-    if (cfCacheTtl > 0 && method === 'GET') init.cf = { cacheEverything: true, cacheTtl: cfCacheTtl };
+    if (cfCacheTtl > 0 && method === 'GET') {
+      // Avoid prolonging a transient outage, redirect or rate limit at the edge.
+      init.cf = { cacheEverything: true, cacheTtlByStatus: { '200': cfCacheTtl, '201-599': -1 } };
+    }
     const resp = await fetch(url, init);
     if (redirect === 'manual' && resp.status >= 300 && resp.status < 400) {
       resp.body?.cancel?.().catch(() => {});
