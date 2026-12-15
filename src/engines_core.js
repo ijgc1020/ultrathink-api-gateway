@@ -1,3 +1,4 @@
+import { transactionTotals } from './sec_transactions.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
@@ -383,11 +384,19 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
   const batches = await mapConcurrent(toStringArray(publications, ['https://www.lennysnewsletter.com']).slice(0, 3), 3, async (pub) => {
     const cleaned = pub.split('#')[0].split('?')[0].replace(/\/+$/, '');
     const base = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
-    const r = await safeFetchJson(`${base}/api/v1/archive?sort=new&limit=${safeLimit}`, { maxBytes: 1_000_000 });
+    const r = await safeFetchJson(`${base}/api/v1/archive?sort=new&limit=${safeLimit}`, { maxBytes: 1_000_000, requireFull200:true });
     if (r.blocked_ssrf) return [{ publication: pub, blocked_ssrf: true, error: r.error }];
     // Different publication versions return either a bare list or a posts envelope.
     const posts = Array.isArray(r.data) ? r.data : r.data?.posts;
-    if (!completeJson(r) || !Array.isArray(posts) || posts.some(post => !completeRecord(post) || !hasText(post.canonical_url))) {
+    if (!completeJson(r) || !Array.isArray(posts) || posts.some(post => {
+      if (!completeRecord(post) || !hasText(post.canonical_url)) return true;
+      if ([post.comment_count,post.reaction_count].some(n=>n!=null && (!Number.isSafeInteger(n) || n<0))) return true;
+      if ([post.title,post.subtitle,post.post_date].some(v=>v!=null && typeof v!=='string')) return true;
+      try {
+        const link = new URL(post.canonical_url);
+        return !['https:','http:'].includes(link.protocol) || !!link.username || !!link.password;
+      } catch { return true; }
+    })) {
       throw new FeedUnavailable('SUBSTACK', r.status);
     }
     return posts.slice(0, safeLimit).map((p) => ({
@@ -406,18 +415,27 @@ async function readEdgar(url, maxBytes) {
   if (start - now > 3000) throw new FeedUnavailable('SEC', 429);
   nextEdgarRequest = start + 150;
   if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
-  const response = await fetchText(url, { maxBytes, cfCacheTtl: 180, retries: 0 });
-  if (response.status !== 200) throw new FeedUnavailable('SEC', response.status);
+  const response = await fetchText(url, { maxBytes, cfCacheTtl: 180, retries: 0, requireFull200:true });
+  if (!response.ok) throw new FeedUnavailable('SEC', response.status);
   return response.text;
+}
+
+export function filingThreshold(value=10000) {
+  if (!['string','number'].includes(typeof value) || !/^\d+(?:\.\d{1,2})?$/.test(String(value).trim()) ||
+      Number(value)>100000000) throw invalidInput('Use a minimum between 0 and 100,000,000 USD with up to two decimal places.');
+  return Number(value);
 }
 
 /** 9. SEC Form 4 filings. Each accession can occur once per reporting party in the feed. */
 export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
   const safeLimit = clampInt(limit, 20, 1, 40);
-  const safeMinUsd = clampInt(minUsd, 10000, 0, 100_000_000);
+  const safeMinUsd = filingThreshold(minUsd);
   const pageSize = safeLimit <= 10 ? 10 : safeLimit <= 20 ? 20 : 40;
   const atom = await readEdgar('https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count='+pageSize+'&output=atom', 512_000);
   if (!/<feed\b/i.test(atom) || !/<\/feed>/i.test(atom)) throw new FeedUnavailable('SEC', 200);
+  const starts = (atom.match(/<entry\b/gi)||[]).length;
+  const ends = (atom.match(/<\/entry>/gi)||[]).length;
+  if (starts!==ends) throw new FeedUnavailable('SEC',200);
   const unique = new Map();
   for (const entry of atom.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
     const link = entry[1].match(/href\s*=\s*["'](?:https:\/\/www\.sec\.gov)?(\/Archives\/edgar\/data\/\d+\/(\d{18})\/(\d{10}-\d{2}-\d{6})-index\.html?)["']/i);
@@ -431,27 +449,16 @@ export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
     const filing = await readEdgar(idxUrl.replace(/-index\.html?$/i, '.txt'), 512_000);
     const xml = filing.match(/<ownershipDocument\b[^>]*>[\s\S]*?<\/ownershipDocument>/i)?.[0];
     if (!xml) throw new FeedUnavailable('SEC', 200);
-    const txBlocks = [...xml.matchAll(/<nonDerivativeTransaction>([\s\S]*?)<\/nonDerivativeTransaction>/gi)]
-      .map((m) => m[1])
-      .filter((b) => /<transactionCode>\s*P\s*<\/transactionCode>/i.test(b));
-    if (!txBlocks.length) return null;
-    let totalShares = 0, totalUsd = 0;
-    for (const blk of txBlocks) {
-      const sh = Number(blk.match(/<transactionShares>\s*<value>([^<]+)</)?.[1] || 0);
-      const pr = Number(blk.match(/<transactionPricePerShare>\s*<value>([^<]+)</)?.[1] || 0);
-      if (Number.isFinite(sh) && Number.isFinite(pr) && sh > 0 && pr > 0) { totalShares += sh; totalUsd += sh * pr; }
-    }
-    const roundedTotal = Math.round(totalUsd * 100) / 100;
-    if (!totalShares || roundedTotal < safeMinUsd) return null;
-    const txDate = (txBlocks[0].match(/<transactionDate>\s*<value>([^<]+)</)?.[1] || '').trim();
+    let totals;
+    try { totals = transactionTotals(xml); }
+    catch { throw new FeedUnavailable('SEC',200); }
+    if (!totals || totals.total_usd < safeMinUsd) return null;
     return {
       ticker: (xml.match(/<issuerTradingSymbol>([^<]+)</)?.[1] || '').trim(),
       issuer_name: (xml.match(/<issuerName>([^<]+)</)?.[1] || '').trim(),
       insider_name: (xml.match(/<rptOwnerName>([^<]+)</)?.[1] || '').trim(),
-      insider_role: (xml.match(/<officerTitle>([^<]+)</)?.[1] || 'Director/Insider').trim(),
-      transaction_date: txDate, transaction_code: 'P', shares_bought: totalShares,
-      price_per_share_usd: totalShares ? Math.round((roundedTotal / totalShares) * 100) / 100 : 0,
-      total_usd: roundedTotal, filing_url: idxUrl,
+      insider_role: (xml.match(/<officerTitle>([^<]+)</)?.[1] || '').trim(),
+      ...totals, filing_url: idxUrl,
     };
   });
   return results.filter(Boolean);

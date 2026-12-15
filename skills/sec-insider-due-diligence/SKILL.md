@@ -4,7 +4,7 @@ description: Inspect annual SEC company facts, Form 4 transactions and recent 8-
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.2.3"
+  version: "4.2.4"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 

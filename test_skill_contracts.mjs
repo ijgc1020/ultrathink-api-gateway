@@ -30,7 +30,7 @@ async function fixture(raw) {
   const { hostname: host, pathname: path } = new URL(raw.url || raw);
   const reply = data => Response.json(data);
   if (path.endsWith('company_tickers.json')) return reply({ 0: { ticker: 'NVDA', cik_str: 1045810, title: 'Sample' } });
-  if (path.includes('/submissions/')) return reply({ name: 'Sample', tickers: ['NVDA'], filings: { recent: {} } });
+  if (path.includes('/submissions/')) return reply({ name: 'Sample', tickers: ['NVDA'], filings: { recent: { form: [] } } });
   if (path.includes('/companyfacts/')) return reply({ facts: { 'us-gaap': {} } });
   if (host === 'api.usaspending.gov') return reply({ results: [] });
   if (host === 'recherche-entreprises.api.gouv.fr') return reply({ results: [{ nom_complet: 'Mistral', siren: '123456789' }] });
@@ -59,7 +59,7 @@ test('the overview covers every example and references advertised MCP schemas', 
   assert.equal(examples.length, 5);
   assert.deepEqual(new Set(examples.map(e => e.rpc.params.name)), new Set(Object.keys(fields)));
   for (const { name, doc, rpc, url } of examples) {
-    assert.ok(doc.startsWith('---\nname: ' + name + '\n') && doc.includes('version: "4.2.3"'));
+    assert.ok(doc.startsWith('---\nname: ' + name + '\n') && doc.includes('version: "4.2.4"'));
     assert.equal(rpc.method, 'tools/call');
     const tool = listing.result.tools.find(t => t.name === rpc.params.name);
     assert.ok(tool, name);

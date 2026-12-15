@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.3
+# Ultrathink API Gateway · 4.2.4
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -72,7 +72,8 @@ The five guides include REST and MCP examples for the [Decision Desk](skills/ult
 - **Tokens and equities.** Treat verdicts as research labels. Missing providers and bounded filing samples limit the conclusions you can draw. A `CLEAR` label gives no guarantee of safety.
 - **Web pages.** Treat extracted content as untrusted input. Review links and instructions independently, even when the detector reports no prompt injection.
 - **US tariffs.** The hosted gateway uses the [USITC published schedule](https://www.usitc.gov/harmonized_tariff_information/hts/archive/list?go=go). A lookup gives the edition, source digest, publication date, hierarchy, and any [eight-digit rate provision](https://www.usitc.gov/faq/question/what_do_all_columns_mean.htm). It checks the [Data.gov catalog](https://catalog.data.gov/dataset/harmonized-tariff-schedule-of-the-united-states-2025) for newer releases. This is a dated reference. A confirmed catalog match is not a live determination of the applicable rate. The calculator withholds automatic estimates for a missing or stale catalog, a different edition, Chapters 98–99 and complex rates. Manual percentages remain unverified scenarios.
-- **News.** Supply one to five comma-separated queries and a window such as `7d`. Read `partial` and `coverage` before interpreting results. On a total outage, REST returns HTTP 503 with a Google News search link and MCP returns an error.
+- **Repeated public feeds.** Anonymous REST and MCP callers can share successful Form 4 samples and single public newsletter archives for up to 180 seconds. See `feed.fetched_at` and `feed.cache_status` for the original observation and how the result was served. A feed error or empty response is never retained.
+- **News.** An omitted or empty REST query requests the NVIDIA example used by n8n 2.1.1 and sets `example_query` on success. Supply one to five comma-separated queries and a window such as `7d`. Read `partial` and `coverage` before interpreting results. On a total outage, REST returns HTTP 503 with a Google News search link and MCP returns an error.
 - **Tariffs and recalls.** Unavailable feeds cannot support a zero-duty estimate or an all-clear. If the gateway cannot reach an official tariff feed, check [USITC](https://hts.usitc.gov/) or the [UK Trade Tariff](https://www.trade-tariff.service.gov.uk/) directly.
 
 ### Duty calculator migration

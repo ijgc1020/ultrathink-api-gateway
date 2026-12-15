@@ -13,7 +13,7 @@ export function catalogStatus(html,now) {
   const json = html.match(/<script type="application\/ld\+json">\s*([\s\S]*?)<\/script>/i)?.[1];
   const date = html.match(/Catalog Last Checked:\s*<strong>([A-Za-z]+ \d{1,2}, \d{4}) at /)?.[1];
   const checked = Date.parse(date+' UTC');
-  if (!json || !Number.isFinite(checked) || checked>now || now-checked>=14*24*HOUR) return null;
+  if (!json || !Number.isFinite(checked) || checked>now || checked<Date.parse(published+'T00:00:00Z') || now-checked>=14*24*HOUR) return null;
   let doc;
   try { doc = JSON.parse(json); } catch { return null; }
   const year = edition.slice(0,4);

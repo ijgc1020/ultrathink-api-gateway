@@ -1,3 +1,4 @@
+import { tradeBlocks, pricedTrade, units, dollars } from './sec_transactions.js';
 /**
  * Ultrathink Agent Decision Desk data engines.
  * Market comparisons use indicative depth-adjusted prices and estimated fees.
@@ -17,8 +18,8 @@ const ORDER_SIZES_USD = [100, 500, 1000, 5000, 10000];
 const VALID_FORM_TYPES = new Set(['4', '4/A', '5', '5/A']);
 
 const TX_CODE_LABELS = {
-  P: 'Open market buy',
-  S: 'Open market sale',
+  P: 'Open market or private purchase',
+  S: 'Open market or private sale',
   M: 'Option exercise or derivative conversion',
   A: 'Grant, award or other acquisition',
   G: 'Bona fide gift',
@@ -134,17 +135,16 @@ async function resolveSecTicker(rawInput) {
   return tickerMapCache.byTicker.get(clean) || tickerMapCache.byTicker.get(clean.replace(/\./g, '-')) || null;
 }
 
-function parseForm4Block(blk, table, meta) {
-  const code = (blk.match(/<transactionCode>([^<]+)</i)?.[1] || '').trim().toUpperCase();
-  const sharesRaw = blk.match(/<transactionShares>\s*<value>([^<]+)</i)?.[1];
-  const priceRaw = blk.match(/<transactionPricePerShare>\s*<value>([^<]+)</i)?.[1];
-  const txDate = (blk.match(/<transactionDate>\s*<value>([^<]+)</i)?.[1] || meta.filingDate || '').trim();
+const preciseUsd = Symbol('unrounded SEC transaction');
+function parseForm4Block(trade, table, meta) {
+  const {code,block:blk,date} = trade;
+  const priced = table==='non_derivative' && ['P','S'].includes(code) ? pricedTrade(trade) : null;
   const afterRaw = blk.match(/<sharesOwnedFollowingTransaction>\s*<value>([^<]+)</i)?.[1];
-  const shares = Number(sharesRaw);
-  if (!code || !Number.isFinite(shares) || shares <= 0) return null;
-  const price = Number(priceRaw);
-  const safePrice = Number.isFinite(price) && price > 0 ? round(price, 4) : 0;
-  const valUsd = safePrice > 0 ? round(shares * safePrice, 2) : 0;
+  const shares = priced ? units(priced.quantity) : Number(blk.match(/<transactionShares>\s*<value>([^<]+)</i)?.[1]);
+  if (!Number.isFinite(shares) || shares <= 0) return null;
+  const price = priced ? units(priced.price) : Number(blk.match(/<transactionPricePerShare>\s*<value>([^<]+)</i)?.[1]);
+  const safePrice = Number.isFinite(price) && price>=0 ? price : null;
+  const valUsd = priced ? dollars(priced.value) : safePrice===null ? null : round(shares*safePrice,2);
   const afterNum = afterRaw !== undefined ? Number(afterRaw) : NaN;
   return {
     ticker: meta.ticker,
@@ -153,11 +153,12 @@ function parseForm4Block(blk, table, meta) {
     table,
     transaction_type: TX_CODE_LABELS[code] || `Code ${code}`,
     transaction_code: code,
-    transaction_shares: round(shares, 2),
+    [preciseUsd]: priced?.value,
+    transaction_shares: shares,
     transaction_price_per_share: safePrice,
     transaction_value_usd: valUsd,
     shares_owned_after: Number.isFinite(afterNum) ? round(afterNum, 2) : null,
-    transaction_date: txDate,
+    transaction_date: date || null,
     filing_date: meta.filingDate,
     filing_url: meta.filingUrl,
   };
@@ -171,13 +172,11 @@ function parseForm4Xml(xml, fallbackTicker, filingDate, filingUrl) {
   const ticker = (xml.match(/<issuerTradingSymbol>([^<]+)</i)?.[1] || fallbackTicker).trim().toUpperCase();
   const meta = { ticker, ownerName, title, filingDate, filingUrl };
   const trades = [];
-  for (const m of xml.matchAll(/<nonDerivativeTransaction>([\s\S]*?)<\/nonDerivativeTransaction>/gi)) {
-    const t = parseForm4Block(m[1], 'non_derivative', meta);
-    if (t) trades.push(t);
-  }
-  for (const m of xml.matchAll(/<derivativeTransaction>([\s\S]*?)<\/derivativeTransaction>/gi)) {
-    const t = parseForm4Block(m[1], 'derivative', meta);
-    if (t) trades.push(t);
+  for (const [tag,table] of [['nonDerivativeTransaction','non_derivative'],['derivativeTransaction','derivative']]) {
+    for (const trade of tradeBlocks(xml,tag)) {
+      const parsed = parseForm4Block(trade,table,meta);
+      if (parsed) trades.push(parsed);
+    }
   }
   return trades;
 }
@@ -367,18 +366,24 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 9000,
     maxBytes: 2_000_000,
+    requireFull200:true,
     cfCacheTtl: 300,
   });
   if (subRes.status === 404) {
     return badRequest(`SEC EDGAR has no registrant record for CIK ${resolved.cik}.`);
   }
-  if (!subRes.ok || !subRes.data) {
+  if (!completeJson(subRes) || !completeRecord(subRes.data?.filings?.recent) ||
+      !Array.isArray(subRes.data.filings.recent.form) ||
+      subRes.data.filings.recent.form.some(f=>typeof f!=='string' || !f.trim())) {
     const err = new Error(`SEC EDGAR submissions unavailable for CIK ${resolved.cik} (HTTP ${subRes.status || 0}).`);
     err.statusCode = 503;
     throw err;
   }
 
   const sub = subRes.data;
+  if (sub.cik!=null && (!['string','number'].includes(typeof sub.cik) || !/^\d{1,10}$/.test(String(sub.cik)) || String(sub.cik).padStart(10,'0')!==resolved.cik)) {
+    throw Object.assign(new Error('SEC submission identity unavailable.'),{statusCode:503});
+  }
   const company = {
     ticker: (sub.tickers?.[0] || resolved.ticker).toUpperCase(),
     cik: resolved.cik,
@@ -401,6 +406,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const cikNum = String(Number(resolved.cik));
 
   const form4Jobs = [];
+  let missingDocuments = 0;
+  const seenAccessions = new Set();
   const recent8k = [];
   const activist13 = [];
   let latestAnnualFiling = null;
@@ -413,18 +420,29 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     const fDate = String(filingDates[i] || '');
     const rDate = String(reportDates[i] || '');
     const doc = String(primaryDocs[i] || '');
-    if (!acc || !accFlat) continue;
+    if (!acc || !accFlat) {
+      if (wantedForms.has(f) && form4Jobs.length+missingDocuments<safeLimit) missingDocuments++;
+      continue;
+    }
     const baseArchive = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accFlat}`;
 
     if (!latestAnnualFiling && (f === '10-K' || f === '20-F' || f === '40-F')) {
       latestAnnualFiling = { form: f, filingDate: fDate, reportDate: rDate || fDate, filingUrl: `${baseArchive}/${acc}-index.htm` };
     }
 
-    if (wantedForms.has(f) && form4Jobs.length < safeLimit) {
-      const rawXmlDoc = doc.includes('/') ? doc.split('/').pop() : doc;
-      if (rawXmlDoc.toLowerCase().endsWith('.xml')) {
-        form4Jobs.push({ form: f, filingDate: fDate, xmlUrl: `${baseArchive}/${rawXmlDoc}`, filingUrl: `${baseArchive}/${acc}-index.htm` });
+    if (wantedForms.has(f) && form4Jobs.length+missingDocuments < safeLimit) {
+      if (![accessions,filingDates,primaryDocs].every(field=>Array.isArray(field) && typeof field[i]==='string') ||
+          seenAccessions.has(acc)) {
+        missingDocuments++;
+        continue;
       }
+      seenAccessions.add(acc);
+      const rawXmlDoc = doc.includes('/') ? doc.split('/').pop() : doc;
+      const validDate = /^\d{4}-\d{2}-\d{2}$/.test(fDate) && Number.isFinite(Date.parse(fDate))
+        && new Date(fDate).toISOString().slice(0,10)===fDate;
+      if (validDate && /^\d{10}-\d{2}-\d{6}$/.test(acc) && /^[a-z\d._-]+\.xml$/i.test(rawXmlDoc)) {
+        form4Jobs.push({ form: f, filingDate: fDate, xmlUrl: `${baseArchive}/${rawXmlDoc}`, filingUrl: `${baseArchive}/${acc}-index.htm` });
+      } else missingDocuments++;
     } else if ((f === '8-K' || f === '8-K/A') && recent8k.length < 8) {
       const rawItems = Array.isArray(itemsArr[i]) ? itemsArr[i] : String(itemsArr[i] || '').split(',').map((s) => s.trim()).filter(Boolean);
       recent8k.push({
@@ -447,9 +465,17 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
 
   const [parsedBatches, usaRes, fundamentals] = await Promise.all([
     mapConcurrent(form4Jobs, 5, async (job) => {
-      const r = await fetchText(job.xmlUrl, { headers: { 'user-agent': SEC_UA }, timeoutMs: 7000, maxBytes: 400_000, cfCacheTtl: 600, retries: 0 });
-      if (!r.ok || !r.text) return [];
-      return parseForm4Xml(r.text, company.ticker, job.filingDate, job.filingUrl);
+      const r = await fetchText(job.xmlUrl, { headers: { 'user-agent': SEC_UA }, timeoutMs: 7000, maxBytes: 400_000, cfCacheTtl: 600, retries: 0, requireFull200:true });
+      if (!r.ok || (r.text.match(/<ownershipDocument\b/gi)||[]).length!==1 ||
+          (r.text.match(/<\/ownershipDocument>/gi)||[]).length!==1) return null;
+      const document = r.text.match(/<ownershipDocument\b[^>]*>[\s\S]*?<\/ownershipDocument>/i)?.[0];
+      if (!document || !/<issuerTradingSymbol>\s*[^<\s]/i.test(document) || !/<rptOwnerName>\s*[^<\s]/i.test(document)) return null;
+      const issuer = [...document.matchAll(/<issuerCik>\s*(\d{1,10})\s*<\/issuerCik>/gi)];
+      const forms = [...document.matchAll(/<documentType>\s*([^<]+)<\/documentType>/gi)];
+      if (issuer.length!==1 || issuer[0][1].padStart(10,'0')!==company.cik ||
+          forms.length!==1 || forms[0][1].trim().toUpperCase()!==job.form) return null;
+      try { return parseForm4Xml(document, company.ticker, job.filingDate, job.filingUrl); }
+      catch { return null; }
     }),
     cleanRecipient.length >= 3
       ? fetchJson('https://api.usaspending.gov/api/v2/search/spending_by_award/', {
@@ -473,7 +499,9 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling),
   ]);
 
-  const allTrades = parsedBatches.flat();
+  const validBatches = parsedBatches.filter(Array.isArray);
+  const missing = form4Jobs.length - validBatches.length + missingDocuments;
+  const allTrades = validBatches.flat();
   const rawTxFilter = String(transactionType || '').trim().toLowerCase();
   const mappedCode = TX_ENUM_ALIASES[rawTxFilter] || '';
   const spacedFilter = rawTxFilter.replaceAll('_', ' ');
@@ -489,8 +517,9 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const buys = nonDeriv.filter((t) => t.transaction_code === 'P');
   const sells = nonDeriv.filter((t) => t.transaction_code === 'S');
   const noiseCount = allTrades.length - buys.length - sells.length;
-  const buyUsd = round(buys.reduce((s, t) => s + t.transaction_value_usd, 0), 2);
-  const sellUsd = round(sells.reduce((s, t) => s + t.transaction_value_usd, 0), 2);
+  const buyUsd = dollars(buys.reduce((sum, t) => sum + t[preciseUsd], 0n));
+  const sellUsd = dollars(sells.reduce((sum, t) => sum + t[preciseUsd], 0n));
+  for (const t of allTrades) delete t[preciseUsd];
   const uniqueBuyers = new Set(buys.map((t) => t.name.toLowerCase())).size;
   const uniqueSellers = new Set(sells.map((t) => t.name.toLowerCase())).size;
   const clusterBuySignal = uniqueBuyers >= 2 && buyUsd >= 50_000;
@@ -517,13 +546,14 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const riskFlags = [];
   let score = 62;
 
-  if (clusterBuySignal) { bullFlags.push(`OPEN_MARKET_INSIDER_CLUSTER_BUY (${uniqueBuyers} insiders, $${buyUsd})`); score += 22; }
-  else if (buyUsd >= 25_000) { bullFlags.push(`OPEN_MARKET_INSIDER_BUY ($${buyUsd})`); score += 12; }
+  if (missing) riskFlags.push('INSIDER_FILINGS_INCOMPLETE');
+  if (clusterBuySignal) { bullFlags.push(`FORM4_CODE_P_CLUSTER (${uniqueBuyers} insiders, $${buyUsd})`); score += 22; }
+  else if (buyUsd >= 25_000) { bullFlags.push(`FORM4_CODE_P_PURCHASE ($${buyUsd})`); score += 12; }
   if (top5TotalUsd >= 1_000_000) { bullFlags.push(`FEDERAL_CONTRACTS_ACTIVE (top 5 = $${top5TotalUsd})`); score += 8; }
   if (activist13.some((a) => a.form.includes('13D'))) { bullFlags.push('ACTIVIST_13D_PRESENT'); score += 8; }
 
   if (item402Risk) { riskFlags.push('SEVERE_8K_RESTATEMENT_DELISTING_OR_BANKRUPTCY_ITEM'); score -= 45; }
-  if (sellUsd > buyUsd * 3 && sellUsd >= 5_000_000 && uniqueSellers >= 2) { riskFlags.push(`MULTI_INSIDER_OPEN_MARKET_SELLING ($${sellUsd})`); score -= 12; }
+  if (sellUsd > buyUsd * 3 && sellUsd >= 5_000_000 && uniqueSellers >= 2) { riskFlags.push(`MULTI_INSIDER_CODE_S_SALES ($${sellUsd})`); score -= 12; }
   else if (sellUsd > 0 && buyUsd === 0) { riskFlags.push(`ROUTINE_INSIDER_SELLING ($${sellUsd})`); score -= 4; }
   if (recent8k.filter((e) => e.items.includes('5.02')).length >= 3) { riskFlags.push('NOTE_MULTIPLE_8K_502_OFFICER_FILINGS'); score -= 3; }
   if (fundamentals?.xbrl_data_stale) {
@@ -540,12 +570,15 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   return {
     provider: 'ultrathink-labs',
     engine: engineName,
-    verdict,
+    ...(missing ? {partial:true} : {}),
+    verdict: missing && verdict!=='AVOID' ? 'REVIEW' : verdict,
     signal_score: signalScore,
     company,
     fundamentals,
     cluster_summary: {
-      filings_parsed: form4Jobs.length,
+      filings_parsed: validBatches.length,
+      filings_unavailable: missing,
+      scope: 'Non-derivative P/S codes include open market and private transactions. Legacy open_market fields cover both. Amounts reflect parsed filings only.',
       open_market_buy_count: buys.length,
       open_market_sell_count: sells.length,
       open_market_buy_usd: buyUsd,
@@ -567,7 +600,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     risk_flags: riskFlags,
     sources_checked: [
       'sec_edgar_submissions',
-      'sec_edgar_form4_xml',
+      missing ? 'sec_edgar_form4_unavailable' : 'sec_edgar_form4_xml',
       fundamentals.status === 'ok' ? 'sec_xbrl_companyfacts' : 'sec_xbrl_unavailable',
       usaRes?.ok ? 'usaspending_awards' : 'usaspending_unavailable',
     ],

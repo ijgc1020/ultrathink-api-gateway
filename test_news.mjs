@@ -89,12 +89,12 @@ test('header and stream overflow, partial content and malformed bodies never rea
   }
 });
 
-test('only omitted queries use the default. Invalid parameters never trigger an upstream lookup', async t => {
+test('only omitted engine queries use the default and invalid parameters never reach the source', async t => {
   const fetch = fake(t, () => new Response(feed()));
   for (const queries of ['', ' ', ',', 'A,,B', 4, {}, null, [], [null], [4], [''], 'a,b,c,d,e,f', 'x'.repeat(513)]) {
     await assert.rejects(engineGoogleNews({ queries }), { statusCode: 400 });
   }
-  for (const q of ['q=', 'q=%20', 'q=test&lang=', 'q=test&country=', 'q=test&when=',
+  for (const q of ['q=&q=apple','q=apple&q=', 'q=%20', 'q=test&lang=', 'q=test&country=', 'q=test&when=',
     'q=a,b,c,d,e,f','q=t&country=12','q=t&when=none','q=t&lang=fr-CA&country=US']) {
     assert.equal((await call(q)).status, 400, q);
   }
@@ -176,4 +176,16 @@ test('MCP carries coverage and a same-edition search link for an unavailable que
   assert.equal(mixed.partial, true);
   assert.equal(mixed.count, 1);
   assert.deepEqual(mixed.coverage, { checked:['ok'], unavailable:['blocked'] });
+});
+
+test('n8n 2.1.1 blank REST query explicitly returns the documented example', async t => {
+  const calls = fake(t, params => new Response(feed(item('demo'))));
+  for (const q of ['q=&when=7d&limit=20','when=7d','q=NVIDIA']) {
+    const res = await call(q);
+    const data = await res.json();
+    assert.equal(res.status,200);
+    assert.equal(data.data[0].query,'NVIDIA');
+    assert.equal(data.example_query,q==='q=NVIDIA'?undefined:'NVIDIA');
+  }
+  assert.equal(new URL(calls.mock.calls[0].arguments[0]).searchParams.get('q'),'NVIDIA when:7d');
 });

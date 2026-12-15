@@ -74,7 +74,7 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v42/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://cache.ultrathink.internal/v424/${hashedKey}`, { method: 'GET' });
 }
 
 export function isCacheablePayload(data) {
@@ -151,7 +151,7 @@ async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) {
         }
       }
     } catch {
-      cacheReq = null;
+      // A failed regional read can still be repaired by a successful write.
     }
   }
 

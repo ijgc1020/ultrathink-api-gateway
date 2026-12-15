@@ -79,7 +79,7 @@ export const X402_ENDPOINTS = [
       company: { ticker: 'NVDA', cik: '0001045810', name: 'NVIDIA CORP', sic: '3674', sic_description: 'Semiconductors & Related Devices', exchanges: ['Nasdaq'] },
       fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 3, open_market_buy_usd: 0, open_market_sell_usd: 12500000, net_insider_usd: -12500000, unique_buyers: 0, unique_sellers: 2, cluster_buy_signal: false, noise_transactions_filtered: 4 },
-      insider_trades: [{ ticker: 'NVDA', name: 'Example Officer', title: 'CFO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 140.5, transaction_value_usd: 1405000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/1045810/000104581026000001/index.htm' }],
+      insider_trades: [{ ticker: 'NVDA', name: 'Example Officer', title: 'CFO', transaction_type: 'Open market or private sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 140.5, transaction_value_usd: 1405000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/1045810/000104581026000001/index.htm' }],
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
@@ -118,7 +118,7 @@ export const X402_ENDPOINTS = [
       company: { ticker: 'AAPL', cik: '0000320193', name: 'Apple Inc.', sic: '3571', sic_description: 'Electronic Computers', exchanges: ['Nasdaq'] },
       fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
       cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 2, open_market_buy_usd: 0, open_market_sell_usd: 5000000, net_insider_usd: -5000000, unique_buyers: 0, unique_sellers: 1, cluster_buy_signal: false, noise_transactions_filtered: 3 },
-      insider_trades: [{ ticker: 'AAPL', name: 'Example Officer', title: 'CEO', transaction_type: 'Open market sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 250.0, transaction_value_usd: 2500000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/index.htm' }],
+      insider_trades: [{ ticker: 'AAPL', name: 'Example Officer', title: 'CEO', transaction_type: 'Open market or private sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 250.0, transaction_value_usd: 2500000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/index.htm' }],
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
@@ -693,7 +693,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.2.3',
+    'x-ultrathink-version': '4.2.4',
     'x-feedback-code': feedbackCode,
   };
 
