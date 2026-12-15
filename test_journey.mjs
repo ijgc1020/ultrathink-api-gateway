@@ -65,10 +65,10 @@ test('MCP rejects wrong argument shape, invalid fields and incomplete VAT reques
   const gate=await tool('prediction_market_edge',{marketId:'202'});
   assert.equal(gate.payment_required,true);
   assert.equal(new URL(gate.request_url).searchParams.get('market_id'),'202');
-  for(const path of ['company-compliance-dd?q=ABC&vat=PRIVATE_INPUT','web-extract?url=https://example.org/path?filter=PRIVATE_INPUT']){
+  for(const path of ['company-compliance-dd?q=ABC&vat=DE123456789','web-extract?url=https://example.org/path?filter=PRIVATE_INPUT']){
     const res=await call('/v1/demo/'+path);
     assert.equal(res.status,402);
-    assert.doesNotMatch(await res.text(),/PRIVATE_INPUT/);
+    assert.doesNotMatch(await res.text(),/PRIVATE_INPUT|123456789/);
   }
 });
 test('Accepted selectors and limits reach execution in canonical units and cache keys',()=>{

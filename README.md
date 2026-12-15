@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.2.6
+# Ultrathink API Gateway · 4.2.7
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
 
@@ -62,7 +62,7 @@ curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.co
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"equity_dd_verdict","arguments":{"ticker":"NVDA"}}}'
 ```
 
-Check HTTP status, JSON-RPC `error` and `result.isError`. On success, parse `result.content[0].text` as JSON. This example returns its record in `data[0]`. List tools with `tools/list`. Result sets include at most 25 rows, so `count` may exceed `data.length`. Check `partial` and `coverage` where supplied. An access error can point to a separate REST route. The MCP tool does not make a payment.
+Check HTTP status, JSON-RPC `error` and `result.isError`. On success, parse `result.content[0].text` as JSON. This example returns its record in `data[0]`. List tools with `tools/list`. Result sets include at most 25 rows. `count` tracks returned rows. When `truncated` is true, `available_count` reports the larger total. Check `partial` and `coverage` where supplied. An access error can point to a separate REST route. The MCP tool does not make a payment.
 
 ### Add skills or a workflow
 
@@ -85,6 +85,8 @@ The five guides include REST and MCP examples for the [Decision Desk](skills/ult
 - **Tariffs and recalls.** Unavailable feeds cannot support a zero-duty estimate or an all-clear. If the gateway cannot reach an official tariff feed, check [USITC](https://hts.usitc.gov/) or the [UK Trade Tariff](https://www.trade-tariff.service.gov.uk/) directly.
 
 ### Duty calculator migration
+
+Use `origin` for the country of origin. If omitted, the calculator marks `origin_defaulted` and uses CN. US automatic estimates require an eligible Column 1 general rate. For [Column 2 origins](https://www.usitc.gov/harmonized_tariff_information/frequently_asked_questions) the calculator withholds the estimate. Check `estimate_status` and `hts_validation.warnings` before using a subtotal. The UK lookup supplies codes. A UK estimate requires a manually supplied percentage. A manual scenario does not validate a classification, rate or trade permission.
 
 Supply positive `value_usd` (MCP `valueUsd`) and an exact 10-digit commodity code. A verified simple rate produces `breakdown_usd.base_duty_usd` and `subtotal_usd`. To model a rate you checked yourself, enter `base_rate_pct` (`baseRatePct` in MCP). The response identifies this as `user_supplied` and skips the tariff lookup. The US scenario uses goods value and the UK scenario adds the supplied freight. Confirm the applicable valuation separately.
 
@@ -186,3 +188,9 @@ Explore the [UCP checker](https://eurocompliancestudio.com/ucp-validator), [craw
 ## Updating the US tariff reference
 
 Use Node 22 and run `npm run check:hts` before a release. The command compares a newly downloaded official file with the bundled index. If the edition has changed, verify the date and SHA-256 against an independent USITC download. Run `node scripts/build_hts.mjs --write <reviewed SHA-256>`, review the diff, run `npm test` and publish the reviewed revision. Keep the previous edition for rollback. Check the Data.gov dataset identifier and the tests at each year boundary. The Worker uses `US_TARIFF_SOURCE=published`. Without that setting the upstream USITC search adapter remains available for local integration tests.
+
+## Reading coverage and errors
+
+- For token reports, inspect `source_status` for GoPlus, DexScreener and RugCheck. An empty record is different from an inaccessible provider. A partial result cannot earn a CLEAR label. When required data is missing the signed route returns 503 with `settled:false`. A 502 with `SETTLEMENT_UNKNOWN` requires reconciliation before another attempt.
+- News and newsletter batches preserve results from working sources. Review `partial`, `coverage` and `source_issues`. Inputs are numbered from zero. A Retry-After value is in seconds. On MCP errors, read `result.isError`, the human-readable content and any `result.structuredContent`. Respect access restrictions and provider rate limits.
+- The direct registry route treats `vat_country` and `vat_number` as VAT selectors. MCP accepts `vatCountry` and `vatNumber`. Both routes recognize either spelling and reject conflicting or repeated selectors. VAT validation checks the supplied number only. It cannot prove a company name matches.

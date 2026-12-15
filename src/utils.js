@@ -24,6 +24,16 @@ export const CORS_HEADERS = {
   'access-control-expose-headers': 'Mcp-Session-Id, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE',
 };
 export const BASE_HEADERS = { ...SEC_HEADERS, ...CORS_HEADERS };
+
+// A regional read or write failure should cost a cache hit, never the request.
+export function regionalCache() {
+  try { return globalThis.caches?.default ?? null; } catch { return null; }
+}
+export function completePublicHit(response) {
+  if (response?.status !== 200 || response.headers.has('content-range') || response.headers.has('set-cookie')) return false;
+  const policy = response.headers.get('cache-control') || '';
+  return /\bpublic\b/i.test(policy) && !/\b(private|no-store|no-cache)\b/i.test(policy);
+}
 export const encodeUtf8 = (s) => ENC.encode(s);
 
 let cachedKeySrc = null;

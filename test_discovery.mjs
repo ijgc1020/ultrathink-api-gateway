@@ -113,7 +113,7 @@ test('Discovery distinguishes REST-only defaults and omits private query values 
   for (const [path,name,args] of [
     ['web-extract','safe_web_extract',{url:'https://external.invalid/test',max_chars:12000}],
     ['company-compliance-dd','company_compliance_dd',{q:'SyntheticCorp'}],
-    ['company-compliance-dd','company_compliance_dd',{vat_country:'DE',vat_number:'000000000'}],
+    ['company-compliance-dd','company_compliance_dd',{vat_country:'DE',vat_number:'123456789'}],
   ]) {
     const res=await get('/v1/demo/'+path+'?'+new URLSearchParams(args));
     assert.equal(res.status,402);
@@ -121,7 +121,7 @@ test('Discovery distinguishes REST-only defaults and omits private query values 
       assert.equal(handoff.request_url,undefined);
       assert.equal(handoff.x402_endpoint,origin+'/v1/x402/'+path);
       for (const key of Object.keys(args)) assert.ok(handoff.request_fields.includes(key),key);
-      assert.doesNotMatch(JSON.stringify(handoff),/external\.invalid|SyntheticCorp|000000000/);
+      assert.doesNotMatch(JSON.stringify(handoff),/external\.invalid|SyntheticCorp|123456789/);
     }
   }
 });

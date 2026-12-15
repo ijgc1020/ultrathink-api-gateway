@@ -79,15 +79,15 @@ export const GAP_TOOLS = new Map([
     title: 'US and UK base duty calculator | EuroCompliance Studio',
     desc: 'Check commodity codes and estimate base duty on goods from a simple percentage rate.',
     h1: 'Estimate US or UK base duty',
-    sub: 'Use a 10-digit code. If a rate is unavailable, look it up in the <a href="https://hts.usitc.gov/">US tariff schedule</a> or <a href="https://www.trade-tariff.service.gov.uk/">UK Trade Tariff</a> and enter the confirmed percentage. Estimates exclude additional duties, taxes and processing fees.',
+    sub: 'Automatic estimates use a simple US Column 1 general rate from the <a href="https://hts.usitc.gov/">US tariff schedule</a>. For the UK, find the code and enter a percentage from the <a href="https://www.trade-tariff.service.gov.uk/">UK Trade Tariff</a>. Estimates exclude preferences, additional duties, taxes and fees.',
     body: `<div class="spec-split"><div class="card"><div class="fgrid">
 ${fld('hIn', '10-digit code or keyword', '<input id="hIn" value="8471.30.0100" placeholder="10-digit code or keyword"/>')}
-${fld('vIn', 'Goods value (USD)', '<input id="vIn" type="number" min="0.01" step="0.01" value="3500"/>')}
-${fld('fIn', 'Freight (USD)', '<input id="fIn" type="number" min="0" step="0.01" value="250"/>')}
-${fld('qIn', 'Units', '<input id="qIn" type="number" min="1" step="1" value="50"/>')}
-${fld('oIn', 'Country of origin', '<select id="oIn"><option value="CN">China (CN)</option><option value="VN">Vietnam (VN)</option><option value="EU">European Union (EU)</option><option value="MX">Mexico (MX)</option><option value="IN">India (IN)</option></select>')}
+${fld('vIn', 'Goods excluding shipping (USD)', '<input id="vIn" type="number" min="0.01" step="0.01" value="3500"/>')}
+${fld('fIn', 'Freight and insurance to border (USD)', '<input id="fIn" type="number" min="0" step="0.01" value="250"/>')}
+${fld('qIn', 'Units', '<input id="qIn" type="number" min="1" max="1000000" step="1" value="50"/>')}
+${fld('oIn', 'Origin country code (two letters)', '<input id="oIn" list="dutyOrigins" value="CN" placeholder="CN" autocomplete="off"/><datalist id="dutyOrigins"><option value="CN">China</option><option value="VN">Vietnam</option><option value="DE">Germany</option><option value="GB">United Kingdom</option><option value="MX">Mexico</option><option value="IN">India</option></datalist>')}
 ${fld('dIn', 'Destination', '<select id="dIn"><option value="US">United States (USITC)</option><option value="UK">United Kingdom (HMRC)</option></select>')}
-${fld('rateIn','Confirmed rate (%) · optional','<input id="rateIn" type="number" min="0" step="any" placeholder="Blank for tariff lookup"/>')}
+${fld('rateIn','Scenario rate (%) · required for UK estimates','<input id="rateIn" type="number" min="0" max="1000" step="0.000001" placeholder="Blank for code lookup"/>')}
 </div><div class="row"><button class="pri" data-operation onclick="runTool(this,calcDuty)">Estimate base duty</button></div></div>
 <div class="card tariff-results"><div class="row" style="justify-content:space-between"><strong>Base duty estimate</strong>
 <button type="button" class="sm" data-output onclick="copyTxt(document.getElementById('out').textContent,'Copied JSON')">${IC.copy}Copy JSON</button></div>
@@ -115,11 +115,13 @@ function dutySummary(row) {
     .filter(w=>!dated || !/^(The published edition could not be confirmed|No unique simple rate)/.test(w))
     .filter(w=>!manual || !w.startsWith('User-supplied rate.'))
     .map(w=>'<p class="warn">'+esc(w)+'</p>').join('');
-  const disclaimer='<p class="mut">'+esc(row.disclaimer)+'</p>';
+  const disclaimer=[row.valuation_assumption,row.disclaimer].filter(Boolean).map(text=>'<p class="mut">'+esc(text)+'</p>').join('');
+  const outsideGeneral=['column_2_origin','unsupported_origin'].includes(row.estimate_status);
   if (!row.estimate_available || dated) {
-    const candidates=[match,...(row.alternatives || [])].map(tariffCandidate).join('');
+    const candidates=[match,...(row.alternatives || [])].map(item=>
+      tariffCandidate(outsideGeneral && item ? {...item,general_duty:null} : item)).join('');
     return '<h2>No estimate available</h2>'+source+warnings+
-      (candidates ? '<strong>Candidate classifications</strong>'+candidates : '<p>No matching codes in this schedule. Try a shorter keyword or check the code.</p>');
+      (candidates ? '<strong>Candidate classifications</strong>'+candidates : '<p>No matching codes in this schedule. Try a shorter keyword or check the code.</p>')+disclaimer;
   }
   if (!b || ![b.base_duty_usd,b.customs_basis_usd,b.applied_base_rate_pct,b.subtotal_usd].every(Number.isFinite)) {
     throw new Error('Incomplete estimate. Check the official schedule and retry.');
@@ -127,15 +129,21 @@ function dutySummary(row) {
   return (manual ? '<p class="warn">Scenario using your rate. The code and rate have not been verified.</p>' : '')+
     '<div class="duty-value">'+money(b.base_duty_usd)+'</div>'+
     '<dl><dt>Calculation basis</dt><dd>'+money(b.customs_basis_usd)+'</dd>'+
-    '<dt>'+(manual ? 'Your rate' : 'Base rate')+'</dt><dd>'+b.applied_base_rate_pct+'%</dd>'+
-    '<dt>Goods, freight and base duty</dt><dd>'+money(b.subtotal_usd)+'</dd></dl>'+
+    '<dt>'+(manual ? 'Your rate' : 'Column 1 general rate')+'</dt><dd>'+b.applied_base_rate_pct+'%</dd>'+
+    '<dt>Goods, freight, insurance and base duty</dt><dd>'+money(b.subtotal_usd)+'</dd></dl>'+
     warnings+tariffCandidate(match)+source+disclaimer;
 }
 async function calcDuty() {
-  const task=toolTask, out=$('out'), raw=$('hIn').value.trim(), rate=$('rateIn').value;
+  const task=toolTask, out=$('out'), raw=$('hIn').value.trim();
+  const field=$('rateIn'), rate=field.value.replace(/^\./,'0.');
   $('dutySummary').replaceChildren();
   $('dutyData').hidden=true;
   out.hidden=false;
+  // A browser can expose an unfinished number such as "-" or "2e" as
+  // an empty string. Only a genuinely blank field opts into a lookup.
+  if (field.validity?.badInput || (rate!=='' && (!/^\d+(?:\.\d{1,6})?$/.test(rate) || Number(rate)>1000))) {
+    throw new Error('Enter a rate from 0 to 1,000 with up to six decimal places, or clear the field for a code lookup.');
+  }
   out.textContent=rate==='' ? 'Checking the tariff schedule…' : 'Calculating with your rate…';
   const qs=new URLSearchParams({
     [/^[0-9. ]+$/.test(raw)?'hts':'keyword']:raw,

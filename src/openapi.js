@@ -12,6 +12,13 @@ const p = (name, type = 'string', def, en) => {
   return { name, in: 'query', schema };
 };
 
+export const DUTY_NUMBERS = {
+  valueUsd:{type:'number',exclusiveMinimum:0,exclusiveMaximum:1e12,multipleOf:0.01},
+  baseRatePct:{type:'number',minimum:0,maximum:1000,multipleOf:0.000001},
+  freightUsd:{type:'number',default:0,minimum:0,exclusiveMaximum:1e12,multipleOf:0.01},
+  qty:{type:'integer',default:10,minimum:1,maximum:1000000},
+};
+
 const JSON_BODY = { required: true, content: { 'application/json': { schema: { type: 'object' } } } };
 const TEXT_BODY = { required: true, content: { 'text/plain': { schema: { type: 'string' } }, 'application/json': { schema: { type: 'object' } } } };
 const STD_RES = { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Unauthorized' } };
@@ -33,7 +40,39 @@ const receipt = {
   receipt_sha256:{type:'string',pattern:'^[0-9a-f]{64}$',description:'Response digest. Check PAYMENT-RESPONSE for settlement.'},
   schema_version:text, fields_guaranteed:flag, partial:flag,
 };
+const tokenProvider = record({
+  status:{type:'string',enum:['ok','partial','unavailable','empty','not_applicable']},
+  reason:{type:['string','null']},upstream_status:{type:['integer','null']},
+},['status','reason','upstream_status']);
+const tokenProviders = record({dexscreener:tokenProvider,goplus:tokenProvider,rugcheck:tokenProvider},
+  ['dexscreener','goplus','rugcheck']);
+const problems = list(record({
+  source:{type:'string',enum:['GOOGLE_NEWS','SUBSTACK']}, source_index:{type:'integer',minimum:0},
+  reason:text, guidance:text, upstream_status:{type:['integer','null']},
+  retry_after_seconds:{type:'integer',minimum:1,maximum:86400},
+},['source','source_index','reason','guidance']));
 const schemas = {
+  TokenResult:record({
+    ...receipt,verdict:{type:'string',enum:['CLEAR','WARN','AVOID']},source_status:tokenProviders,
+    chain:text,address:text,safety_score:integer,sources_checked:list(text),warnings:list(text),hard_vetoes:list(text),
+  },['provider','engine','verdict','source_status','partial','chain','address','safety_score']),
+  FeedResult:record({
+    provider:text,engine:text,count:integer,data:list({type:'object'}),partial:flag,
+    coverage:record({checked:list(text),unavailable:list(text)}),source_issues:problems,
+  },['count','data']),
+  FeedError:record({error:text,code:text,upstream_status:integer,retry_after_seconds:integer,source_issues:problems,search_url:text},['error','code']),
+  BaseDuty:record({
+    provider:text,engine:text,count:integer,partial:{type:'boolean',const:true},
+    data:list(record({
+      origin_country:text,origin_defaulted:flag,destination:text,estimate_available:flag,
+      estimate_scope:{type:'string',const:'base_duty_only'},partial_reason:text,valuation_assumption:text,
+      estimate_status:{type:'string',enum:['user_scenario','base_estimate','column_2_origin','code_required','unsupported_origin',
+        'special_chapter','schedule_unconfirmed','no_unique_match','uk_rate_required','rate_unavailable']},
+      rate_source:{type:['string','null']},breakdown_usd:{type:['object','null'],
+        properties:{base_duty_usd:numeric,applied_base_rate_pct:numeric,subtotal_usd:numeric,total_landed_cost_usd:{type:'null'}}},
+      hts_validation:record({warnings:list(text)}),official_url:text,
+    },['origin_country','origin_defaulted','estimate_available','estimate_status','estimate_scope','breakdown_usd'])),
+  },['count','partial','data']),
   DecisionResult:record(receipt,['provider','engine','timestamp_utc','receipt_sha256']),
   SecResult:record({
     ...receipt, verdict:{type:'string',description:'Research label. Review risk flags and source coverage independently.'},
@@ -69,7 +108,7 @@ const schemas = {
     },['scheme','network','asset','payTo','amount'])),
     extensions:record({bazaar:{type:'object'}}),
   },['x402Version','accepts','resource']),
-  DecisionError:record({error:text,code:text,charged:flag,settled:flag},['error']),
+  DecisionError:record({error:text,code:text,charged:flag,settled:flag,source:text,source_status:tokenProviders},['error']),
   SettlementUnknown:record({
     error:text, code:{type:'string',const:'SETTLEMENT_UNKNOWN'}, charged:{type:'null'}, settled:{type:'null'},
   },['error','code','charged','settled']),
@@ -98,8 +137,8 @@ function queryParameters(spec, demo = false) {
   });
 }
 
-function decisionResponses(paid, sec) {
-  const result = sec ? 'SecResult' : 'DecisionResult';
+function decisionResponses(paid, sec, token) {
+  const result = sec ? 'SecResult' : token ? 'TokenResult' : 'DecisionResult';
   return {
     200: response('JSON record. Check source status and partial coverage.',result,paid ? {
       'PAYMENT-RESPONSE':encoded('Settlement receipt when paid via x402. Absent with Pro access.'),
@@ -129,7 +168,7 @@ const ENDPOINTS = [
   ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [p('symbols', 'string', '2330,2317,2454,2382,6669'), p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
   ['/v1/tariff-hts-lookup', 'get', 'lookupTariffHts', 'Dated USITC tariff schedule and UK HMRC code search. Check edition, classification and Chapter 99 references.', [p('keyword', 'string', 'laptop'), p('country', 'string', 'US', ['US', 'UK']), p('limit', 'integer', 15)]],
   ['/v1/eu-ted-tenders', 'get', 'getEuTedTenders', 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)', [p('countries'), p('keyword'), p('days', 'integer', 14), p('limit', 'integer', 15)]],
-  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Company registry or VAT lookup. Check the named source and its coverage, including any fallback to GLEIF.', [p('country', 'string', 'FR', ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q', 'string', 'mistral'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
+  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Company registry or VAT lookup. Check the named source and its coverage, including any fallback to GLEIF.', [p('country', 'string', undefined, ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
   ['/v1/france-bodacc-events', 'get', 'getFranceBodaccEvents', 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events', [p('q'), p('family'), p('department'), p('limit', 'integer', 15)]],
   ['/v1/spain-boe-gazette', 'get', 'getSpainBoeGazette', 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders', [p('date'), p('keyword'), p('limit', 'integer', 25)]],
   ['/v1/china-modelscope-radar', 'get', 'getChinaModelScopeRadar', 'China Alibaba ModelScope Open-Weights AI Model Releases', [p('q'), p('sort', 'string', 'GmtModified'), p('limit', 'integer', 15)]],
@@ -142,7 +181,7 @@ const ENDPOINTS = [
   ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', '2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark Dataset (Top 100 Brands)'],
   ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [p('a', 'string', 'allbirds.com'), p('b', 'string', 'amazon.com')]],
   ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
-  ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:{type:'number',exclusiveMinimum:0,multipleOf:0.01}}, {name:'base_rate_pct',in:'query',schema:{type:'number',minimum:0,maximum:1000}}, p('freight_usd', 'number', 0), p('qty', 'integer', 10), p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
+  ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:DUTY_NUMBERS.valueUsd}, {name:'base_rate_pct',in:'query',schema:DUTY_NUMBERS.baseRatePct}, {name:'freight_usd',in:'query',schema:DUTY_NUMBERS.freightUsd}, {name:'qty',in:'query',schema:DUTY_NUMBERS.qty}, p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
   ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate WooCommerce / Custom Store /.well-known/ucp Manifest, agents.md, WordPress PHP Router & Nginx Config', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
   ['/v1/gpsr-generator', 'post', 'generateEuGpsrSafetyBlock', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & Responsible Person Safety Block in HTML, Shopify Liquid & Markdown', [], JSON_BODY],
   ['/v1/hts-csv-audit', 'post', 'auditSanitizeShopifyHtsCsv', 'Audit & Sanitize Bulk Shopify products_export.csv for 10-Digit HTS Stripped Leading Zeros & 6-Digit Truncations', [], TEXT_BODY],
@@ -168,6 +207,16 @@ const ENDPOINTS = [
 ];
 
 export const OPENAPI_PATHS = ENDPOINTS.map(([path]) => path);
+
+// Only documented public selectors and the supported short forms may enter a cache URL.
+const queryNames = new Map(ENDPOINTS.filter(([,method])=>method==='get')
+  .map(([path,,,,fields=[]])=>[path,new Set(fields.map(field=>field.name))]));
+for (const [path,alias] of Object.entries({
+  'seo-geo-audit':'url', 'enrich-domain':'domain', 'appstore-reviews':'app_id',
+  'podcast-leads':'q', 'shopify-catalog':'store', 'eu-ted-tenders':'country',
+  'spain-boe-gazette':'q', 'eu-ctis-trials':'q',
+})) queryNames.get('/v1/'+path).add(alias);
+export function knownQueryName(path,name) { return queryNames.get(path)?.has(name) ?? false; }
 const SPEC_MEMO = new Map();
 
 export function buildOpenApi(origin) {
@@ -184,10 +233,26 @@ export function buildOpenApi(origin) {
       op.requestBody = { required: true, content: { 'application/json': { schema: documents.get(path) } } };
     } else if (requestBody) op.requestBody = requestBody;
     if (method === 'get' && !path.startsWith('/v1/x402/')) op.responses[503] = { description: 'Required source unavailable. Retry later.' };
+    if (path==='/v1/import-duty-calc') {
+      op.description = 'Specify one code or keyword. Origin defaults to CN. US estimates cover Column 1 general rates only and are withheld for Column 2 origins. For the UK, supply a verified percentage to model a manual scenario. No preferential rates, additional duties, fees or trade permissions are determined.';
+      op.responses[200] = response('Base estimate, unverified user scenario or withheld result. Check estimate_status and warnings.','BaseDuty');
+    }
+    if (path==='/v1/google-news' || path==='/v1/substack-posts') {
+      op.description = (path.endsWith('substack-posts') ? 'Supply one to three public publications. ' : 'Supply one to five search terms. ')+
+        'Check partial and source_issues for missing inputs. source_index counts from zero. Respect provider limits.';
+      op.responses[200]=response('Completed or partially covered feed.','FeedResult');
+      op.responses[503]=response('Source unavailable. Follow the guidance for each affected input.','FeedError',{
+        'Retry-After':{description:'Wait at least this many seconds when supplied.',schema:integer},
+      });
+    }
+    if (path==='/v1/eu-kyb-registry') {
+      op.description='Use q for a company search (registry default FR). For VIES, supply an issuer-prefixed VAT number or both vat_country and vat_number. Validation alone cannot establish a company identity. Supply each field once.';
+    }
     const paid = X402_ROUTE_MAP.get(path);
     if (paid || path.startsWith('/v1/demo/')) {
       const sec = Boolean(paid?.inputSchema.ticker) || path === '/v1/demo/equity-dd';
-      op.responses = decisionResponses(paid,sec);
+      const token = path.endsWith('/token-verdict');
+      op.responses = decisionResponses(paid,sec,token);
       if (sec) op.description = secScope;
       if (path === '/v1/demo/token-verdict') op.description = 'Leave both arguments out for wrapped SOL. When specifying a chain, also supply its matching address.';
       if (paid) {
@@ -195,9 +260,10 @@ export function buildOpenApi(origin) {
         op.parameters = queryParameters(paid);
         op.security = [{ApiKeyAuth:[]},{PaymentSignature:[]},{}];
         op.description = 'Send an unsigned GET without credentials for a quote. For execution, use a Pro key or an authorized x402 v2 client on Base or Solana. Preserve the original URL and query. Catalog examples are illustrative. Reconcile any signed timeout before retrying.' + (sec ? ' '+secScope : '');
-        if (path.endsWith('/company-compliance-dd')) op.description += ' Supply q, url or vat_number. Include vat_number when using vat_country.';
+        if (path.endsWith('/company-compliance-dd')) op.description += ' Supply q, url or vat_number. FR is the registry default only. For VIES, use an issuer-prefixed VAT number or both vat_country and vat_number.';
         if (path.endsWith('/prediction-edge')) op.description += ' Use only one of slug and market_id.';
       }
+      if (token) op.description += ' Check source_status for each provider. Incomplete contract, fee or required chain evidence prevents a CLEAR label. Token coverage failures do not settle.';
       op.externalDocs = {url:o+'/benchmarks',description:'Try SEC research and preview unsigned quotes'};
     }
     if (path === '/v1/compliance-batch') op.responses[402] = { description: 'Pro subscription required.' };
@@ -207,7 +273,7 @@ export function buildOpenApi(origin) {
     openapi: '3.1.0',
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
-      version: '4.2.6',
+      version: '4.2.7',
       contact: {
         name: 'Ultrathink Labs',
         email: 'ijgc1020pr@gmail.com',

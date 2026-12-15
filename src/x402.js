@@ -1,3 +1,4 @@
+import { TokenSourceUnavailable } from './engines_agent_desk.js';
 import { decisionInput, decisionKey } from './decision_input.js';
 /**
  * Dual-chain x402 v2 Protocol Middleware, Bazaar Schema Registry & Fail-Closed Facilitator Client.
@@ -217,10 +218,10 @@ export const X402_ENDPOINTS = [
     inputExample: { q: 'mistral', country: 'FR', url: 'https://mistral.ai' },
     inputSchema: {
       q: { type: 'string', description: 'Company name, SIREN, LEI, or registration query.' },
-      country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'], default: 'FR', description: 'Sovereign KYB registry country (GLOBAL queries GLEIF LEI).' },
+      country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'], description: 'Registry searches default to FR. GLOBAL queries GLEIF LEI. Use vat_country for VIES.' },
       url: { type: 'string', description: 'Optional public HTTPS company website for live BFSG/DSGVO/UCP/A2A compliance audit.' },
       vat_country: { type: 'string', description: 'Optional 2-letter EU country code for live EU VIES VAT validation.' },
-      vat_number: { type: 'string', description: 'Optional EU VAT number (paired with vat_country).' },
+      vat_number: { type: 'string', description: 'Use an issuer-prefixed EU VAT number or supply vat_country separately.' },
     },
     outputExample: {
       provider: 'ultrathink-labs',
@@ -673,6 +674,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
       engine: spec.id,
       charged: false,
       settled: false,
+      ...(err instanceof TokenSourceUnavailable ? {code:err.code,source:err.source,source_status:err.source_status} : {}),
       error: err?.message || 'Upstream data source unavailable; payment was not settled.',
     }, status, { 'cache-control': 'no-store' });
   }
@@ -689,6 +691,8 @@ export async function handleX402Request(request, env, origin, spec, executor, op
 
   if (matched && !isCacheablePayload(result)) {
     return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: false, settled: false,
+      ...(spec.id==='x402TokenVerdict' && result.source_status ?
+        {code:'TOKEN_COVERAGE_INCOMPLETE',source_status:result.source_status} : {}),
       error: 'Incomplete source coverage. Settlement skipped.' }, 503, { 'cache-control': 'no-store' });
   }
   const engineMs = Date.now() - t0;
@@ -700,7 +704,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
     'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
     'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': '4.2.6',
+    'x-ultrathink-version': '4.2.7',
     'x-feedback-code': feedbackCode,
   };
 

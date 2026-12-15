@@ -415,20 +415,21 @@ export function normalizeVat({ country = '', vatCountry = '', vatNumber = '' }) 
 }
 
 async function lookupVat(input) {
-  const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', { method: 'POST', jsonBody: input });
+  const r = await fetchJson('https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number', { method: 'POST', jsonBody: input, requireFull200:true, retries:0 });
   if (!completeJson(r)) throw new KybSourceUnavailable(r.status, 'EU_VIES_VAT');
   const d = r.data;
   const valid = d?.valid ?? d?.isValid;
   const errors = d?.errorWrappers;
   requirePayload(typeof valid === 'boolean' && (d.valid == null || d.isValid == null || d.valid === d.isValid)
-    && !d.error && (!errors || (Array.isArray(errors) && !errors.length))
-    && (!d.userError || d.userError === (valid ? 'VALID' : 'INVALID'))
-    && (!d.countryCode || d.countryCode === input.countryCode)
-    && (!d.vatNumber || (hasText(d.vatNumber) && d.vatNumber.toUpperCase() === input.vatNumber)), 'EU_VIES_VAT');
+    && d.error == null && (errors == null || (Array.isArray(errors) && !errors.length))
+    && (d.status == null || ['ok','success',200].includes(d.status))
+    && (d.userError == null || d.userError === (valid ? 'VALID' : 'INVALID'))
+    && (d.countryCode === undefined || d.countryCode === input.countryCode)
+    && (d.vatNumber === undefined || (hasText(d.vatNumber) && d.vatNumber.toUpperCase() === input.vatNumber)), 'EU_VIES_VAT');
   return [{ ...d, registry: 'EU_VIES_VAT', valid }];
 }
 
-export async function engineEuLatamKyb({ query = 'mistral', country = 'FR', vatCountry = '', vatNumber = '', limit = 10 }) {
+export async function engineEuLatamKyb({ query = 'mistral', country = '', vatCountry = '', vatNumber = '', limit = 10 }) {
   const vat = normalizeVat({ country, vatCountry, vatNumber });
   if (vat) return lookupVat(vat);
   const cc = String(country || 'FR').trim().toUpperCase();

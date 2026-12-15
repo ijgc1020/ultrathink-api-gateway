@@ -1,3 +1,5 @@
+import { normalizeVat, KybInvalidInput } from './engines_global.js';
+
 // One canonical request for access checks, execution and cache identity.
 // Never combine duplicate selectors, even if one name is a legacy alias.
 const chainNames = new Map(Object.entries({sol:'solana',8453:'base',eth:'ethereum',1:'ethereum',42161:'arbitrum',137:'polygon',56:'bsc'}));
@@ -61,7 +63,16 @@ export function decisionInput(spec, input, mode) {
     if (args.vat_country && !args.vat_number) return invalid('Provide vat_number with vat_country.');
     if (demo && !args.url && !args.vat_number) args.q ||= 'mistral';
     if (!args.q && !args.url && !args.vat_number) return invalid('Provide a company name, public website or VAT number.');
-    args.country ||= 'FR';
+    if (args.vat_number) {
+      // A missing issuer is not the same as a French VAT number. Validate the
+      // input before returning an unsigned challenge or consulting a cache.
+      try {
+        normalizeVat({country:args.country,vatCountry:args.vat_country,vatNumber:args.vat_number});
+      } catch (err) {
+        if (err instanceof KybInvalidInput) return invalid(err.message);
+        throw err;
+      }
+    } else args.country ||= 'FR';
     if (!args.vat_number && !spec.inputSchema.country.enum.includes(args.country)) return invalid('Use a supported registry country or GLOBAL.');
   }
   return {args};

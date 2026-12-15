@@ -5,7 +5,7 @@ import {
   clampInt, fetchJson, fetchText, isValidLlmsTxt, mapConcurrent,
   parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
-import { readNewsItems } from './news.js';
+import { articleUrl, readNewsItems, sourceIssue } from './news.js';
 
 const TECH_SIGNATURES = [
   ['Cloudflare', /cloudflare/i], ['Stripe', /js\.stripe\.com|stripe\.com/i], ['Shopify', /cdn\.shopify\.com/i],
@@ -101,11 +101,22 @@ export async function engineAtsJobs({ companies = ['greenhouse:stripe', 'ashby:l
 }
 
 export class FeedUnavailable extends Error {
-  constructor(source, status, searchUrl) {
-    super(source === 'GOOGLE_NEWS' ? 'Google News feed unavailable. Retry later or open the search in your browser.' : source + ' feed unavailable. Please retry later.');
+  constructor(source, status, searchUrl, issues) {
+    const label = source === 'GOOGLE_NEWS' ? 'Google News' : source === 'SUBSTACK' ? 'Substack' : source;
+    // A batch retry is appropriate only if every source gave an explicit delay.
+    const wait = issues?.length && issues.every(issue => issue.retry_after_seconds)
+      ? Math.max(...issues.map(issue => issue.retry_after_seconds)) : undefined;
+    let guidance = issues?.[0]?.guidance || 'Please retry later.';
+    if (issues?.length > 1) {
+      guidance = wait ? 'Wait at least ' + wait + ' seconds before retrying the batch.'
+        : 'Stop automatic retries. Check source_issues for guidance on each input.';
+    }
+    super(label + ' feed unavailable. ' + guidance + (searchUrl ? ' Open the search in your browser.' : ''));
     this.source = source;
     this.status = status;
     this.searchUrl = searchUrl;
+    if (issues?.length) this.sourceIssues = issues;
+    if (wait) this.retryAfterSeconds = wait;
   }
 }
 
@@ -193,7 +204,8 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
       list.some(q => typeof q !== 'string' || !q.trim() || q.length > 512 || /[\u0000-\u001f\u007f]/.test(q))) {
     throw invalidInput('Supply one to five nonempty news queries, up to 512 characters each.');
   }
-  const names = [...new Set(list.map(q => q.trim()))];
+  const inputs = list.map(q => q.trim());
+  const names = [...new Set(inputs)];
   const locale = typeof lang === 'string' && /^([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}))?$/i.exec(lang.trim());
   if (!locale) throw invalidInput('Use a language code such as en or fr-CA.');
   const region = locale[3]?.toUpperCase();
@@ -208,14 +220,15 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
       maxBytes: 1_500_000, timeoutMs: 4500, retries: 0, redirect: 'manual', requireFull200: true,
     });
-    if (r.ok) {
+    if (r.ok && r.headers?.get('cf-mitigated') !== 'challenge') {
       try { return { query, rows: readNewsItems(r.text, safeLimit) }; }
       catch { /* A malformed feed is unavailable, even if the first matching article looked valid. */ }
     }
-    return { query, status: r.status, searchUrl: 'https://news.google.com/search?' + params };
+    return { query, issue:sourceIssue('GOOGLE_NEWS',inputs.indexOf(query),r), searchUrl:'https://news.google.com/search?' + params };
   });
   const checked = batches.filter(b => b.rows);
-  if (!checked.length) throw new FeedUnavailable('GOOGLE_NEWS', batches[0].status, batches[0].searchUrl);
+  const issues = batches.filter(b => b.issue).map(b => b.issue);
+  if (!checked.length) throw new FeedUnavailable('GOOGLE_NEWS', issues[0].upstream_status, batches[0].searchUrl, issues);
   const out = [], seen = new Set();
   // Round-robin keeps one busy source from monopolizing a multi-query limit.
   for (let i = 0; i < safeLimit && out.length < safeLimit; i++) {
@@ -232,6 +245,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     checked: checked.map(b => b.query),
     unavailable: batches.filter(b => !b.rows).map(b => b.query),
   };
+  if (issues.length) out.sourceIssues = issues;
   return out;
 }
 
@@ -378,33 +392,77 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
   return [...rows.filter(row => !row.error).slice(0, safeLimit), ...rows.filter(row => row.error)];
 }
 
-/** 8. Substack newsletter archive extractor (SSRF-safe, parallel). */
+function newsletterPosts(response) {
+  if (!response.ok || response.headers?.get('cf-mitigated') === 'challenge') return null;
+  let data;
+  try { data = JSON.parse(response.text); } catch { return null; }
+  const posts = Array.isArray(data) ? data : data?.posts;
+  if (!Array.isArray(data) && !completeRecord(data)) return null;
+  if (!validPage(posts,data.total) || !validPage(posts,data.total_count)) return null;
+  for (const post of posts) {
+    if (!completeRecord(post) || !hasText(post.canonical_url)) return null;
+    if ([post.comment_count,post.reaction_count].some(n=>n!=null && (!Number.isSafeInteger(n) || n<0))) return null;
+    if ([post.title,post.subtitle,post.post_date].some(v=>v!=null && typeof v!=='string')) return null;
+    try { articleUrl(post.canonical_url); } catch { return null; }
+  }
+  return posts;
+}
+
+/** 8. Validate each archive independently. Never count a failed publication as empty. */
 export async function engineSubstack({ publications = ['https://www.lennysnewsletter.com'], limit = 10 }) {
   const safeLimit = clampInt(limit, 10, 1, 30);
-  const batches = await mapConcurrent(toStringArray(publications, ['https://www.lennysnewsletter.com']).slice(0, 3), 3, async (pub) => {
-    const cleaned = pub.split('#')[0].split('?')[0].replace(/\/+$/, '');
-    const base = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
-    const r = await safeFetchJson(`${base}/api/v1/archive?sort=new&limit=${safeLimit}`, { maxBytes: 1_000_000, requireFull200:true });
-    if (r.blocked_ssrf) return [{ publication: pub, blocked_ssrf: true, error: r.error }];
-    // Different publication versions return either a bare list or a posts envelope.
-    const posts = Array.isArray(r.data) ? r.data : r.data?.posts;
-    if (!completeJson(r) || !Array.isArray(posts) || posts.some(post => {
-      if (!completeRecord(post) || !hasText(post.canonical_url)) return true;
-      if ([post.comment_count,post.reaction_count].some(n=>n!=null && (!Number.isSafeInteger(n) || n<0))) return true;
-      if ([post.title,post.subtitle,post.post_date].some(v=>v!=null && typeof v!=='string')) return true;
-      try {
-        const link = new URL(post.canonical_url);
-        return !['https:','http:'].includes(link.protocol) || !!link.username || !!link.password;
-      } catch { return true; }
-    })) {
-      throw new FeedUnavailable('SUBSTACK', r.status);
+  const list = typeof publications === 'string' ? publications.split(',') : publications;
+  if (!Array.isArray(list) || !list.length || list.length > 3 ||
+      list.some(pub => !hasText(pub) || pub.length > 2048 || /[\u0000-\u001f\u007f]/.test(pub))) {
+    throw invalidInput('Supply one to three nonempty publication URLs.');
+  }
+  const bases = list.map(pub => {
+    const cleaned = pub.trim().split(/[?#]/,1)[0];
+    if (!cleaned || /^[\/\\]/.test(cleaned) || (/^[a-z][\w+.-]*:\/\//i.test(cleaned) && !/^https?:\/\//i.test(cleaned))) {
+      throw invalidInput('Supply a public HTTP or HTTPS publication homepage.');
     }
-    return posts.slice(0, safeLimit).map((p) => ({
-      publication: base, title: p.title || '', subtitle: p.subtitle || '', post_date: p.post_date || '',
-      canonical_url: p.canonical_url || '', reaction_count: p.reaction_count ?? null, comment_count: p.comment_count ?? null,
-    }));
+    const base = /^https?:\/\//i.test(cleaned) ? cleaned : 'https://' + cleaned;
+    try { return new URL(base).href.replace(/\/+$/, ''); }
+    catch { throw invalidInput('Supply a valid publication homepage.'); }
   });
-  return batches.flat().slice(0, safeLimit);
+  const batches = await mapConcurrent([...new Set(bases)], 3, async base => {
+    // Keep status and Retry-After available, even on a rejected response.
+    const response = await safeFetchText(base + '/api/v1/archive?sort=new&limit=' + safeLimit,
+      {headers:{accept:'application/json'}, maxBytes:1_000_000, requireFull200:true});
+    const index = bases.indexOf(base);
+    const label = response.blocked_ssrf ? 'publication[' + index + ']' : new URL(base).origin;
+    const posts = newsletterPosts(response);
+    if (!posts) return {label, issue:sourceIssue('SUBSTACK',index,response)};
+    return {label, rows:posts.slice(0, safeLimit).map(p => ({
+      publication: label, title: p.title || '', subtitle: p.subtitle || '', post_date: p.post_date || '',
+      canonical_url: p.canonical_url, reaction_count: p.reaction_count ?? null, comment_count: p.comment_count ?? null,
+    }))};
+  });
+  const checked = batches.filter(b => b.rows);
+  const failed = batches.filter(b => b.issue);
+  const issues = failed.map(b => b.issue);
+  if (!checked.length) {
+    // Preserve the existing blocked-input signal without reflecting user URLs.
+    if (issues.every(issue => issue.reason === 'blocked_url')) {
+      const rows = failed.map(({label,issue}) => ({publication:label, blocked_ssrf:true, error:issue.guidance}));
+      rows.sourceIssues = issues;
+      return rows;
+    }
+    throw new FeedUnavailable('SUBSTACK',issues[0].upstream_status,undefined,issues);
+  }
+  const out = [];
+  // Round-robin keeps a busy publication from crowding out all other sources.
+  for (let i=0; i<safeLimit && out.length<safeLimit; i++) {
+    for (const {rows} of checked) {
+      if (rows[i]) out.push(rows[i]);
+      if (out.length === safeLimit) break;
+    }
+  }
+  if (batches.length>1) out.coverage = {
+    checked:checked.map(b=>b.label), unavailable:failed.map(b=>b.label),
+  };
+  if (issues.length) out.sourceIssues = issues;
+  return out;
 }
 
 // Pace all EDGAR reads within one Worker isolate. Bound queueing during bursts.

@@ -3,7 +3,7 @@
   "name": "io.github.ijgc1020/ultrathink-api-gateway",
   "title": "EuroCompliance Studio & Ultrathink Edge MCP (41 Tools)",
   "description": "41 MCP tools: SEC XBRL+insider DD, Polymarket CLOB, Solana/Base safety, EU compliance & x402 APIs.",
-  "version": "4.2.6",
+  "version": "4.2.7",
   "websiteUrl": "https://eurocompliancestudio.com",
   "repository": {
     "url": "https://github.com/ijgc1020/ultrathink-api-gateway",

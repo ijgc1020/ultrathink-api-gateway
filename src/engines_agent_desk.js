@@ -1046,46 +1046,132 @@ function detectTokenChain(chainArg, address) {
   const cKey = String(chainArg || '').trim().toLowerCase();
   // STRICT: If caller explicitly specifies an unsupported chain, reject immediately (never silently rewrite to Base!)
   if (cKey) {
-    return Object.hasOwn(CHAIN_ID_MAP,cKey) ? { ok: true, cfg: CHAIN_ID_MAP[cKey] } : { ok: false, error: `Unsupported chain "${cKey}". Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.` };
+    return Object.hasOwn(CHAIN_ID_MAP,cKey) ? { ok: true, cfg: CHAIN_ID_MAP[cKey] } : { ok: false, error: 'Unsupported chain. Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.' };
   }
   if (/^0x[a-fA-F0-9]{40}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.base };
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.solana };
   return { ok: false, error: 'Invalid token address. Supply a Solana base58 mint or EVM 0x40-hex address.' };
 }
 
-function dexUnavailable() {
-  throw Object.assign(new Error('DEX liquidity data unavailable or inconsistent for the selected token.'), { statusCode: 503 });
+// Only fixed reason codes and the HTTP status cross the public diagnostic boundary.
+function tokenStatus(response, status, reason = null) {
+  const http = response?.status;
+  return { status, reason, upstream_status: Number.isInteger(http) && http >= 100 && http <= 599 ? http : null };
+}
+
+export class TokenSourceUnavailable extends Error {
+  constructor(source, sourceStatus) {
+    super(source === 'dexscreener' ? 'DEX liquidity data unavailable or inconsistent for the selected token.'
+      : 'Token intelligence unavailable. No matching sources.');
+    this.name = 'TokenSourceUnavailable';
+    this.statusCode = 503;
+    this.code = 'TOKEN_SOURCE_UNAVAILABLE';
+    this.source = source;
+    this.source_status = sourceStatus;
+  }
+}
+
+function tokenResponseIssue(response) {
+  if (!response.status) return 'NETWORK_ERROR';
+  if (response.status === 429) return 'RATE_LIMITED';
+  if (response.status === 401 || response.status === 403) return 'ACCESS_DENIED';
+  if (response.status === 206) return 'INCOMPLETE_RESPONSE';
+  if (response.status !== 200) return 'HTTP_ERROR';
+  if (!response.ok) return response.error === 'Invalid JSON upstream' ? 'INVALID_JSON' : 'INCOMPLETE_RESPONSE';
+  const data = response.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'INVALID_RESPONSE';
+  if (data.partial || data.incomplete || data.truncated || data.complete === false) return 'INCOMPLETE_RESPONSE';
+  return completeRecord(data) ? null : 'UPSTREAM_ERROR';
+}
+
+function goPlusEvidence(response, matches, isSol) {
+  const missing = (reason, status = 'unavailable') => ({ status: tokenStatus(response, status, reason) });
+  const issue = tokenResponseIssue(response);
+  if (issue) return missing(issue);
+  const { code, result } = response.data;
+  if (code !== 1) return missing(code == null ? 'INVALID_RESPONSE' : 'UPSTREAM_ERROR');
+  if (!completeRecord(result)) return missing('INVALID_RESPONSE');
+  const keys = Object.keys(result);
+  if (!keys.length) return missing('NO_RECORD', 'empty');
+  const matched = keys.filter(matches);
+  if (matched.length !== 1) return missing('IDENTITY_MISMATCH');
+  const gp = result[matched[0]];
+  if (!completeRecord(gp) || !Object.keys(gp).length) return missing('INVALID_RECORD');
+  if (gp.address != null && !matches(gp.address)) return missing('IDENTITY_MISMATCH');
+
+  // GoPlus reports EVM tax fractions and Solana fee basis points. Legacy mints can have an empty fee object.
+  const fee = gp.transfer_fee;
+  const noFee = fee == null || (completeRecord(fee) && !Object.keys(fee).length);
+  const solBps = noFee ? 0 : quoteNumber(fee?.current_fee_rate?.fee_basis_points);
+  const validSolFee = noFee || (completeRecord(fee) && completeRecord(fee.current_fee_rate)
+    && Number.isInteger(solBps) && solBps <= 10_000);
+  const validTax = n => quoteNumber(n) !== null && Number(n) <= 1;
+  const taxesKnown = isSol ? validSolFee : validTax(gp.buy_tax) && validTax(gp.sell_tax);
+  const taxPct = n => isSol ? (validSolFee ? round(solBps / 100, 2) : null)
+    : validTax(n) ? round(Number(n) * 100, 2) : null;
+  const flags = isSol ? [gp.mintable, gp.freezable, gp.closable].map(v => completeRecord(v) ? v.status : null)
+    : [gp.is_honeypot, gp.is_mintable, gp.is_blacklisted, gp.transfer_pausable];
+  const contractKnown = flags.every(knownFlag);
+  const reason = !contractKnown && !taxesKnown ? 'INCOMPLETE_CONTRACT_AND_FEES'
+    : !contractKnown ? 'INCOMPLETE_CONTRACT' : !taxesKnown ? 'INCOMPLETE_FEES' : null;
+  return {
+    status: tokenStatus(response, reason ? 'partial' : 'ok', reason), gp, contractKnown, taxesKnown,
+    buyTaxPct: taxPct(gp.buy_tax), sellTaxPct: taxPct(gp.sell_tax),
+  };
+}
+
+function knownFlag(value) {
+  return ['0', '1', 0, 1].includes(value);
+}
+
+function rugCheckStatus(response, matches, isSol) {
+  if (!isSol) return tokenStatus(null, 'not_applicable');
+  if (response.status === 404) return tokenStatus(response, 'empty', 'NO_RECORD');
+  const issue = tokenResponseIssue(response);
+  if (issue) return tokenStatus(response, 'unavailable', issue);
+  if (response.data.mint != null && !matches(response.data.mint)) return tokenStatus(response, 'unavailable', 'IDENTITY_MISMATCH');
+  if (!Number.isFinite(response.data.score) || response.data.score < 0) return tokenStatus(response, 'unavailable', 'INVALID_SCORE');
+  return tokenStatus(response, 'ok');
 }
 
 // A confirmed empty result is different from a failed lookup, a bad row or a mismatched token.
-function dexPairs(response, chain, matches) {
-  if (!completeJson(response) || !Object.hasOwn(response.data, 'pairs')) dexUnavailable();
+function dexPairs(response, chain, matches, sourceStatus) {
+  const fail = reason => {
+    sourceStatus.dexscreener = tokenStatus(response, 'unavailable', reason);
+    throw new TokenSourceUnavailable('dexscreener', sourceStatus);
+  };
+  const issue = tokenResponseIssue(response);
+  if (issue) fail(issue);
   const rows = response.data.pairs;
-  if (rows === null) return [];
-  if (!Array.isArray(rows)) dexUnavailable();
+  if (rows !== null && !Array.isArray(rows)) fail('INVALID_RESPONSE');
   const pairs = [];
   const ids = new Set();
   let sameChain = false;
-  for (const row of rows) {
+  for (const row of rows ?? []) {
     if (!completeRecord(row) || typeof row.chainId !== 'string' || !row.chainId.trim() ||
-        row.chainId !== row.chainId.trim()) dexUnavailable();
+        row.chainId !== row.chainId.trim()) fail('INVALID_PAIR');
     if (row.chainId.toLowerCase() !== chain) continue;
     sameChain = true;
     const tokens = [row.baseToken, row.quoteToken].filter(t => t != null);
-    if (!tokens.length || tokens.some(t => !completeRecord(t) || typeof t.address !== 'string' || !t.address.trim())) dexUnavailable();
+    if (!tokens.length || tokens.some(t => !completeRecord(t) || typeof t.address !== 'string' || !t.address.trim())) fail('INVALID_PAIR');
     if (!tokens.some(t => matches(t.address))) continue;
     if (!completeRecord(row.liquidity) || quoteNumber(row.liquidity.usd) === null ||
-        Number(row.liquidity.usd) > Number.MAX_SAFE_INTEGER) dexUnavailable();
+        Number(row.liquidity.usd) > Number.MAX_SAFE_INTEGER) fail('INVALID_LIQUIDITY');
     if (row.pairAddress != null) {
-      if (typeof row.pairAddress !== 'string' || !row.pairAddress.trim() || row.pairAddress !== row.pairAddress.trim()) dexUnavailable();
+      if (typeof row.pairAddress !== 'string' || !row.pairAddress.trim() || row.pairAddress !== row.pairAddress.trim()) fail('INVALID_POOL_ID');
       const id = chain === 'solana' ? row.pairAddress : row.pairAddress.toLowerCase();
-      if (ids.has(id)) dexUnavailable();
+      if (ids.has(id)) fail('DUPLICATE_POOL');
       ids.add(id);
     }
     pairs.push(row);
   }
-  if (sameChain && !pairs.length) dexUnavailable();
-  return pairs.sort((a, b) => Number(b.liquidity.usd) - Number(a.liquidity.usd));
+  if (sameChain && !pairs.length) fail('IDENTITY_MISMATCH');
+  pairs.sort((a, b) => Number(b.liquidity.usd) - Number(a.liquidity.usd));
+  const topPools = pairs.slice(0, 10);
+  const liquidity = poolTotal(topPools, p => p.liquidity.usd);
+  if (liquidity === null) fail('INVALID_LIQUIDITY');
+  sourceStatus.dexscreener = pairs.length ? tokenStatus(response, 'ok') : tokenStatus(response, 'empty', 'NO_PAIRS_ON_CHAIN');
+  return { pairs, topPools, liquidity };
 }
 
 // Missing activity fields are not proof of zero volume or zero trades.
@@ -1123,35 +1209,29 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 
   // Network and address are both part of identity. Solana mints are case-sensitive.
   const matches = value => typeof value === 'string' && (isSol ? value : value.toLowerCase()) === lookupAddr;
-  const gpResult = completeJson(gpRes) && gpRes.data.code === 1 && completeRecord(gpRes.data.result)
-    ? gpRes.data.result : null;
-  const matchKeys = Object.keys(gpResult || {}).filter(matches);
-  const candidate = matchKeys.length === 1 ? gpResult[matchKeys[0]] : null;
-  const gp = completeRecord(candidate) && Object.keys(candidate).length &&
-    (candidate.address == null || matches(candidate.address)) ? candidate : null;
+  const { status: gpStatus, gp, contractKnown = false, taxesKnown = false, buyTaxPct = null, sellTaxPct = null }
+    = goPlusEvidence(gpRes, matches, isSol);
+  const rcStatus = rugCheckStatus(rcRes, matches, isSol);
+  const sourceStatus = { goplus: gpStatus, rugcheck: rcStatus };
+  const { pairs, topPools, liquidity } = dexPairs(dexRes, chainCfg.dexChain, matches, sourceStatus);
   const gpHasData = Boolean(gp);
-  const rcHasData = isSol && completeJson(rcRes) && Number.isFinite(rcRes.data.score) && rcRes.data.score >= 0
-    && (rcRes.data.mint == null || matches(rcRes.data.mint));
-  const pairs = dexPairs(dexRes, chainCfg.dexChain, matches);
-
+  const rcHasData = rcStatus.status === 'ok';
+  const partial = gpStatus.status !== 'ok' || (isSol && !rcHasData);
   if (!gpHasData && !rcHasData && !pairs.length) {
-    if (!gpResult || Object.keys(gpResult).length ||
-        (isSol && !rcHasData && rcRes.status !== 404)) {
-      throw Object.assign(new Error('Token intelligence unavailable. No matching sources. Payment not settled.'), {statusCode:503});
-    }
-    return badRequest('Token not found on the selected chain. Verify the contract address and chain.');
+    if (gpStatus.status === 'unavailable') throw new TokenSourceUnavailable('goplus', sourceStatus);
+    if (rcStatus.status === 'unavailable') throw new TokenSourceUnavailable('rugcheck', sourceStatus);
+    return { ...badRequest('Token not found on the selected chain. Verify the contract address and chain.'), source_status: sourceStatus };
   }
 
   const topPair = pairs[0] || {};
-  const baseMatchedPair = pairs.find(p => matches(p.baseToken?.address));
+  // Prices and FDV belong only to the base token. An optional missing field on one pool need not erase others.
+  const basePairs = pairs.filter(p => matches(p.baseToken?.address));
+  const label = (...values) => values.find(v => typeof v === 'string' && v.trim())?.trim() || '';
   const isKnownUsdStable = KNOWN_USD_STABLECOINS.has(chainCfg.canonical + ':' + lookupAddr);
-  const resolvedPriceUsd = quoteNumber(baseMatchedPair?.priceUsd);
-  const fdv = quoteNumber(baseMatchedPair?.fdv);
-  const resolvedFdvUsd = fdv !== null && fdv <= Number.MAX_SAFE_INTEGER ? round(fdv, 2) : null;
+  const resolvedPriceUsd = basePairs.map(p => quoteNumber(p.priceUsd)).find(n => n !== null) ?? null;
+  const fdv = basePairs.map(p => quoteNumber(p.fdv)).find(n => n !== null && n <= Number.MAX_SAFE_INTEGER) ?? null;
+  const resolvedFdvUsd = fdv === null ? null : round(fdv, 2);
 
-  const topPools = pairs.slice(0, 10);
-  const liquidity = poolTotal(topPools, p => p.liquidity.usd);
-  if (liquidity === null) dexUnavailable();
   const totalLiq = round(liquidity, 2);
   const volume = poolTotal(topPools, p => p.volume?.h24);
   const vol24h = volume === null ? null : round(volume, 2);
@@ -1165,38 +1245,25 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 
   const gpSafe = gp || {};
   const isHoneypot = gpSafe.is_honeypot === '1' || gpSafe.is_honeypot === 1;
-  // GoPlus represents EVM tax as a fraction and Solana transfer fees in basis points.
-  // GoPlus also returns an empty object for legacy Solana mints without the transfer-fee extension.
-  const fee = gpSafe.transfer_fee;
-  const noFee = fee == null || (completeRecord(fee) && !Object.keys(fee).length);
-  const solBps = noFee ? 0 : quoteNumber(fee?.current_fee_rate?.fee_basis_points);
-  const validSolFee = noFee || (completeRecord(fee) && completeRecord(fee.current_fee_rate)
-    && Number.isInteger(solBps) && solBps <= 10_000);
-  const validEvmTax = [gpSafe.buy_tax, gpSafe.sell_tax].every(n => quoteNumber(n) !== null && Number(n) <= 1);
-  const taxesKnown = gpHasData && (isSol ? validSolFee : validEvmTax);
-  const taxPct = n => taxesKnown ? round(isSol ? solBps / 100 : Number(n) * 100, 2) : null;
-  const buyTaxPct = taxPct(gpSafe.buy_tax);
-  const sellTaxPct = taxPct(gpSafe.sell_tax);
   const enabled = v => v === 1 || v === '1';
-  const mintActive = isSol ? enabled(gpSafe.mintable?.status) : enabled(gpSafe.is_mintable);
-  const freezeActive = isSol
-    ? (enabled(gpSafe.freezable?.status) || enabled(gpSafe.closable?.status))
-    : (enabled(gpSafe.is_blacklisted) || enabled(gpSafe.transfer_pausable));
+  const solFlag = row => completeRecord(row) ? row.status : null;
+  const mintFlag = isSol ? solFlag(gpSafe.mintable) : gpSafe.is_mintable;
+  const freezeFlags = isSol ? [solFlag(gpSafe.freezable), solFlag(gpSafe.closable)]
+    : [gpSafe.is_blacklisted, gpSafe.transfer_pausable];
+  const mintActive = enabled(mintFlag);
+  const freezeActive = freezeFlags.some(enabled);
   const isProxy = enabled(gpSafe.is_proxy);
   const hiddenOwner = enabled(gpSafe.hidden_owner) || enabled(gpSafe.can_take_back_ownership);
   const reportedCount = quoteNumber(gpSafe.holder_count);
   const holderCount = Number.isSafeInteger(reportedCount) ? reportedCount : null;
-  const top10Pct = Array.isArray(gpSafe.holders) && gpSafe.holders.length
-    && gpSafe.holders.slice(0,10).every(h => quoteNumber(h?.percent) !== null && Number(h.percent) <= 1)
-    ? round(gpSafe.holders.slice(0, 10).reduce((s, h) => s + Number(h.percent || 0) * 100, 0), 2)
-    : null;
-  const rcScore = rcHasData ? (quoteNumber(rcRes.data.score_normalised) ?? rcRes.data.score) : null;
-  const lpLockedPct = rcHasData && typeof rcRes.data?.lpLockedPct === 'number' ? round(rcRes.data.lpLockedPct, 2) : null;
+  const topHolders = Array.isArray(gpSafe.holders) ? gpSafe.holders.slice(0, 10) : [];
+  const share = poolTotal(topHolders, h => completeRecord(h) ? h.percent : null);
+  const top10Pct = topHolders.length && share !== null && share <= 1.00000001 ? round(share * 100, 2) : null;
+  const normalized = rcHasData ? quoteNumber(rcRes.data.score_normalised) : null;
+  const rcScore = rcHasData ? (normalized !== null && normalized <= 100 ? normalized : rcRes.data.score) : null;
+  const locked = rcHasData ? quoteNumber(rcRes.data.lpLockedPct) : null;
+  const lpLockedPct = locked !== null && locked <= 100 ? round(locked, 2) : null;
 
-  const knownFlag = v => ['0','1',0,1].includes(v);
-  const contractKnown = gpHasData && (isSol
-    ? [gpSafe.mintable?.status,gpSafe.freezable?.status,gpSafe.closable?.status].every(knownFlag)
-    : [gpSafe.is_honeypot,gpSafe.is_mintable,gpSafe.is_blacklisted,gpSafe.transfer_pausable].every(knownFlag));
   const isEstablishedInstitutional = (isKnownUsdStable || (totalLiq >= 10_000_000 && (holderCount || 0) >= 100_000))
     && !isHoneypot && (sellTaxPct === 0 || (isKnownUsdStable && !taxesKnown)) && (rcScore === null || rcScore <= 10);
 
@@ -1205,11 +1272,15 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   const positiveSignals = [];
   let score = 100;
 
-  if (!gpHasData && !rcHasData) warnings.push('SECURITY_ORACLE_NO_RECORD');
+  if (!gpHasData && !rcHasData) warnings.push(gpStatus.status === 'empty' && rcStatus.status !== 'unavailable'
+    ? 'SECURITY_ORACLE_NO_RECORD' : 'SECURITY_ORACLE_UNAVAILABLE');
+  if (isSol && !rcHasData) warnings.push('INCOMPLETE_RUGCHECK');
   if (!contractKnown || !taxesKnown) warnings.push('INCOMPLETE_CONTRACT_CHECKS');
   if (isHoneypot) { hardVetoes.push('HONEYPOT_DETECTED'); score -= 80; }
-  if (sellTaxPct >= 15 || buyTaxPct >= 15) { hardVetoes.push(`EXTREME_TAX (buy=${buyTaxPct}%, sell=${sellTaxPct}%)`); score -= 45; }
-  else if (sellTaxPct > 2 || buyTaxPct > 2) { warnings.push(`ELEVATED_TAX (buy=${buyTaxPct}%, sell=${sellTaxPct}%)`); score -= 12; }
+  const formatTax = n => n === null ? 'unknown' : n + '%';
+  const taxInfo = `(buy=${formatTax(buyTaxPct)}, sell=${formatTax(sellTaxPct)})`;
+  if (sellTaxPct >= 15 || buyTaxPct >= 15) { hardVetoes.push('EXTREME_TAX ' + taxInfo); score -= 45; }
+  else if (sellTaxPct > 2 || buyTaxPct > 2) { warnings.push('ELEVATED_TAX ' + taxInfo); score -= 12; }
   if (freezeActive) {
     if (isEstablishedInstitutional) { warnings.push('CENTRALIZED_ISSUER_FREEZE_AUTHORITY'); score -= 10; }
     else { hardVetoes.push('FREEZE_OR_PAUSE_AUTHORITY_ACTIVE'); score -= 35; }
@@ -1232,11 +1303,11 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
   if (oldestAgeHours !== null && oldestAgeHours >= 720) positiveSignals.push('ESTABLISHED_POOL_AGE_30D_PLUS');
 
   // Cap confidence after grading observed risks. Missing fields alone must not turn a warning into a veto.
-  if (!contractKnown || !taxesKnown) score = Math.min(score, 55);
+  if (partial) score = Math.min(score, 55);
   const safetyScore = clampInt(score, 50, 0, 100);
   const verdict = (hardVetoes.length > 0 || safetyScore < 45)
     ? 'AVOID'
-    : (!gpHasData && !rcHasData) || warnings.length > 0 || safetyScore < 75 ? 'WARN'
+    : partial || warnings.length > 0 || safetyScore < 75 ? 'WARN'
       : 'CLEAR';
 
   const liqToFdvPct = resolvedFdvUsd && resolvedFdvUsd > 0 ? round((totalLiq / resolvedFdvUsd) * 100, 3) : null;
@@ -1253,24 +1324,25 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     provider: 'ultrathink-labs',
     engine: 'x402-token-verdict',
     verdict,
-    partial: !contractKnown || !taxesKnown || (isSol && !rcHasData),
+    partial,
+    source_status: sourceStatus,
     safety_score: safetyScore,
     risk_breakdown: riskBreakdown,
     chain: chainCfg.canonical,
     address: addr,
     token: {
-      name: String(gpSafe.token_name || gpSafe.metadata?.name || baseMatchedPair?.baseToken?.name || (isKnownUsdStable ? 'USD Stablecoin' : '')),
-      symbol: String(gpSafe.token_symbol || gpSafe.metadata?.symbol || baseMatchedPair?.baseToken?.symbol || ''),
+      name: label(gpSafe.token_name, gpSafe.metadata?.name, basePairs[0]?.baseToken?.name, isKnownUsdStable ? 'USD Stablecoin' : ''),
+      symbol: label(gpSafe.token_symbol, gpSafe.metadata?.symbol, basePairs[0]?.baseToken?.symbol),
       price_usd: resolvedPriceUsd,
       fdv_usd: resolvedFdvUsd,
       holder_count: holderCount,
     },
     security: {
       is_honeypot: knownFlag(gpSafe.is_honeypot) ? isHoneypot : null,
-      buy_tax_pct: taxesKnown ? buyTaxPct : null,
-      sell_tax_pct: taxesKnown ? sellTaxPct : null,
-      mint_authority_active: contractKnown ? mintActive : null,
-      freeze_authority_active: contractKnown ? freezeActive : null,
+      buy_tax_pct: buyTaxPct,
+      sell_tax_pct: sellTaxPct,
+      mint_authority_active: knownFlag(mintFlag) ? mintActive : null,
+      freeze_authority_active: freezeActive || freezeFlags.every(knownFlag) ? freezeActive : null,
       is_proxy: knownFlag(gpSafe.is_proxy) ? isProxy : null,
       hidden_owner: knownFlag(gpSafe.hidden_owner) || hiddenOwner ? hiddenOwner : null,
       top10_holder_pct: top10Pct,
@@ -1283,7 +1355,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
       liquidity_to_fdv_pct: liqToFdvPct,
       volume_to_liquidity_ratio: volToLiqRatio,
       pair_count: pairs.length,
-      primary_dex: String(topPair.dexId || ''),
+      primary_dex: label(topPair.dexId),
       oldest_pair_age_hours: oldestAgeHours,
       txns_24h_buys: buys24h,
       txns_24h_sells: sells24h,
@@ -1293,7 +1365,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
     warnings,
     positive_signals: positiveSignals,
     sources_checked: [
-      gpHasData ? 'goplus_security' : gpResult && !Object.keys(gpResult).length ? 'goplus_no_record' : 'goplus_unavailable',
+      gpHasData ? 'goplus_security' : gpStatus.status === 'empty' ? 'goplus_no_record' : 'goplus_unavailable',
       pairs.length ? 'dexscreener' : 'dexscreener_no_pairs_on_chain',
       ...(isSol ? [rcHasData ? 'rugcheck' : 'rugcheck_unavailable'] : []),
     ],
@@ -1301,7 +1373,7 @@ export async function engineTokenVerdict({ chain = '', address = '' }) {
 }
 
 /** Company compliance combines a registry search, exact French notice lookups and optional site checks. */
-export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = '', vatCountry = '', vatNumber = '', renderOwnHomepage }) {
+export async function engineCompanyComplianceDd({ q = '', country = '', url = '', vatCountry = '', vatNumber = '', renderOwnHomepage }) {
   const cleanQ = String(q || '').trim();
   const cleanCountry = String(country || 'FR').trim().toUpperCase();
   const cleanUrl = String(url || '').trim();
@@ -1309,7 +1381,7 @@ export async function engineCompanyComplianceDd({ q = '', country = 'FR', url = 
   let vat;
   let kybRows;
   try {
-    vat = normalizeVat({ country: cleanCountry, vatCountry, vatNumber: cleanVatN });
+    vat = normalizeVat({ country, vatCountry, vatNumber: cleanVatN });
     if (!cleanQ && !cleanUrl && !vat) return badRequest('Supply a company name, public website or VAT number.');
     // The VAT service validates a number. It cannot establish the identity of a company by name.
     kybRows = cleanQ || vat ? await engineEuLatamKyb({

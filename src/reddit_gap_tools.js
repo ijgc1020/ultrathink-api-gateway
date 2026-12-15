@@ -189,9 +189,26 @@ export function parseDutyRatePct(dutyStr) {
   if (typeof dutyStr !== 'string') return null;
   const s = dutyStr.trim();
   if (/^free$/i.test(s)) return 0;
-  const m = s.match(/^(\d+(?:\.\d+)?|\.\d+)\s*%$/);
-  return m && Number.isFinite(Number(m[1])) ? Number(m[1]) : null;
+  // Check precision before numeric conversion so a tiny rate cannot become "Free".
+  const m = s.match(/^(\d+(?:\.\d{1,6})?|\.\d{1,6})\s*%$/);
+  return m && Number(m[1]) <= 1000 ? Number(m[1]) : null;
 }
+
+// U.S. origin codes and HTS General Note 3(b), checked 2026-12-14.
+// https://www.census.gov/foreign-trade/schedules/c/countrycodes.html
+// https://www.usitc.gov/harmonized_tariff_information/frequently_asked_questions
+// Recheck both lists when refreshing the tariff schedule.
+const US_ORIGINS = new Set([
+  'AD AE AF AG AI AL AM AO AR AS AT AU AW AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ',
+  'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI',
+  'FJ FK FM FO FR GA GB GD GE GF GH GI GL GM GN GP GQ GR GT GU GW GY GZ HK HM HN HR HT HU ID IE IL',
+  'IN IO IQ IR IS IT JM JO JP KE KG KH KI KM KN KP KR KV KW KY KZ LA LB LC LI LK LR LS LT LU LV LY',
+  'MA MC MD ME MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR',
+  'NU NZ OM PA PE PF PG PH PK PL PM PN PR PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK',
+  'SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY',
+  'UZ VA VC VE VG VI VN VU WE WF WS YE YT ZA ZM ZW',
+].join(' ').split(' '));
+const COLUMN_TWO = new Set(['BY','CU','KP','RU']);
 
 // Decimal strings preserve cents and distinguish blank fields from explicit zero.
 function dutyInputError(message) {
@@ -207,20 +224,26 @@ function fixedUnits(raw, places, name) {
 }
 
 export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,
-  origin='CN', dest='US', baseRatePct }, source) {
+  origin, dest='US', baseRatePct }, source) {
   const goods = fixedUnits(valueUsd,2,'goods value'), freight = fixedUnits(freightUsd,2,'freight');
   const quantity = fixedUnits(qty,0,'quantity');
   if (!goods || !quantity || quantity > 1000000n) dutyInputError('Use a positive goods value and 1 to 1,000,000 whole units.');
-  const safeOrigin = typeof origin === 'string' ? origin.trim().toUpperCase() : '';
+  const entered = origin === undefined ? 'CN' : typeof origin === 'string' ? origin.trim().toUpperCase() : '';
+  const safeOrigin = entered === 'UK' ? 'GB' : entered;
   const safeDest = typeof dest === 'string' ? dest.trim().toUpperCase() : '';
   if (!['US','UK'].includes(safeDest) || !/^[A-Z]{2}$/.test(safeOrigin)) dutyInputError('Choose US or UK and supply a two-letter origin.');
   if (typeof hts !== 'string' || typeof keyword !== 'string') dutyInputError('Use a tariff code or search keyword.');
   const code = hts.trim(), digits = code.replace(/[. ]/g,''), term = code || keyword.trim();
-  if (!term || (code && (!/^\d{4,10}$/.test(digits) || /^0+$/.test(digits) || !/^\d+(?:[. ]\d+)*$/.test(code)))) dutyInputError('Enter a tariff code or a search keyword.');
+  if (!term || (code && keyword.trim()) || (code && (!/^\d{4,10}$/.test(digits) || /^0+$/.test(digits) || !/^\d+(?:[. ]\d+)*$/.test(code)))) dutyInputError('Enter one tariff code or one search keyword.');
   const exact = digits.length === 10, manual = baseRatePct !== undefined;
   if (manual && !exact) dutyInputError('A supplied rate requires a complete 10-digit commodity code.');
   const official = safeDest === 'US' ? 'https://hts.usitc.gov/' : 'https://www.trade-tariff.service.gov.uk/';
   const warnings = [];
+  const columnTwo = safeDest === 'US' && COLUMN_TWO.has(safeOrigin);
+  const unknownOrigin = safeDest === 'US' && !US_ORIGINS.has(safeOrigin);
+  if (origin === undefined) warnings.push('Origin omitted. This example assumes China (CN).');
+  if (columnTwo) warnings.push('HTS General Note 3(b) lists this origin under Column 2. Do not apply the Column 1 general rate. Check current restrictions and applicable measures.');
+  if (unknownOrigin) warnings.push('This origin is outside the supported U.S. Schedule C code list. Use a specific country of origin.');
   if (digits.length === 9) warnings.push('SHOPIFY-CSV-ZERO-STRIP: Check the original product code for a missing leading zero.');
   if (!exact) warnings.push('Select and verify a 10-digit commodity code before estimating duty.');
   const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source);
@@ -231,18 +254,31 @@ export async function calculateImportDuty({ hts='', keyword='', valueUsd, freigh
   if (schedule) warnings.push('USITC ' + schedule.edition + ' published ' + schedule.published + '. Verify current applicability before filing.');
   if (specialChapter) warnings.push('Chapters 98 and 99 have special conditions. No automatic duty estimate.');
   if (schedule && schedule.status!=='confirmed') warnings.push('The published edition could not be confirmed as the latest listed. Check the official schedule.');
-  const canEstimate = !specialChapter && (!schedule || schedule.status==='confirmed');
-  const pct = manual ? baseRatePct : canEstimate ? parseDutyRatePct(best?.general_duty) : null;
+  const unsupported = columnTwo ? 'column_2_origin'
+    : unknownOrigin ? 'unsupported_origin'
+    : !exact ? 'code_required'
+    : specialChapter ? 'special_chapter'
+    : schedule && schedule.status!=='confirmed' ? 'schedule_unconfirmed'
+    : !best ? 'no_unique_match'
+    : safeDest === 'UK' ? 'uk_rate_required' : null;
+  const pct = manual ? baseRatePct : unsupported ? null : parseDutyRatePct(best.general_duty);
+  if (!manual && exact && safeDest === 'UK') warnings.push('UK lookup supplies codes only. Check the UK Trade Tariff and enter a confirmed percentage for a scenario.');
+  if (best?.has_section_301_ch99_note) warnings.push('Chapter 99 reference detected. Check applicable measures separately.');
   const report = {
-    destination:safeDest, origin_country:safeOrigin, query:term, official_url:official,
+    destination:safeDest, origin_country:safeOrigin, origin_defaulted:origin === undefined, query:term, official_url:official,
     hts_validation:{ supplied_code:code || null, digits_count:digits.length, is_valid_10_digit:exact, warnings },
     ...(schedule ? {schedule} : {}), matched_tariff:best, alternatives:matches.filter(m=>m!==best).slice(0,5), estimate_available:false, breakdown_usd:null,
     rate_source:manual ? 'user_supplied' : pct!==null ? best?.jurisdiction || null : null,
-    estimate_scope:'base_duty_only', partial:true,
-    disclaimer:'Illustrative base duty in USD. Check classification, valuation, preferences, additional tariffs, taxes and processing fees separately before filing.',
+    estimate_scope:'base_duty_only', partial:true, partial_reason:'base_duty_only',
+    estimate_status:manual ? 'user_scenario' : unsupported || (pct===null ? 'rate_unavailable' : 'base_estimate'),
+    valuation_assumption:safeDest === 'UK'
+      ? 'Goods plus separate freight and insurance to the UK border. No conversion to GBP.'
+      : 'Goods only. Separately entered international freight and insurance are excluded from the duty basis.',
+    disclaimer:'Illustrative base duty in USD only. Check classification, valuation, origin, preferences, additional tariffs, taxes and fees separately. This calculation does not authorize trade.',
   };
-  if (!manual && (pct === null || !/^\d+(?:\.\d{1,6})?$/.test(String(pct)))) {
-    warnings.push('No unique simple rate. Verify the official schedule and enter a confirmed percentage to calculate a scenario.');
+  if (pct === null && !manual) {
+    if (!unsupported) warnings.push('No unique simple rate. Verify the official schedule and enter a confirmed percentage to calculate a scenario.');
+    if (unsupported === 'no_unique_match') warnings.push('No unique matching code. Check the classification against the official schedule.');
     return report;
   }
   const rate = fixedUnits(pct,6,'rate percentage');
@@ -252,7 +288,6 @@ export async function calculateImportDuty({ hts='', keyword='', valueUsd, freigh
   const duty = (basis*rate + 50000000n) / 100000000n;
   const subtotal = goods+freight+duty;
   if (manual) warnings.push('User-supplied rate. The gateway did not verify the code or rate.');
-  if (best?.has_section_301_ch99_note) warnings.push('Chapter 99 reference detected. Check applicable measures separately.');
   const usd = cents => Number(cents)/100;
   return {...report,estimate_available:true,breakdown_usd:{
     declared_goods_value_usd:usd(goods), freight_insurance_usd:usd(freight), customs_basis_usd:usd(basis),

@@ -1,3 +1,5 @@
+import { completePublicHit, regionalCache } from './utils.js';
+
 /**
  * Two-Tier Cloudflare Edge Data Cache (L1 isolate TTL LRU + L2 caches.default)
  * and 5-Asset Free Sandbox Demo Wedge allowlists (v4.0.0).
@@ -74,11 +76,13 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v426/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://cache.ultrathink.internal/v427/${hashedKey}`, { method: 'GET' });
 }
 
 export function isCacheablePayload(data) {
   if (!data || typeof data !== 'object' || data.__httpError || data.error || data.partial || data.site_compliance?.partial) return false;
+  if (data.source_status && Object.values(data.source_status).some(s =>
+      !['ok','empty','not_applicable'].includes(s?.status))) return false;
   if (data.fundamentals?.status === 'unavailable') return false;
   if (data.federal_contracts_12m?.status === 'unavailable') return false;
   if (data.kalshi_cross_venue?.status === 'unavailable') return false;
@@ -135,13 +139,13 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
 }
 
 async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) {
-  const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+  const edgeCache = regionalCache();
   let cacheReq = null;
   if (edgeCache) {
     try {
       cacheReq = buildCacheRequest(hashedKey);
       const hit = await edgeCache.match(cacheReq);
-      if (hit) {
+      if (completePublicHit(hit)) {
         const expires = Number(hit.headers.get('x-ut-expires'));
         const parsed = await hit.json();
         const remaining = expires - Date.now();

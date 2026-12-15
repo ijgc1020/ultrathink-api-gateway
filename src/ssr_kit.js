@@ -1,6 +1,6 @@
 /** Studio SSR Design System: Blue-Slate Light + Deep-Navy Dark OKLCH Parity, Deduplicated Global CSS, Cmd+K Palette, Toasts, Zero-Copy Cache. */
 
-import { BASE_HEADERS, checkNotModified, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, memoSet, safeJsonLd } from './utils.js';
+import { BASE_HEADERS, checkNotModified, completePublicHit, regionalCache, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, memoSet, safeJsonLd } from './utils.js';
 
 export const RAPIDAPI_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api';
 export const RAPIDAPI_PRICING_URL = DEFAULT_PRO_CHECKOUT_URL;
@@ -230,6 +230,7 @@ const THEME_INIT_JS = '(function(){try{var t=localStorage.getItem("ut_theme");if
 
 const STATIC_MEMO = new Map();
 const EDGE_MEMO = new Map();
+const API_FILLS = new Map();
 
 export function renderFooterHtml() {
   return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
@@ -314,7 +315,7 @@ export function cachedStatic(request, key, builder, contentType, cacheControl, e
 }
 
 /** 2-layer zero-copy isolate + Cloudflare Edge Cache wrapper for dynamic SSR/API responses. */
-export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, ctx, isPrivate = false) {
+export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, ctx, isPrivate = false, publicApi = false) {
   const now = Date.now();
   if (!isPrivate && ttlSec > 0) {
     const m = EDGE_MEMO.get(cacheKey);
@@ -325,40 +326,72 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
       }
       return new Response(m.bytes, { status: m.status, headers: m.hitHeaders });
     }
-    const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-    if (cache) {
-      // The regional cache is an optimization. A cache outage must not
-      // prevent a fresh computation from supplying the response.
-      let hit;
-      try { hit = await cache.match(new Request(cacheKey)); } catch { hit = null; }
-      if (hit) {
-        const hitEtag = hit.headers.get('etag');
-        const hdrs = new Headers(hit.headers);
-        hdrs.set('x-edge-cache', 'EDGE-HIT');
-        if (hitEtag && request?.headers?.get?.('if-none-match')) {
-          const notMod = checkNotModified(request, hitEtag, Object.fromEntries(hdrs.entries()));
-          if (notMod) return notMod;
-        }
-        return new Response(hit.body, { status: hit.status, headers: hdrs });
-      }
+  }
+  // Only public, anonymous API reads may share work. The promise never contains
+  // a Response stream. Every caller gets independent headers, bytes and ETag handling.
+  const share = publicApi && !isPrivate && ttlSec>0 && request.method==='GET';
+  const key = share ? JSON.stringify([cacheKey,ttlSec,swrSec]) : null;
+  let task = share && API_FILLS.get(key);
+  const joined = !!task;
+  if (!joined) {
+    task = buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share);
+    if (share && API_FILLS.size<128) API_FILLS.set(key,task);
+  }
+  try {
+    const item = await task;
+    if (item.response) return item.response;
+    const headers = {...item.headers,'x-edge-cache': joined ? 'COALESCED' : item.state};
+    if (item.etag && request.headers.has('if-none-match')) {
+      const notMod = checkNotModified(request,item.etag,headers);
+      if (notMod) return notMod;
     }
+    return new Response(item.bytes,{status:item.status,headers});
+  } finally {
+    if (share && !joined && API_FILLS.get(key)===task) API_FILLS.delete(key);
+  }
+}
+
+async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) {
+  const cache = !isPrivate && ttlSec>0 && regionalCache();
+  if (cache) {
+    try {
+      const hit = await cache.match(new Request(cacheKey));
+      if (completePublicHit(hit)) {
+        const headers = Object.fromEntries(hit.headers);
+        const bytes = await hit.arrayBuffer();
+        if (!hit.headers.has('content-length') || hit.headers.has('content-encoding') ||
+            Number(hit.headers.get('content-length')) === bytes.byteLength) {
+          return {bytes,status:200,headers,etag:hit.headers.get('etag'),state:'EDGE-HIT'};
+        }
+      }
+    } catch { /* Fall through to a fresh computation. */ }
   }
   const result = await builder();
-  if (!result || result.noCache) return result.response;
+  if (result.noCache) {
+    if (!share) {
+      if (isPrivate && !/\bno-store\b/i.test(result.response.headers.get('cache-control')||'')) {
+        result.response.headers.set('cache-control','private, no-store');
+      }
+      return result;
+    }
+    // The API error or partial response is shared only while being built.
+    const res = result.response;
+    const headers = {...Object.fromEntries(res.headers),'cache-control':'no-store'};
+    return {bytes:await res.arrayBuffer(),status:res.status,headers,state:'BYPASS'};
+  }
   const bodyStr = String(result.body ?? '');
   const bytes = encodeUtf8(bodyStr);
   const etag = fnv1aEtag(bodyStr);
-  const cc = isPrivate ? 'private, no-store' : `public, max-age=${ttlSec}, s-maxage=${ttlSec}, stale-while-revalidate=${swrSec}`;
+  const cc = isPrivate || ttlSec<=0 ? 'private, no-store' : `public, max-age=${ttlSec}, s-maxage=${ttlSec}, stale-while-revalidate=${swrSec}`;
   const baseHeaders = { ...BASE_HEADERS, ...result.headers, 'cache-control': cc, etag };
   const status = result.status || 200;
   if (!isPrivate && ttlSec > 0) {
     const hitHeaders = { ...baseHeaders, 'x-edge-cache': 'MEM-HIT' };
     memoSet(EDGE_MEMO, cacheKey, { bytes, status, hitHeaders, etag, exp: Date.now() + ttlSec * 1000 }, 256);
-    const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
     if (cache && ctx?.waitUntil) {
       const fill = async () => cache.put(new Request(cacheKey), new Response(bytes, { status, headers: baseHeaders }));
-      ctx.waitUntil(fill().catch(() => {}));
+      try { ctx.waitUntil(fill().catch(() => {})); } catch { /* Request context already closed. */ }
     }
   }
-  return new Response(bytes, { status, headers: { ...baseHeaders, 'x-edge-cache': isPrivate ? 'BYPASS' : 'MISS' } });
+  return {bytes,status,headers:baseHeaders,etag:isPrivate ? null : etag,state:isPrivate || ttlSec<=0 ? 'BYPASS' : 'MISS'};
 }

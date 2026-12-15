@@ -1,3 +1,42 @@
+// Only forward explicit provider delays. Do not shorten long waits, guess
+// reset times from response text or expose the raw header to the caller.
+function retryDelay(value) {
+  if (!value) return;
+  let seconds;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else {
+    const date = Date.parse(value);
+    if (!Number.isFinite(date) || new Date(date).toUTCString() !== value) return;
+    seconds = Math.ceil((date - Date.now()) / 1000);
+  }
+  if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400) return seconds;
+}
+
+// Shared by archive JSON and RSS. Use explicit signals, never keywords from
+// a post, a headline, an error page or a publication URL.
+export function sourceIssue(source, index, response) {
+  const {status, headers, blocked_ssrf} = response;
+  const detail = {source, source_index:index, upstream_status:blocked_ssrf ? 0 : status};
+  const issue = (reason, guidance) => ({...detail, reason, guidance});
+  if (blocked_ssrf) return issue('blocked_url', 'Use the public publication homepage without credentials.');
+  if ([401,403,451].includes(status) || headers?.get('cf-mitigated') === 'challenge') {
+    return issue('access_restricted', 'The source restricted access. Stop automatic retries.');
+  }
+  if (status === 429 || status === 503) {
+    const delay = retryDelay(headers?.get('retry-after'));
+    if (delay) detail.retry_after_seconds = delay;
+    const wait = delay ? 'Wait at least ' + delay + ' seconds before retrying.' : 'Pause requests and retry later.';
+    return status === 429 ? issue('rate_limited', 'The source rate-limited this request. ' + wait)
+      : issue('unavailable', 'The source is unavailable. ' + wait);
+  }
+  if ([404,410].includes(status)) return issue('not_found', 'Check that this public feed exists.');
+  if (status === 206 || headers?.has('content-range') || (status === 200 && !response.ok)) {
+    return issue('incomplete', 'The source returned incomplete or oversized data. Retry later.');
+  }
+  if (status === 200) return issue('invalid_response', 'The source returned an unrecognized feed. Check the public source.');
+  return issue('unavailable', 'The source did not return a usable feed. Retry later.');
+}
+
 /** Read the RSS subset returned by Google News. No DOM or external entity resolution. */
 const malformed = () => { throw new Error('Invalid Google News RSS'); };
 const fields = new Set(['title', 'link', 'source', 'pubDate']);
@@ -14,7 +53,7 @@ function xmlText(value) {
   });
 }
 
-function articleUrl(value) {
+export function articleUrl(value) {
   if (!/^https?:\/\/[^\s\\]+$/i.test(value) || /[\u0000-\u001f<>]/.test(value)) malformed();
   const result = new URL(value);
   if (!result.hostname || result.username || result.password) malformed();

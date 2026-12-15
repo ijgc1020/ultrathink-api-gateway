@@ -165,7 +165,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.6');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.2.7');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -415,10 +415,12 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
   assert.equal(wsol.address, 'So11111111111111111111111111111111111111112');
   assert(wsol.liquidity.pair_count > 0 && wsol.liquidity.total_liquidity_usd > 0);
   assert(wsol.sources_checked.includes('dexscreener'));
-  if (wsol.warnings.includes('INCOMPLETE_CONTRACT_CHECKS')) {
+  if (wsol.partial) {
+    assert(wsol.warnings.some(w=>['INCOMPLETE_CONTRACT_CHECKS','INCOMPLETE_RUGCHECK'].includes(w)));
     assert.equal(wsol.verdict, 'WARN');
     assert(wsol.safety_score <= 55);
-    assert(wsol.risk_breakdown.contract_score === null || wsol.risk_breakdown.tax_score === null);
+    assert(wsol.risk_breakdown.contract_score === null || wsol.risk_breakdown.tax_score === null ||
+      (wsol.security.rugcheck_score===null && ['empty','unavailable'].includes(wsol.source_status.rugcheck.status)));
     assert.notEqual(process.env.REQUIRE_LIVE_TOKEN,'1','Live contract evidence incomplete');
   } else {
     assert.equal(wsol.verdict,'CLEAR');
@@ -667,8 +669,11 @@ test('token evidence belongs to the requested chain and exact mint, and missing 
   assert.equal(frozen.verdict,'AVOID');
   result[address].freezable.status=0;
   const verified=await engineTokenVerdict({address});
-  assert.equal(verified.verdict,'CLEAR');
-  assert.deepEqual(verified.warnings,[]);
+  assert.equal(verified.verdict,'WARN');
+  assert.equal(verified.partial,true);
+  assert.equal(verified.source_status.rugcheck.status,'unavailable');
+  assert.deepEqual(verified.warnings,['INCOMPLETE_RUGCHECK']);
+  assert(verified.safety_score<=55);
   assert.equal(verified.risk_breakdown.contract_score,100);
 });
 

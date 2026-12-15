@@ -277,7 +277,7 @@ test('MCP sample cache respects RPC identifiers, field order, character limits a
   assert.equal((await mcp('safe_web_extract',{url,other:'ignored'})).isError,true);
   globalThis.fetch.mock.mockImplementation(async () => new Response('<!doctype html><title>Query</title><main><p>Public content for a page with query parameters.</p></main>',{headers:{'content-type':'text/html'}}));
   assert.equal((await read(10,{url:url+'?variant=private'})).cache_status,'BYPASS');
-  const gate=await mcp('company_compliance_dd',{q:'mistral',vat_number:'123'});
+  const gate=await mcp('company_compliance_dd',{q:'mistral',vat_number:'DE123456789'});
   assert.equal(JSON.parse(gate.content[0].text).payment_required,true);
 });
 test('x402 discovery uses live XBRL names and both sides of the depth curve',async()=>{
