@@ -169,7 +169,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.4.1');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.5.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();

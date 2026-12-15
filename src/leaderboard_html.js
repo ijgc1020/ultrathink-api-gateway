@@ -1,5 +1,4 @@
-/** 2026 Top-100 Google UCP Leaderboard (v5.0 — Editorial Broadsheet Masthead, Metric Rule & Score Bars), Live /audit & Atom Feed. */
-
+/** Dated Google UCP and crawler observations, reports and Atom feed. */
 import { PSEO_PAGES } from './pseo_catalog.js';
 import { CLIENT_UTIL_JS, IC, renderPage } from './ssr_kit.js';
 import { GAP_TOOLS } from './tool_catalog.js';
@@ -8,26 +7,87 @@ import { escHtml, escXml } from './utils.js';
 
 export { UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS };
 
-const EU_RE = /\b(EU|DE|FR|UK|ES|NL|SE|BE|IT|CH|PL|NO|CZ|AT|DK|FI|IE|PT)\b/;
+const EU = new Set('EU AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE'.split(' '));
+const inEU = region => region.split('/').some(code=>EU.has(code));
+const inUK = region => region.split('/').includes('UK');
 
-/** Pre-rendered once at module init with editorial score progress bars & restrained status dots (zero pill walls!). */
-const PREBUILT_LEADERBOARD_ROWS = UCP_BENCHMARK_ROWS.map((r, i) => {
-  const scCol = r.score >= 85 ? 'var(--ok)' : r.score >= 50 ? 'var(--warn)' : 'var(--bad)';
-  return `<tr data-m="${escHtml(r.region)}|${escHtml(r.ucp_version)}|${r.has_ucp ? 1 : 0}|${r.blocked_ai_bots.length ? 1 : 0}|${EU_RE.test(r.region) ? 1 : 0}">` +
-  `<td style="font:600 12.5px var(--f-mono);color:var(--mut)">#${i + 1}</td>` +
-  `<td><b>${escHtml(r.brand)}</b><div class="mut" style="font-family:var(--f-mono);font-size:11.5px">${escHtml(r.domain)}</div></td>` +
-  `<td>${escHtml(r.sector)}</td>` +
-  `<td><div class="bar-wrap"><span style="font:700 12.5px var(--f-mono);min-width:44px">${r.score}/100</span><div class="bar-bg"><div class="bar-fg" style="width:${r.score}%;background:${scCol}"></div></div></div></td>` +
-  `<td data-label="Google UCP">${r.has_ucp ? `<span class="st g">Live (${escHtml(r.ucp_version)})</span>` : '<span class="st r">Missing</span>'}</td>` +
-  `<td data-label="/llms.txt">${r.has_llms_txt ? '<span class="st g">FOUND</span>' : '<span class="st w">Missing</span>'}</td>` +
-  `<td data-label="AI crawlers">${r.blocked_ai_bots.length ? `<span class="st r">${r.blocked_ai_bots.length} blocked</span> <span class="mut">${escHtml(r.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">Open</span>'}</td>` +
-  `<td><a class="btn sm" href="/audit/${encodeURIComponent(r.domain)}" aria-label="Report for ${escHtml(r.brand)}">Report</a></td></tr>`;
-}).join('');
+// Percentages use all sampled brands. Unknown is distinct from a measured negative.
+export function benchmarkFacts(meta) {
+  return [
+    ['Google UCP',meta.ucp_adopted_count,meta.ucp_adopted_pct,meta.coverage.ucp],
+    ['/llms.txt',meta.llms_txt_count,meta.llms_txt_pct,meta.coverage.llms_txt],
+    ['A2A agent card',meta.a2a_agent_card_count,meta.a2a_agent_card_pct,meta.coverage.a2a],
+    ['AI crawler blocks',meta.blocking_ai_bots_count,meta.blocking_ai_bots_pct,meta.coverage.robots],
+  ].map(([name,count,pct,checked])=>({name,count,pct,unknown:meta.brands_audited-checked}));
+}
 
-// Preserve row order and cell text for filtering and CSV export.
-// Narrow layouts keep report links beside the brand and label each status.
+function summary(m) {
+  const measuredDate=m.measured_at_utc.slice(0,10);
+  const details=benchmarkFacts(m).map(({name,count,unknown})=>name+' '+count+' ('+unknown+' unknown)').join(', ');
+  return `Snapshot from ${measuredDate} UTC. Signals detected in a sample of ${m.brands_audited} brands include ${details}. Scores cover ${m.complete_count} complete checks. ${m.partial_count} incomplete checks are unranked.`;
+}
+
+function signal(flag,version) {
+  if (flag==null) return '<span class="st unknown">Unavailable</span>';
+  if (!flag) return '<span class="st w">Not detected</span>';
+  return '<span class="st g">Detected</span>'+(version ? '<small>'+escHtml(version)+'</small>' : '');
+}
+
+function crawlerStatus(bots) {
+  if (bots==null) return signal(null);
+  if (!bots.length) return '<span class="st g">None detected</span>';
+  return `<span class="st r">${bots.length} blocked</span><small>${escHtml(bots.join(', '))}</small>`;
+}
+
+function leaderboardRow(r,i) {
+  const ranked=!r.partial && Number.isFinite(r.score);
+  const color = r.score >= 85 ? 'var(--ok)' : r.score >= 50 ? 'var(--warn)' : 'var(--bad)';
+  const score = ranked
+    ? `<div class="bar-wrap"><span>${r.score}/100</span><div class="bar-bg"><div class="bar-fg" style="width:${r.score}%;background:${color}"></div></div></div>`
+    : '<span class="unranked">Unranked</span>';
+  return `<tr data-ucp="${r.has_ucp==null?'unknown':r.has_ucp}" data-blocked="${r.blocked_ai_bots==null?'unknown':Boolean(r.blocked_ai_bots.length)}" data-partial="${!ranked}" data-eu="${inEU(r.region)}" data-uk="${inUK(r.region)}">
+    <td>${ranked?'#'+(i+1):'—'}</td>
+    <td><b>${escHtml(r.brand)}</b><small>${escHtml(r.domain)}</small></td>
+    <td>${escHtml(r.sector)}<small>${escHtml(r.region)}</small></td>
+    <td>${score}</td>
+    <td data-label="Google UCP">${signal(r.has_ucp,r.ucp_version)}</td>
+    <td data-label="/llms.txt">${signal(r.has_llms_txt)}</td>
+    <td data-label="A2A card">${signal(r.has_a2a)}</td>
+    <td data-label="AI blocks">${crawlerStatus(r.blocked_ai_bots)}</td>
+    <td><a class="btn sm" href="/audit/${encodeURIComponent(r.domain)}" aria-label="Check ${escHtml(r.brand)} again">Check</a></td>
+  </tr>`;
+}
+
+// Preserve the first nine CSV columns. Null remains empty, with coverage
+// columns so a failed robots.txt check cannot read as a measured empty list.
+const csvHeader = 'brand,domain,sector,region,score,has_ucp,ucp_version,has_llms_txt,blocked_ai_bots,has_a2a,robots_checked,partial,unavailable,measured_at_utc';
+function csvCell(value) {
+  let s=String(value??'').replace(/\p{Cc}/gu,' ');
+  if (/^[\s\p{Cf}]*[=+\-@]/u.test(s.normalize('NFKC'))) s="'"+s;
+  return '"'+s.replaceAll('"','""')+'"';
+}
+function csvData(brands,m) {
+  return [csvHeader,...brands.map(r=>[
+    r.brand,r.domain,r.sector,r.region,r.partial?null:r.score,r.has_ucp,r.ucp_version,r.has_llms_txt,
+    r.blocked_ai_bots?.join(', '),r.has_a2a,r.blocked_ai_bots!=null,r.partial,r.unavailable?.join(', '),m.measured_at_utc,
+  ].map(csvCell).join(','))].join('\r\n')+'\r\n';
+}
 const LB_RESPONSIVE = `
-@media(max-width:860px){
+.lb-board #tb tr[hidden]{display:none!important}
+.lb-board small{display:block;color:var(--mut);font-size:12px;line-height:1.45;margin-top:2px;overflow-wrap:anywhere}
+.lb-board td:first-child{font:600 12px var(--f-mono);color:var(--mut)}
+.lb-board .bar-wrap span{font:700 12px var(--f-mono);min-width:44px}
+.lb-board .unknown{color:var(--mut)}.lb-board .unknown::before{border:1px solid currentColor}
+.lb-board .unranked{font-weight:600;color:var(--mut)}
+.lb-board td,.lb-board th{padding-inline:8px}
+.lb-board td:nth-child(8){max-width:145px}
+.lb-filters button,.lb-board .btn.sm{min-height:44px}
+.lb-filters{margin-bottom:12px}
+.lb-tools a,.lb-tools button{min-height:44px}
+.lb-tools input,.lb-tools .row,.lb-filters input{min-width:0;max-width:100%}
+.lb-filters input{flex:1 1 200px}
+.lb-hint{color:var(--mut);font-size:14px;line-height:1.5}
+@media(max-width:1080px){
   .lb-board{overflow:visible;border:0;background:transparent}
   .lb-board table{display:block;position:relative}
   .lb-board thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
@@ -42,59 +102,136 @@ const LB_RESPONSIVE = `
   .lb-board td:nth-child(2){grid-area:1/2;font-size:15px;line-height:1.4}
   .lb-board td:nth-child(3){grid-area:2/2;color:var(--mut);font-size:12px}
   .lb-board td:last-child{grid-area:1/3/3;align-self:start}
-  .lb-board .btn.sm{min-height:44px;padding-inline:11px}
+  .lb-board .btn.sm{padding-inline:11px}
   .lb-board td:nth-child(4){grid-column:1/-1;margin:5px 0;padding-bottom:9px;border-bottom:1px solid var(--line)}
+  .lb-board td:nth-child(8){max-width:none}
   .lb-board td[data-label]{grid-column:1/-1;display:grid;grid-template-columns:76px minmax(0,1fr);align-items:baseline;gap:2px 8px}
   .lb-board td[data-label]::before{content:attr(data-label);font-size:12px;color:var(--mut)}
   .lb-board td[data-label] .st{white-space:normal;justify-self:end;text-align:right}
-  .lb-board td[data-label] .mut{grid-column:1/-1;font-size:12px}
-}`;
+  .lb-board td[data-label] small{grid-column:1/-1;text-align:right}
+}
+@media(max-width:400px){
+ .lb-filters button{flex-grow:1}
+ .metric-strip .metric-item{padding:12px 8px}
+ .metric-strip .metric-item b{font-size:23px}
+ .metric-strip .metric-item span{font-size:12px}
+}
+@media(scripting:none){.lb-filters,#csvExport{display:none}}
+`;
 
-const LB_SCRIPT = `${CLIENT_UTIL_JS}
+const lbScript = (csv,measuredDate) => `${CLIENT_UTIL_JS}
+const entries=Array.from(document.querySelectorAll('#tb tr'));
+const filters=Array.from(document.querySelectorAll('.lb-filters button'));
+const search=document.getElementById('qBox');
 let curMode='all';
-function apply(){const q=(document.getElementById('qBox').value||'').trim().toLowerCase();let vis=0,tot=0;document.querySelectorAll('#tb tr').forEach(tr=>{tot++;const m=(tr.dataset.m||'').split('|');let ok=true;if(curMode==='ucp')ok=m[2]==='1';else if(curMode==='noucp')ok=m[2]==='0';else if(curMode==='blk')ok=m[3]==='1';else if(curMode==='eu')ok=m[4]==='1';if(ok&&q)ok=tr.textContent.toLowerCase().includes(q);tr.style.display=ok?'':'none';if(ok)vis++;});const cnt=document.getElementById('visCount');if(cnt)cnt.textContent='Showing '+vis+' of '+tot+' brands';const emp=document.getElementById('lbEmpty');if(emp)emp.style.display=vis===0?'block':'none';}
-function filt(m,btn){curMode=m;btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('act'));btn.classList.add('act');apply();}
-function resetFilt(){document.getElementById('qBox').value='';const b=document.getElementById('fAll');if(b)filt('all',b);}
-function searchRows(){apply();}
-function csvCell(v){let s=String(v??'').replace(/[\\r\\n]/g,' ');if(/^[=+\\-@\\t]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
-function dlCsv(){const hdr='brand,domain,sector,region,score,has_ucp,ucp_version,has_llms_txt,blocked_ai_bots\\n';const body=Array.from(document.querySelectorAll('#tb tr')).map(tr=>{const td=tr.children,m=(tr.dataset.m||'').split('|');const br=td[1].querySelector('b')?.textContent||'',dom=td[1].querySelector('.mut')?.textContent||'',sec=td[2].textContent||'',sc=(td[3].textContent||'').replace('/100','').trim(),bots=m[3]==='1'?(td[6].textContent||'').replace(/^\\d+ blocked\\s*/,''):'';return[br,dom,sec,m[0]||'',sc,m[2]==='1',m[1]||'',(td[5].textContent||'').includes('FOUND'),bots].map(csvCell).join(',');}).join('\\n');dlBlob(hdr+body,'text/csv','ucp_geo_benchmark_2026.csv');}`;
+function matches(tr) {
+  const d=tr.dataset;
+  if(curMode==='ucp')return d.ucp==='true';
+  if(curMode==='noucp')return d.ucp==='false';
+  if(curMode==='blk')return d.blocked==='true';
+  return curMode==='all' || d[curMode]==='true';
+}
+function searchRows(){
+  const q=search.value.trim().toLowerCase();
+  let visible=0;
+  for(const tr of entries) {
+    const text=tr.cells[1].textContent+' '+tr.cells[2].textContent;
+    tr.hidden=!matches(tr) || !text.toLowerCase().includes(q);
+    if(!tr.hidden)visible++;
+  }
+  document.getElementById('visCount').textContent='Showing '+visible+' of '+entries.length+' brands';
+  document.getElementById('lbEmpty').hidden=visible!==0;
+}
+function filt(mode,btn) {
+  curMode=mode;
+  for(const button of filters) {
+    button.classList.toggle('act',button===btn);
+    button.setAttribute('aria-pressed',String(button===btn));
+  }
+  searchRows();
+}
+function resetFilt(){
+  search.value='';
+  filt('all',document.getElementById('fAll'));
+  search.focus();
+}
+function dlCsv(){
+  const data=${JSON.stringify(csv).replaceAll('<','\\u003c')};
+  dlBlob(data,'text/csv;charset=utf-8','ucp_geo_benchmark_${measuredDate}.csv');
+}
+window.addEventListener('pageshow',searchRows);
+`;
+
+function filterButton(key,label,count) {
+  return `<button type="button" ${key==='all'?'id="fAll" class="sm act"':'class="sm"'} data-filter="${key}" aria-pressed="${key==='all'}" onclick="filt('${key}',this)">${label} (${count})</button>`;
+}
 
 export function renderUcpLeaderboardHtml(origin) {
-  const m = UCP_BENCHMARK_META;
-  const title = `2026 Google UCP (/.well-known/ucp), A2A & /llms.txt Global Leaderboard — Top ${m.brands_audited} Iconic Brands`;
-  const desc = `Live December 2026 benchmark of ${m.brands_audited} global brands: ${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited}) live on Google UCP, ${m.llms_txt_pct}% on /llms.txt, ${m.a2a_agent_card_pct}% on A2A, ${m.blocking_ai_bots_pct}% blocking AI bots.`;
+  const m=UCP_BENCHMARK_META;
+  const brands=UCP_BENCHMARK_ROWS;
+  const measuredDate=m.measured_at_utc.slice(0,10);
+  const title = `Google UCP, A2A and /llms.txt leaderboard · ${measuredDate}`;
+  const desc=summary(m);
   const canonical = `${origin}/ucp-leaderboard`;
-  const bodyHtml = `<nav class="crumb" aria-label="Breadcrumb"><a href="/">Studio</a><span>/</span><span>Top-${m.brands_audited} UCP Leaderboard</span></nav>
-<section class="masthead"><div class="kicker"><span class="dot"></span><span>2026 Original Benchmark Dataset · CC BY 4.0</span></div>
+  const metrics=benchmarkFacts(m).map(({name,pct,count,unknown})=>
+    `<div class="metric-item"><b>${pct}%</b><span>${name}</span><span>${count}/${m.brands_audited} · ${unknown} unknown</span></div>`).join('');
+  const filters=[
+    ['all','All',m.brands_audited],['ucp','UCP detected',m.ucp_adopted_count],
+    ['noucp','UCP not detected',m.coverage.ucp-m.ucp_adopted_count],['blk','AI blocks',m.blocking_ai_bots_count],
+    ['partial','Incomplete',m.partial_count],['eu','EU',brands.filter(r=>inEU(r.region)).length],['uk','UK',brands.filter(r=>inUK(r.region)).length],
+  ].map(args=>filterButton(...args)).join('');
+  const examples=['PayPal','Chewy','IKEA'].filter(name=>brands.some(r=>r.brand===name && r.has_ucp===true));
+  const questions=[
+    ['Where was Google UCP detected?',`This snapshot detected UCP for ${m.ucp_adopted_count} of ${m.brands_audited} brands. ${m.brands_audited-m.coverage.ucp} checks were unavailable.${examples.length?' Examples include '+examples.join(', ')+'.':''}`],
+    ['How should I interpret crawler blocks?',`We detected blocks for at least one tracked crawler on ${m.blocking_ai_bots_count} domains. ${m.brands_audited-m.coverage.robots} robots.txt checks were unavailable. A check cannot establish permission to crawl a site.`],
+  ];
+  const bodyHtml=`<nav class="crumb" aria-label="Breadcrumb"><a href="https://eurocompliancestudio.com/">Studio</a><span>/</span><span>UCP leaderboard</span></nav>
+<section class="masthead"><div class="kicker"><span>Snapshot · <time datetime="${m.measured_at_utc}">${measuredDate} UTC</time> · CC BY 4.0</span></div>
 <h1>How ${m.brands_audited} brands support AI shopping</h1>
-<p class="sub">Snapshot from <strong>${escHtml(m.measured_at_utc)}</strong> across <strong>${m.brands_audited} global brands</strong>: <strong>${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited})</strong> serve live <code>/.well-known/ucp</code>, <strong>${m.llms_txt_pct}%</strong> publish <code>/llms.txt</code>, and <strong>${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited})</strong> block AI shopping crawlers.</p></section>
-<div class="metric-strip"><div class="metric-item"><b>${m.ucp_adopted_pct}%</b><span>Live /.well-known/ucp (${m.ucp_adopted_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.llms_txt_pct}%</b><span>Live /llms.txt (${m.llms_txt_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.a2a_agent_card_pct}%</b><span>Live A2A Card (${m.a2a_agent_card_count}/${m.brands_audited})</span></div><div class="metric-item"><b>${m.avg_score}/100</b><span>Global Mean (${m.blocking_ai_bots_count} Block Bots)</span></div></div>
-<div class="card"><div class="fld"><label for="domIn">Generate a live shareable scorecard for any public domain</label><form class="row" onsubmit="event.preventDefault();const d=document.getElementById('domIn').value.trim().replace(/^https?:\\/\\//i,'').split(/[/?#]/)[0];if(d)location.href='/audit/'+encodeURIComponent(d);"><input id="domIn" placeholder="your-store.com" style="flex:1;min-width:230px"/><button type="submit" class="pri">Generate Live Scorecard</button><button type="button" onclick="dlCsv()">${IC.dl}Export CSV</button><a class="btn" href="/v1/ucp-leaderboard" target="_blank">${IC.ext}JSON API</a></form></div></div>
-<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><div class="row"><button id="fAll" class="sm act" onclick="filt('all',this)">All ${m.brands_audited}</button><button class="sm" onclick="filt('ucp',this)">UCP Live (${m.ucp_adopted_count})</button><button class="sm" onclick="filt('noucp',this)">Missing UCP</button><button class="sm" onclick="filt('blk',this)">Blocking Bots (${m.blocking_ai_bots_count})</button><button class="sm" onclick="filt('eu',this)">EU Retail &amp; Tech</button></div><div class="row"><span id="visCount" class="mut">Showing ${m.brands_audited} of ${m.brands_audited} brands</span><input id="qBox" type="search" placeholder="Filter brand or sector…" oninput="searchRows()" style="min-width:210px" aria-label="Filter brands"/></div></div><div class="tbl-wrap lb-board"><table aria-label="Brand scores and audit reports"><thead><tr><th>Rank</th><th>Brand</th><th>Sector</th><th>Score</th><th>Google UCP</th><th>/llms.txt</th><th>AI Crawlers</th><th>Audit</th></tr></thead><tbody id="tb">${PREBUILT_LEADERBOARD_ROWS}</tbody></table></div><div id="lbEmpty" class="box" style="display:none;text-align:center"><p class="mut" style="margin:0 0 10px">No brands match the active filter.</p><button class="sm pri" onclick="resetFilt()">Reset filters</button></div></div>
-<div class="card"><h3>Trending 2026 Head-to-Head Battles &amp; Free Embed Widget</h3><div class="row" style="margin:12px 0"><a class="btn" href="/compare/allbirds-vs-amazon">Allbirds (100) vs Amazon (5)</a><a class="btn" href="/compare/paypal-vs-stripe">PayPal (UCP) vs Stripe</a><a class="btn" href="/compare/chewy-vs-amazon">Chewy (UCP) vs Amazon</a><a class="btn" href="/compare/gymshark-vs-nike">Gymshark (100) vs Nike (35)</a><a class="btn" href="/compare/zalando-vs-decathlon">Zalando vs Decathlon</a><a class="btn pri" href="/compare">${IC.vs}Compare Any 2 Brands</a></div><pre>&lt;script src="${escHtml(origin)}/widget.js" data-theme="dark" async&gt;&lt;/script&gt;</pre></div>`;
-
+<p class="sub">The mean score was <strong>${m.avg_score}/100</strong> across ${m.complete_count} complete checks. ${m.partial_count ? `${m.partial_count} ${m.partial_count===1?'brand is':'brands are'} unranked because one or more checks were unavailable.` : 'All checks were available.'}</p></section>
+<p class="lb-hint">Each percentage shows how often we detected the signal across all ${m.brands_audited} brands, including those with unavailable checks.</p>
+<div class="metric-strip">${metrics}</div>
+<div class="card lb-tools">
+<form class="row" onsubmit="event.preventDefault();const d=document.getElementById('domIn').value.trim().replace(/^https?:\\/\\//i,'').split(/[/?#]/)[0];if(d)location.href='/audit/'+encodeURIComponent(d);">
+<label for="domIn">Check a domain now</label><input id="domIn" placeholder="your-store.com" required style="flex:1 1 185px"/>
+<button type="submit" class="pri">Run a new check</button>
+<button id="csvExport" type="button" onclick="dlCsv()">${IC.dl}Export CSV · all ${m.brands_audited}</button>
+<a class="btn" href="/v1/ucp-leaderboard" target="_blank" rel="noopener">${IC.ext}JSON API</a></form></div>
+<div class="card">
+<div class="lb-filters">
+  <div class="row" role="group" aria-label="Filter snapshot">${filters}</div>
+  <div class="row" style="margin-top:12px">
+    <input id="qBox" type="search" placeholder="Brand, domain or sector" oninput="searchRows()" aria-label="Filter by brand, domain or sector" aria-controls="tb"/>
+    <span id="visCount" class="mut" role="status">Showing ${m.brands_audited} of ${m.brands_audited} brands</span>
+  </div>
+</div>
+<div class="tbl-wrap lb-board"><table aria-label="Brand observations on ${measuredDate}"><thead><tr><th>Rank</th><th>Brand</th><th>Sector</th><th>Score</th><th>Google UCP</th><th>/llms.txt</th><th>A2A card</th><th>AI blocks</th><th>Audit</th></tr></thead><tbody id="tb">${brands.map(leaderboardRow).join('')}</tbody></table></div>
+<div id="lbEmpty" class="box" hidden style="text-align:center"><p class="mut" style="margin:0 0 10px">No brands match the active filter.</p><button class="sm pri" onclick="resetFilt()">Reset filters</button></div>
+<p class="lb-hint">EU and UK follow the region tags in the dataset. Brands tagged with both appear in each view. Select Check for a new report.</p>
+</div>
+<div class="card">${questions.map(([q,a])=>`<details><summary>${escHtml(q)}</summary><p>${escHtml(a)}</p></details>`).join('')}</div>
+<div class="card"><h3>Compare two brands</h3><div class="row" style="margin:12px 0"><a class="btn" href="/compare/allbirds-vs-amazon">Allbirds vs Amazon</a><a class="btn" href="/compare/paypal-vs-stripe">PayPal vs Stripe</a><a class="btn" href="/compare/chewy-vs-amazon">Chewy vs Amazon</a><a class="btn" href="/compare/gymshark-vs-nike">Gymshark vs Nike</a><a class="btn" href="/compare/zalando-vs-decathlon">Zalando vs Decathlon</a><a class="btn pri" href="/compare">${IC.vs}Choose two brands</a></div><pre>&lt;script src="${escHtml(origin)}/widget.js" data-theme="dark" async&gt;&lt;/script&gt;</pre></div>`;
   return renderPage({
-    lang: 'en', origin, canonical, title, desc, ogImg: `${origin}/og/ucp-leaderboard.svg`, activeNav: 'leaderboard',
-    jsonLd: [
+    lang:'en',origin,canonical,title,desc,ogImg:`${origin}/og/ucp-leaderboard.svg`,activeNav:'leaderboard',
+    jsonLd:[
       {
-        '@context': 'https://schema.org', '@type': 'Dataset',
-        name: `2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark (Top ${m.brands_audited} Brands)`,
-        description: desc, url: canonical, datePublished: '2026-12-01', dateModified: m.measured_at_utc.slice(0,10),
-        license: 'https://creativecommons.org/licenses/by/4.0/', isAccessibleForFree: true,
-        keywords: ['Google UCP', 'Universal Commerce Protocol', 'llms.txt', 'A2A Agent Card', 'AI Shopping Readiness'],
-        temporalCoverage: '2026-12',
-        measurementTechnique: 'Automated HTTP inspection of /.well-known/ucp, /.well-known/agent-card.json, /llms.txt, and /robots.txt across 100 global domains',
-        creator: { '@type': 'Organization', name: 'Ultrathink Labs — EuroCompliance Studio', url: origin },
-        distribution: [{ '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: `${origin}/v1/ucp-leaderboard` }],
+        '@context':'https://schema.org','@type':'Dataset',
+        name:title,description:desc,url:canonical,dateModified:measuredDate,
+        license:'https://creativecommons.org/licenses/by/4.0/',isAccessibleForFree:true,
+        keywords:['Google UCP','Universal Commerce Protocol','llms.txt','A2A Agent Card','AI Shopping Readiness'],
+        temporalCoverage:measuredDate,
+        measurementTechnique:`Automated HTTP checks of /.well-known/ucp, /.well-known/agent-card.json, /llms.txt and /robots.txt. Only ${m.complete_count} complete observations contribute to the mean.`,
+        creator:{'@type':'Organization',name:'Ultrathink Labs — EuroCompliance Studio',url:origin},
+        distribution:[{'@type':'DataDownload',encodingFormat:'application/json',contentUrl:`${origin}/v1/ucp-leaderboard`}],
       },
-      { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: [
-        { '@type': 'Question', name: 'Which major brands have adopted Google Universal Commerce Protocol (UCP) in 2026?', acceptedAnswer: { '@type': 'Answer', text: `In our live audit of ${m.brands_audited} global brands, ${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited}) — including PayPal, Chewy, IKEA, and Shopify Plus DTC leaders (Allbirds, Brooklinen, ColourPop, Glossier, Gymshark) — serve valid /.well-known/ucp manifests, whereas Amazon, Walmart, Nike, Zalando, and Decathlon have zero UCP support.` } },
-        { '@type': 'Question', name: 'What percentage of top brands block AI shopping crawlers in robots.txt?', acceptedAnswer: { '@type': 'Answer', text: `${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited}) actively block major AI crawlers in robots.txt, while ${m.llms_txt_pct}% (${m.llms_txt_count}/${m.brands_audited}) publish /llms.txt.` } },
-      ] },
+      {'@context':'https://schema.org','@type':'FAQPage',mainEntity:questions.map(([name,text])=>({
+        '@type':'Question',name,acceptedAnswer:{'@type':'Answer',text},
+      }))},
     ],
-    bodyHtml, showProCta: true, extraCss: LB_RESPONSIVE, script: LB_SCRIPT,
+    bodyHtml,showProCta:true,extraCss:LB_RESPONSIVE,script:lbScript(csvData(brands,m),measuredDate),
   });
 }
+
 
 export function renderPublicAuditReportHtml(origin, domain, ucp, eu) {
   const safeDom = escHtml(domain);
@@ -122,11 +259,11 @@ export function renderPublicAuditReportHtml(origin, domain, ucp, eu) {
 }
 
 export function renderAtomFeedXml(origin) {
-  const o = escXml(origin), updated = '2026-12-06T12:00:00Z';
+  const o = escXml(origin), updated = UCP_BENCHMARK_META.measured_at_utc;
   const items = [
-    { id: `${origin}/ucp-leaderboard`, title: `2026 Google UCP (/.well-known/ucp) & /llms.txt Global Adoption Leaderboard (Top ${UCP_BENCHMARK_META.brands_audited} Brands)`, summary: `Live benchmark of ${UCP_BENCHMARK_META.brands_audited} global brands: ${UCP_BENCHMARK_META.ucp_adopted_pct}% Google UCP, ${UCP_BENCHMARK_META.llms_txt_pct}% /llms.txt, ${UCP_BENCHMARK_META.a2a_agent_card_pct}% A2A.` },
+    { id: `${origin}/ucp-leaderboard`, title: `Google UCP and crawler observations · ${updated.slice(0,10)}`, summary: summary(UCP_BENCHMARK_META), updated },
     ...[...GAP_TOOLS.values()].map((t) => ({ id: `${origin}${t.path}`, title: t.h1.replace(/<[^>]+>/g, ''), summary: t.desc })),
     ...Object.entries(PSEO_PAGES).map(([slug, p]) => ({ id: `${origin}${slug}`, title: p.h1, summary: p.capsule })),
   ];
-  return `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>EuroCompliance Studio &amp; Google UCP Index — Ultrathink Labs</title><link href="${o}/feed.xml" rel="self"/><link href="${o}/"/><updated>${updated}</updated><id>${o}/</id><author><name>Ultrathink Labs</name></author>${items.map((it) => `<entry><title>${escXml(it.title)}</title><link href="${escXml(it.id)}"/><id>${escXml(it.id)}</id><updated>${updated}</updated><summary>${escXml(it.summary)}</summary></entry>`).join('')}</feed>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>EuroCompliance Studio &amp; Google UCP Index — Ultrathink Labs</title><link href="${o}/feed.xml" rel="self"/><link href="${o}/"/><updated>${updated}</updated><id>${o}/</id><author><name>Ultrathink Labs</name></author>${items.map((it) => `<entry><title>${escXml(it.title)}</title><link href="${escXml(it.id)}"/><id>${escXml(it.id)}</id><updated>${it.updated || '2026-12-06T12:00:00Z'}</updated><summary>${escXml(it.summary)}</summary></entry>`).join('')}</feed>`;
 }

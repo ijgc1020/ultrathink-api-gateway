@@ -63,7 +63,83 @@ const problems = list(record({
   reason:text, guidance:text, upstream_status:{type:['integer','null']},
   retry_after_seconds:{type:'integer',minimum:1,maximum:86400},
 },['source','source_index','reason','guidance']));
+const benchmarkSize = 100;
+const benchmarkCount = description => ({ ...count, maximum:benchmarkSize, description });
+const benchmarkShare = field => ({ ...numeric, minimum:0, maximum:100,
+  description:`Percentage of the full sample. Divide ${field} by brands_audited and multiply by 100.` });
+const observed = description => ({ type:['boolean','null'], description:description+' False means checked and absent. Null means unavailable.' });
+const benchmarkRow = {
+  domain:{...text,description:'Public storefront or site domain.'},
+  brand:{...text,description:'Brand name in the sample.'},
+  sector:{...text,description:'Industry grouping in the sample.'},
+  region:{...text,description:'Market label in the sample.'},
+  score:{type:['integer','null'],minimum:0,maximum:100,description:'Discovery score out of 100. Incomplete rows have no score.'},
+  has_ucp:observed('A UCP profile was detected.'),
+  ucp_version:{type:['string','null'],description:'Reported UCP version. An empty string means none was recorded. Null means the profile check was unavailable.'},
+  has_llms_txt:observed('An llms.txt file was detected.'),
+  has_a2a:observed('An A2A agent card was detected.'),
+  blocked_ai_bots:{type:['array','null'],items:text,description:'Tracked AI crawlers with observed robots.txt blocks. An empty array means none detected. Null means robots.txt was unavailable.'},
+  partial:{...flag,description:'At least one check was unavailable. Exclude this row from score comparisons.'},
+  unavailable:{...list({type:'string',enum:['ucp','llms.txt','robots.txt','a2a']}),uniqueItems:true,
+    description:'Checks without measurements for this domain. Corresponding signal values are null.'},
+};
+// Null marks a missed check. A negative observation is still a measurement.
+const signalAvailability = (check,...fields) => {
+  const properties = type => Object.fromEntries(fields.map(field=>[field,type]));
+  return {
+    if:{properties:{unavailable:{contains:{const:check}}}},
+    then:{properties:properties({type:'null'})},
+    else:{properties:properties({not:{type:'null'}})},
+  };
+};
+const benchmarkSnapshot = {
+  measured_at_utc:{type:'string',format:'date-time',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$',
+    description:'UTC measurement time of the stored sample. Requests do not rerun the checks.'},
+  brands_audited:{...integer,const:benchmarkSize,description:'Sample size including incomplete rows.'},
+  complete_count:benchmarkCount('Brands for which all four checks were available.'),
+  partial_count:benchmarkCount('Brands missing one or more checks.'),
+  partial:{...flag,description:'True when partial_count is greater than zero.'},
+  coverage:record({
+    ucp:benchmarkCount('Brands with a known UCP result.'),
+    llms_txt:benchmarkCount('Brands with a known llms.txt result.'),
+    robots:benchmarkCount('Brands with a known robots.txt result.'),
+    a2a:benchmarkCount('Brands with a known A2A result.'),
+  },['ucp','llms_txt','robots','a2a']),
+  ucp_adopted_count:benchmarkCount('Brands with a detected UCP profile.'),
+  ucp_adopted_pct:benchmarkShare('ucp_adopted_count'),
+  llms_txt_count:benchmarkCount('Brands with a detected llms.txt file.'),
+  llms_txt_pct:benchmarkShare('llms_txt_count'),
+  a2a_agent_card_count:benchmarkCount('Brands with a detected A2A agent card.'),
+  a2a_agent_card_pct:benchmarkShare('a2a_agent_card_count'),
+  blocking_ai_bots_count:benchmarkCount('Brands with at least one tracked crawler blocked.'),
+  blocking_ai_bots_pct:benchmarkShare('blocking_ai_bots_count'),
+  avg_score:{...numeric,minimum:0,maximum:100,description:'Mean score of complete rows only.'},
+  rows:{...list(ref('UcpBenchmarkRow')),minItems:benchmarkSize,maxItems:benchmarkSize,
+    description:'Complete rows in descending score order, followed by incomplete rows without scores.'},
+};
 const schemas = {
+  UcpBenchmarkRow:{
+    ...record(benchmarkRow,Object.keys(benchmarkRow)),
+    if:{properties:{partial:{const:true}}},
+    then:{properties:{score:{type:'null'},unavailable:{minItems:1}}},
+    else:{properties:{score:integer,unavailable:{maxItems:0}}},
+    allOf:[
+      signalAvailability('ucp','has_ucp','ucp_version'), signalAvailability('llms.txt','has_llms_txt'),
+      signalAvailability('robots.txt','blocked_ai_bots'), signalAvailability('a2a','has_a2a'),
+    ],
+  },
+  UcpBenchmarkSnapshot:record(benchmarkSnapshot,Object.keys(benchmarkSnapshot)),
+  UcpBenchmark:{
+    ...record({
+      provider:text,engine:text,latency_ms:numeric,
+      count:{...integer,const:1,description:'Number of snapshots. Find the brand count in data[0].brands_audited.'},
+      partial:{...flag,description:'Present and true when any row in the snapshot is incomplete.'},
+      data:{...list(ref('UcpBenchmarkSnapshot')),minItems:1,maxItems:1},
+    },['provider','engine','latency_ms','count','data']),
+    if:{properties:{data:{contains:{properties:{partial:{const:true}}}}}},
+    then:{required:['partial'],properties:{partial:{const:true}}},
+    else:{properties:{partial:{const:false}}},
+  },
   TokenResult:record({
     ...receipt,verdict:{type:'string',enum:['CLEAR','WARN','AVOID']},source_status:tokenProviders,
     chain:text,address:text,safety_score:integer,sources_checked:list(text),warnings:list(text),hard_vetoes:list(text),
@@ -228,7 +304,7 @@ const ENDPOINTS = [
   ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Review invoice XML structure and arithmetic or inspect EUDR geometry. Check the output before submission.', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
   ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch Invoice review CSV & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], JSON_BODY, { 402: { description: 'Pro API Key Required' } }],
   ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [p('url', 'string', 'https://eurocompliancestudio.com')]],
-  ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', '2026 Global Google UCP (/.well-known/ucp), A2A & /llms.txt Adoption Benchmark Dataset (Top 100 Brands)'],
+  ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', 'Stored UCP, A2A, llms.txt and robots.txt benchmark'],
   ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [p('a', 'string', 'allbirds.com'), p('b', 'string', 'amazon.com')]],
   ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
   ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:DUTY_NUMBERS.valueUsd}, {name:'base_rate_pct',in:'query',schema:DUTY_NUMBERS.baseRatePct}, {name:'freight_usd',in:'query',schema:DUTY_NUMBERS.freightUsd}, {name:'qty',in:'query',schema:DUTY_NUMBERS.qty}, p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
@@ -283,6 +359,10 @@ export function buildOpenApi(origin) {
       op.requestBody = { required: true, content: { 'application/json': { schema: documents.get(path) } } };
     } else if (requestBody) op.requestBody = requestBody;
     if (method === 'get' && !path.startsWith('/v1/x402/')) op.responses[503] = { description: 'Required source unavailable. Retry later.' };
+    if (path==='/v1/ucp-leaderboard') {
+      op.description = 'Read data[0].measured_at_utc for the snapshot time and data[0].rows for all 100 brands. Check coverage before interpreting detection percentages. Missing checks are unknown. Only complete rows contribute to avg_score.';
+      op.responses[200] = response('One dated snapshot with check coverage and nullable measurements.','UcpBenchmark');
+    }
     if (path==='/v1/import-duty-calc') {
       op.description = 'Specify one code or keyword. Origin defaults to CN. US estimates cover Column 1 general rates only and are withheld for Column 2 origins. For the UK, supply a verified percentage to model a manual scenario. No preferential rates, additional duties, fees or trade permissions are determined.';
       op.responses[200] = response('Base estimate, unverified user scenario or withheld result. Check estimate_status and warnings.','BaseDuty');

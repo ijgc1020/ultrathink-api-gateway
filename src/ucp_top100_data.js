@@ -1,133 +1,98 @@
-/** Brand discovery snapshot from ultrathink-labs-hub/data/ucp_geo_benchmark_top100.json. */
+import bundled from '../data/ucp.json' with {type:'json'};
+import {runEdgeCached} from './edge_cache.js';
+import {fetchText} from './utils.js';
 
-const SECTORS = ["DTC Ecommerce (Shopify)","Compliance & AI Tools","Fintech / Payments","Developer Commerce","Pet Ecommerce","EU/Global Retail","EU Fintech / Payments","AI & Web Data","Ecommerce Platform","Cloud / Edge","AI Labs","AI DevTools","Cloud Observability","Marketplace","Developer Platform","CRM / SaaS","Ecommerce Marketing","B2B SaaS","DE Electronics","EU AI Labs","EU Automation","Developer Cloud","DE Ecommerce","API Platform","AI Cloud","Consumer Tech","Developer Tools","Website Platform","Fintech / Commerce","US Retail","Web Platform","EU Fashion Retail","UK Retail","UK/EU Fashion","US Electronics","Benelux Marketplace","UK Fashion","EU Travel Marketplace","UK Health/Beauty","FR Marketplace","Benelux Electronics","FR/EU Retail","Delivery Commerce","ES Retail","FR Retail","AI Platform","EU BNPL / Commerce","Global Retail","Outdoor Retail","AI Search","Beauty Retail","Global Apparel","DTC Ecommerce","Home Ecommerce","DE Music Retail","Travel Marketplace","Global Marketplace","Design SaaS"];
-const REGIONS = ["US","EU/Global","UK/Global","US/Global","SE/Global","NL/Global","CA/Global","DE","FR/EU","DE/Global","KR/Global","IL/Global","DE/EU","UK","UK/EU","NL/EU","FR","ES","SE/EU","US/EU","JP/Global","ES/EU","AU/Global"];
-const VERSIONS = ["2026-08-25","2026-04-08","2026-01-23",""];
-const BOTS = ["anthropic-ai","claudebot","google-extended","gptbot","oai-searchbot","perplexitybot"];
-const RAW = [
-  ["allbirds.com","Allbirds",0,0,100,0,3],
-  ["aloyoga.com","Alo Yoga",0,0,100,0,3],
-  ["awaytravel.com","Away",0,0,100,0,3],
-  ["brooklinen.com","Brooklinen",0,0,100,0,3],
-  ["casper.com","Casper",0,0,100,0,3],
-  ["chubbiesshorts.com","Chubbies",0,0,100,0,3],
-  ["colourpop.com","ColourPop",0,0,100,0,3],
-  ["cotopaxi.com","Cotopaxi",0,0,100,0,3],
-  ["eurocompliancestudio.com","EuroCompliance Studio",1,1,100,0,7],
-  ["fashionnova.com","Fashion Nova",0,0,100,0,3],
-  ["glossier.com","Glossier",0,0,100,0,3],
-  ["gymshark.com","Gymshark",0,2,100,0,3],
-  ["kyliecosmetics.com","Kylie Cosmetics",0,0,100,0,3],
-  ["mvmt.com","MVMT",0,0,100,0,3],
-  ["paypal.com","PayPal",2,3,100,1,3],
-  ["polar.sh","Polar",3,4,100,0,3],
-  ["ridge.com","Ridge",0,0,100,0,3],
-  ["chewy.com","Chewy",4,0,80,2,1],
-  ["hexclad.com","HexClad",0,0,80,0,1],
-  ["ikea.com","IKEA",5,1,80,1,1],
-  ["adyen.com","Adyen",6,5,55,3,2],
-  ["apify.com","Apify",7,1,55,3,2],
-  ["bigcommerce.com","BigCommerce",8,3,55,3,2],
-  ["cloudflare.com","Cloudflare",9,3,55,3,2],
-  ["cohere.com","Cohere",10,6,55,3,2],
-  ["cursor.com","Cursor",11,3,55,3,2],
-  ["datadoghq.com","Datadog",12,3,55,3,2],
-  ["etsy.com","Etsy",13,3,55,3,2],
-  ["github.com","GitHub",14,3,55,3,2],
-  ["hubspot.com","HubSpot",15,3,55,3,2],
-  ["klaviyo.com","Klaviyo",16,3,55,3,2],
-  ["linear.app","Linear",17,3,55,3,2],
-  ["mediamarkt.de","MediaMarkt",18,7,55,3,2],
-  ["mistral.ai","Mistral AI",19,8,55,3,2],
-  ["n8n.io","n8n",20,9,55,3,2],
-  ["netlify.com","Netlify",21,3,55,3,2],
-  ["notion.so","Notion",17,3,55,3,2],
-  ["otto.de","OTTO",22,7,55,3,2],
-  ["postman.com","Postman",23,3,55,3,2],
-  ["render.com","Render",21,3,55,3,2],
-  ["replicate.com","Replicate",24,3,55,3,2],
-  ["samsung.com","Samsung",25,10,55,3,2],
-  ["sentry.io","Sentry",26,3,55,3,2],
-  ["shopify.com","Shopify",8,6,55,3,2],
-  ["squarespace.com","Squarespace",27,3,55,3,2],
-  ["stripe.com","Stripe",28,3,55,3,2],
-  ["supabase.com","Supabase",21,3,55,3,2],
-  ["target.com","Target",29,0,55,3,2],
-  ["vercel.com","Vercel",21,3,55,3,2],
-  ["vuoriclothing.com","Vuori",0,0,55,3,2],
-  ["webflow.com","Webflow",30,3,55,3,2],
-  ["wix.com","Wix",27,11,55,3,2],
-  ["woocommerce.com","WooCommerce",8,3,55,3,2],
-  ["zalando.de","Zalando",31,12,55,3,2],
-  ["adidas.com","Adidas",5,9,35,3,0],
-  ["anthropic.com","Anthropic",10,3,35,3,0],
-  ["apple.com","Apple",25,3,35,3,0],
-  ["argos.co.uk","Argos",32,13,35,3,0],
-  ["asos.com","ASOS",33,14,35,3,0],
-  ["bestbuy.com","Best Buy",34,0,35,3,0],
-  ["bol.com","Bol.com",35,15,35,3,0],
-  ["bombas.com","Bombas",0,0,35,3,0],
-  ["boohoo.com","Boohoo",36,13,35,3,0],
-  ["booking.com","Booking.com",37,5,35,3,0],
-  ["boots.com","Boots",38,13,35,3,0],
-  ["cdiscount.com","Cdiscount",39,16,35,3,0],
-  ["coolblue.nl","Coolblue",40,15,35,3,0],
-  ["costco.com","Costco",29,0,35,3,0],
-  ["decathlon.fr","Decathlon",41,8,35,3,0],
-  ["doordash.com","DoorDash",42,0,35,3,0],
-  ["elcorteingles.es","El Corte Inglés",43,17,35,3,0],
-  ["fnac.com","Fnac",44,16,35,3,0],
-  ["gitlab.com","GitLab",14,3,35,3,0],
-  ["hm.com","H&M",31,18,35,3,0],
-  ["homedepot.com","Home Depot",29,0,35,3,0],
-  ["huggingface.co","Hugging Face",45,19,35,3,0],
-  ["johnlewis.com","John Lewis",32,13,35,3,0],
-  ["klarna.com","Klarna",46,4,35,3,0],
-  ["lululemon.com","Lululemon",47,6,35,3,0],
-  ["marksandspencer.com","M&S",32,13,35,3,0],
-  ["nike.com","Nike",47,3,35,3,0],
-  ["openai.com","OpenAI",10,3,35,3,0],
-  ["patagonia.com","Patagonia",48,3,35,3,0],
-  ["perplexity.ai","Perplexity",49,3,35,3,0],
-  ["rei.com","REI",48,0,35,3,0],
-  ["ruggable.com","Ruggable",0,0,35,3,0],
-  ["sephora.com","Sephora",50,19,35,3,0],
-  ["sony.com","Sony",25,20,35,3,0],
-  ["ulta.com","Ulta Beauty",50,0,35,3,0],
-  ["uniqlo.com","Uniqlo",51,20,35,3,0],
-  ["walmart.com","Walmart",29,0,35,3,0],
-  ["warbyparker.com","Warby Parker",52,0,35,3,0],
-  ["wayfair.com","Wayfair",53,19,35,3,0],
-  ["zara.com","Zara",31,21,35,3,0],
-  ["thomann.de","Thomann",54,12,18,3,0,[3]],
-  ["airbnb.com","Airbnb",55,3,11,3,0,[1,3]],
-  ["amazon.com","Amazon",56,3,5,3,0,[1,2,3,4,5]],
-  ["canva.com","Canva",57,22,5,3,0,[0,1,3]],
-  ["ebay.com","eBay",13,3,5,3,0,[0,1,3,5]],
-  ["figma.com","Figma",57,3,5,3,0,[1,2,3]],
-];
+const source='https://raw.githubusercontent.com/ijgc1020/ultrathink-labs-hub/main/data/ucp_geo_benchmark_top100.json';
+const roster = new Map(bundled.rows.map(r=>[r.domain,r]));
+const botNames = new Set(['gptbot','claudebot','anthropic-ai','perplexitybot','oai-searchbot','google-extended']);
+const keys = {ucp:'ucp', llms_txt:'llms.txt', robots:'robots.txt', a2a:'a2a'};
+function requireValid(ok) { if (!ok) throw new Error('Invalid brand observation'); }
+function date(value) {
+  requireValid(typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value));
+  const t=Date.parse(value);
+  requireValid(Number.isFinite(t) && new Date(t).toISOString()===value.slice(0,-1)+'.000Z');
+  return t;
+}
 
-export const UCP_BENCHMARK_ROWS = RAW.map(([domain, brand, si, ri, score, vi, f, bi]) => ({
-  domain, brand, sector: SECTORS[si], region: REGIONS[ri], score,
-  has_ucp: Boolean(f & 1), ucp_version: VERSIONS[vi], has_llms_txt: Boolean(f & 2), has_a2a: Boolean(f & 4),
-  blocked_ai_bots: bi ? bi.map((i) => BOTS[i]) : [],
-}));
+// Only the checked-in roster supplies identity or editorial text. A weekly
+// snapshot may change observations, never a destination, label or formula.
+export function checkBenchmark(snapshot,now=Date.now()) {
+  const {meta,rows}=snapshot;
+  requireValid(date(meta.measured_at_utc)<=now+300000 && Array.isArray(rows) &&
+    rows.length===100 && rows.length===roster.size && meta.brands_audited===rows.length);
+  const seen=new Set();
+  const coverage={ucp:0,llms_txt:0,robots:0,a2a:0};
+  const checked=rows.map(row=>{
+    const {domain,brand,sector,region,has_ucp,has_llms_txt,has_a2a,ucp_version,blocked_ai_bots,score,partial,unavailable}=row;
+    const ref=roster.get(domain);
+    requireValid(ref && !seen.has(domain) && ref.brand===brand && ref.sector===sector && ref.region===region);
+    seen.add(domain);
+    requireValid(Array.isArray(unavailable) && unavailable.length<=4 &&
+      unavailable.every(k=>Object.values(keys).includes(k)) && new Set(unavailable).size===unavailable.length &&
+      partial===(unavailable.length>0));
+    const known=key=>!unavailable.includes(keys[key]);
+    for(const key in keys) if(known(key)) coverage[key]++;
+    for(const [key,flag] of [['ucp',has_ucp],['llms_txt',has_llms_txt],['a2a',has_a2a]]) {
+      requireValid(known(key) ? typeof flag==='boolean' : flag===null);
+    }
+    requireValid(has_ucp ? typeof ucp_version==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(ucp_version)
+      : ucp_version===(has_ucp===null ? null : ''));
+    requireValid(known('robots') ? Array.isArray(blocked_ai_bots) && blocked_ai_bots.length<=botNames.size &&
+      blocked_ai_bots.every(b=>botNames.has(b)) && new Set(blocked_ai_bots).size===blocked_ai_bots.length : blocked_ai_bots===null);
+    const expected=partial ? null : 25+45*has_ucp+20*has_llms_txt+
+      (blocked_ai_bots.length ? -Math.min(20,7*blocked_ai_bots.length) : 10);
+    requireValid(score===expected);
+    return {domain,brand,sector,region,score,has_ucp,ucp_version,has_llms_txt,has_a2a,blocked_ai_bots,partial,unavailable};
+  });
+  const complete=checked.filter(r=>!r.partial);
+  requireValid(complete.length>=75);
+  const partial_count=checked.length-complete.length;
+  const sum=complete.reduce((n,r)=>n+r.score,0);
+  const summary={measured_at_utc:meta.measured_at_utc,brands_audited:checked.length,
+    complete_count:complete.length,partial_count,partial:partial_count>0,coverage,avg_score:Math.round(sum*10/complete.length)/10};
+  for(const [name,field] of [['ucp_adopted','has_ucp'],['llms_txt','has_llms_txt'],['a2a_agent_card','has_a2a'],['blocking_ai_bots','blocked_ai_bots']]){
+    const count=checked.filter(r=>field==='blocked_ai_bots'?r[field]?.length:r[field]).length;
+    summary[name+'_count']=count;
+    summary[name+'_pct']=100*count/checked.length;
+  }
+  for(const [k,v] of Object.entries(summary)){
+    if(k==='coverage') requireValid(Object.keys(keys).every(signal=>coverage[signal]===meta.coverage?.[signal]));
+    else if(k==='avg_score') requireValid(Number.isFinite(meta[k]) && Math.abs(meta[k]-sum/complete.length)<=.05000001);
+    else requireValid(meta[k]===v);
+  }
+  checked.sort((a,b)=>Number(a.partial)-Number(b.partial) || b.score-a.score || b.has_ucp-a.has_ucp ||
+    b.has_llms_txt-a.has_llms_txt || a.brand.toLowerCase().localeCompare(b.brand.toLowerCase(),'en'));
+  return {meta:summary,rows:checked};
+}
 
-const n = UCP_BENCHMARK_ROWS.length;
-const ucpCnt = UCP_BENCHMARK_ROWS.filter((r) => r.has_ucp).length;
-const llmsCnt = UCP_BENCHMARK_ROWS.filter((r) => r.has_llms_txt).length;
-const a2aCnt = UCP_BENCHMARK_ROWS.filter((r) => r.has_a2a).length;
-const blkCnt = UCP_BENCHMARK_ROWS.filter((r) => r.blocked_ai_bots.length > 0).length;
-const avgScore = Math.round((UCP_BENCHMARK_ROWS.reduce((s, r) => s + r.score, 0) / n) * 10) / 10;
+export let UCP_BENCHMARK_META=bundled.meta;
+export let UCP_BENCHMARK_ROWS=bundled.rows;
+export let BENCHMARK_BY_DOMAIN=roster;
+let nextCheck=0;
+const day=86_400_000;
+const cacheKey='ucp-observations-v1:'+bundled.meta.measured_at_utc;
 
-export const UCP_BENCHMARK_META = {
-  measured_at_utc: "2026-12-07T18:00:06Z",
-  brands_audited: n,
-  ucp_adopted_count: ucpCnt, ucp_adopted_pct: Math.round((ucpCnt / n) * 1000) / 10,
-  llms_txt_count: llmsCnt, llms_txt_pct: Math.round((llmsCnt / n) * 1000) / 10,
-  a2a_agent_card_count: a2aCnt, a2a_agent_card_pct: Math.round((a2aCnt / n) * 1000) / 10,
-  blocking_ai_bots_count: blkCnt, blocking_ai_bots_pct: Math.round((blkCnt / n) * 1000) / 10,
-  avg_score: avgScore,
-};
-
-export const BENCHMARK_BY_DOMAIN = new Map(UCP_BENCHMARK_ROWS.map((r) => [r.domain.toLowerCase(), r]));
+// The Hub runs weekly. Use the local snapshot immediately for six days.
+// After that, read only a fixed public URL, independently of user inputs.
+// Validation failure leaves the prior dated snapshot available.
+export async function refreshBenchmark(ctx,now=Date.now()) {
+  if (!ctx?.waitUntil || now<nextCheck) return;
+  const recent = now-Date.parse(bundled.meta.measured_at_utc)<6*day;
+  if (recent) return;
+  try {
+    const {data}=await runEdgeCached(cacheKey,3600,async()=>{
+      const result=await fetchText(source,{timeoutMs:1800,maxBytes:96000,retries:0,redirect:'manual',requireFull200:true});
+      requireValid(result.ok);
+      return {snapshot:checkBenchmark(JSON.parse(result.text),now)};
+    },ctx,hit=>!!checkBenchmark(hit.snapshot,now));
+    const {meta,rows}=data.snapshot;
+    if(meta.measured_at_utc>UCP_BENCHMARK_META.measured_at_utc){
+      UCP_BENCHMARK_META=meta;
+      UCP_BENCHMARK_ROWS=rows;
+      BENCHMARK_BY_DOMAIN=new Map(rows.map(r=>[r.domain,r]));
+    }
+    nextCheck=now+3600000;
+  } catch {
+    nextCheck=now+600000;
+  }
+}

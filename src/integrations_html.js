@@ -10,7 +10,7 @@ const styles = `
 .connect a{color:var(--acc);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .connect nav{display:flex;gap:6px 20px;flex-wrap:wrap;margin:25px 0}
 .connect nav a{padding:9px 0}
-.connect section{scroll-margin-top:95px;display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
+.connect section{scroll-margin-top:10px;display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
 .connect p{margin:0 0 12px;line-height:1.6}
 .connect code{overflow-wrap:anywhere;white-space:normal;user-select:all}
 .connect .label{font:600 12px/1.5 var(--f-mono);color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
@@ -18,7 +18,7 @@ const styles = `
 .connect .install:hover{filter:brightness(.92)}
 .connect a:focus-visible{outline:3px solid var(--acc);outline-offset:4px}
 @media(prefers-reduced-motion:no-preference){.connect .install{transition:filter .16s ease,transform .16s ease}.connect .install:active{transform:translateY(1px)}}
-@media(max-width:630px){.connect section{grid-template-columns:1fr;gap:6px;padding:24px 0}.connect nav{column-gap:14px}}
+@media(max-width:630px){.connect section{grid-template-columns:1fr;gap:6px;padding:28px 0;scroll-margin-top:0}.connect nav{column-gap:14px}}
 `;
 
 export function renderIntegrationsHtml(origin) {
@@ -56,10 +56,10 @@ export function renderIntegrationsHtml(origin) {
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>
         <p>Use 18 operations to compare stores, find procurement notices and check product recalls.</p>
-        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.2.0</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Use public inputs only.</p>
+        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.2.1</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Check the observation date and skip rows marked <code>partial</code> when ranking brands. Use public inputs only.</p>
         <p>For your own gateway or key, keep using <strong>Ultrathink Data Intelligence</strong> with an n8n credential.</p>
         <p><a class="install" href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data">View the node on npm</a></p>
-        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#first-run-without-a-key">Run the public benchmark</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.2.0">Download archive and checksum</a>
+        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#first-run-without-a-key">Run the public benchmark</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.2.1">Download archive and checksum</a>
       </div></section>
       <section id="apify"><div class="label">Apify Store</div><div>
         <h2>Schedule a dataset delivery</h2>

@@ -7,6 +7,7 @@ import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { PSEO_PAGES } from './pseo_catalog.js';
 import { IC, renderPage } from './ssr_kit.js';
 import { GAP_TOOLS } from './tool_catalog.js';
+import { benchmarkFacts } from './leaderboard_html.js';
 import { BENCHMARK_BY_DOMAIN, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './ucp_top100_data.js';
 import { BASE_HEADERS, checkNotModified, escHtml, fnv1aEtag, memoSet } from './utils.js';
 
@@ -21,10 +22,10 @@ export const CURATED_COMPARISONS = {
   'shopify-vs-amazon': ['shopify.com', 'amazon.com', 'Commerce Platform vs Global Marketplace'],
   'zalando-vs-decathlon': ['zalando.de', 'decathlon.fr', 'DE Fashion vs FR Sports Retail (EU)'],
   'allbirds-vs-ebay': ['allbirds.com', 'ebay.com', 'Agentic Checkout DTC vs Legacy Marketplace'],
-  'stripe-vs-figma': ['stripe.com', 'figma.com', 'Open AI Discovery vs AI-Bot Blocking SaaS'],
+  'stripe-vs-figma': ['stripe.com', 'figma.com', 'Payments Platform vs Design Software'],
   'github-vs-openai': ['github.com', 'openai.com', 'Developer Platform vs Frontier AI Lab'],
-  'paypal-vs-stripe': ['paypal.com', 'stripe.com', 'Live Google UCP Payments vs No UCP'],
-  'chewy-vs-amazon': ['chewy.com', 'amazon.com', 'Pet Ecommerce UCP Leader vs AI-Blocking Amazon'],
+  'paypal-vs-stripe': ['paypal.com', 'stripe.com', 'Two Global Payment Platforms'],
+  'chewy-vs-amazon': ['chewy.com', 'amazon.com', 'Pet Retail vs Global Marketplace'],
 };
 
 export const CURATED_MAP = new Map(Object.entries(CURATED_COMPARISONS));
@@ -158,8 +159,14 @@ export function renderCompareOgSvg(domA, domB, scoreAOpt = null, scoreBOpt = nul
   const sA = Number.isFinite(scoreAOpt) ? Math.max(0, Math.min(100, Math.round(scoreAOpt))) : (rowA?.score ?? null);
   const sB = Number.isFinite(scoreBOpt) ? Math.max(0, Math.min(100, Math.round(scoreBOpt))) : (rowB?.score ?? null);
   const col = (s) => (s === null ? '#60a5fa' : s >= 80 ? '#34d399' : s >= 50 ? '#fbbf24' : '#f87171');
-  const sub = (r, c) => (r ? `${r.has_ucp ? 'UCP LIVE' : 'NO UCP'} · ${r.has_llms_txt ? 'llms.txt ✓' : 'no llms.txt'}` : c);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0d0e11"/><rect x="44" y="44" width="1112" height="542" rx="16" fill="#14161a" stroke="#2c303a" stroke-width="1.5"/><text x="600" y="102" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="14" font-weight="700" letter-spacing="2.4">2026 GOOGLE UCP &amp; AI-SEARCH BENCHMARK COMPARISON</text><line x1="86" y1="126" x2="1114" y2="126" stroke="#252932"/><rect x="86" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sA)}" stroke-width="1.8"/><rect x="650" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sB)}" stroke-width="1.8"/><rect x="568" y="294" width="64" height="42" rx="8" fill="#f3f2ee"/><text x="600" y="321" text-anchor="middle" fill="#0d0e11" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="800">VS</text><text x="318" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameA}</text><text x="318" y="330" text-anchor="middle" fill="${col(sA)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sA !== null ? `${sA}/100` : 'LIVE'}</text><text x="318" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="18">${escHtml(sub(rowA, cleanA))}</text><text x="882" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameB}</text><text x="882" y="330" text-anchor="middle" fill="${col(sB)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sB !== null ? `${sB}/100` : 'LIVE'}</text><text x="882" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="18">${escHtml(sub(rowB, cleanB))}</text><text x="600" y="544" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="15">eurocompliancestudio.com/compare · Live /.well-known/ucp · /llms.txt · A2A Agent Card</text></svg>`;
+  const sub = (r, score) => {
+    if (Number.isFinite(score)) return 'Provided score';
+    if (!r) return 'No snapshot';
+    if (r.partial) return 'Incomplete checks';
+    return (r.has_ucp ? 'UCP detected' : 'UCP not detected')+' · '+(r.has_llms_txt ? 'llms.txt detected' : 'llms.txt not detected');
+  };
+  const dateLabel = [scoreAOpt,scoreBOpt].every(Number.isFinite) ? 'Provided scores' : 'Snapshot '+UCP_BENCHMARK_META.measured_at_utc.slice(0,10)+' UTC';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0d0e11"/><rect x="44" y="44" width="1112" height="542" rx="16" fill="#14161a" stroke="#2c303a" stroke-width="1.5"/><text x="600" y="102" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="14" font-weight="700" letter-spacing="2.4">GOOGLE UCP &amp; AI-SEARCH BENCHMARK COMPARISON</text><line x1="86" y1="126" x2="1114" y2="126" stroke="#252932"/><rect x="86" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sA)}" stroke-width="1.8"/><rect x="650" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sB)}" stroke-width="1.8"/><rect x="568" y="294" width="64" height="42" rx="8" fill="#f3f2ee"/><text x="600" y="321" text-anchor="middle" fill="#0d0e11" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="800">VS</text><text x="318" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameA}</text><text x="318" y="330" text-anchor="middle" fill="${col(sA)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sA !== null ? `${sA}/100` : '—'}</text><text x="318" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="16">${escHtml(sub(rowA, scoreAOpt))}</text><text x="882" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameB}</text><text x="882" y="330" text-anchor="middle" fill="${col(sB)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sB !== null ? `${sB}/100` : '—'}</text><text x="882" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="16">${escHtml(sub(rowB, scoreBOpt))}</text><text x="600" y="544" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="15">eurocompliancestudio.com/compare · ${dateLabel}</text></svg>`;
 }
 
 export function renderCompareHtml(origin, cmp, slug = '') {
@@ -198,8 +205,32 @@ export function renderPageMarkdown(path, origin, extra = {}) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   const m = UCP_BENCHMARK_META;
   if (path === '/ucp-leaderboard') {
-    const lines = UCP_BENCHMARK_ROWS.map((r, i) => `| #${i + 1} | ${r.brand} (\`${r.domain}\`) | ${r.sector} | ${r.score}/100 | ${r.has_ucp ? `LIVE (${r.ucp_version})` : 'MISSING'} | ${r.has_llms_txt ? 'YES' : 'NO'} | ${r.blocked_ai_bots.join(', ') || 'Open'} |`).join('\n');
-    return `# 2026 Google UCP & /llms.txt Global Adoption Leaderboard (Top ${m.brands_audited} Brands)\n\n> Measured live ${m.measured_at_utc} by Ultrathink Labs (${o}/ucp-leaderboard).\n\n- **UCP Adopted:** ${m.ucp_adopted_pct}% (${m.ucp_adopted_count}/${m.brands_audited})\n- **\`/llms.txt\` Live:** ${m.llms_txt_pct}% (${m.llms_txt_count}/${m.brands_audited})\n- **A2A Agent Card:** ${m.a2a_agent_card_pct}% (${m.a2a_agent_card_count}/${m.brands_audited})\n- **Blocking AI Bots:** ${m.blocking_ai_bots_pct}% (${m.blocking_ai_bots_count}/${m.brands_audited})\n- **JSON API:** ${o}/v1/ucp-leaderboard\n\n| Rank | Brand | Sector | Score | Google UCP | /llms.txt | AI Bots |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n${lines}\n`;
+    const label=flag=>flag==null?'Unavailable':flag?'Detected':'Not detected';
+    const facts=benchmarkFacts(m).map(({name,count,pct,unknown})=>
+      `- **${name}** ${pct}% (${count}/${m.brands_audited}), ${unknown} unknown`).join('\n');
+    const lines=UCP_BENCHMARK_ROWS.map((r,i)=>{
+      const parts=[
+        r.partial?'—':'#'+(i+1),r.brand+' (`'+r.domain+'`)',r.sector,r.region,r.partial?'Unranked':r.score+'/100',
+        label(r.has_ucp)+(r.ucp_version?' ('+r.ucp_version+')':''),
+        label(r.has_llms_txt),label(r.has_a2a),
+        r.blocked_ai_bots==null?'Unavailable':r.blocked_ai_bots.join(', ') || 'None detected',
+      ];
+      return '| '+parts.map(value=>value.replaceAll('|','&#124;')).join(' | ')+' |';
+    }).join('\n');
+    return `# ${m.measured_at_utc.slice(0,4)} Google UCP & /llms.txt Global Adoption Leaderboard (${m.brands_audited} Brands)
+
+> Snapshot recorded ${m.measured_at_utc} by Ultrathink Labs (${o}/ucp-leaderboard).
+
+The mean score was ${m.avg_score}/100 across ${m.complete_count} complete checks. ${m.partial_count} brands with incomplete checks are unranked.
+Signals detected in the sample use all ${m.brands_audited} brands as the denominator. Unknown checks are reported separately.
+
+${facts}
+- **JSON API** ${o}/v1/ucp-leaderboard
+
+| Rank | Brand | Sector | Region | Score | Google UCP | /llms.txt | A2A card | AI blocks |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+${lines}
+`;
   }
   if (extra.compare) {
     const { domain_a: a, domain_b: b, summary } = extra.compare;

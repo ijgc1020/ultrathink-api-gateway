@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.4.1
+# Ultrathink API Gateway · 4.5.0
 
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 
@@ -41,6 +41,16 @@ The response is a single JSON object. Compare `fundamentals.period_end` with `fu
 | [Web extraction](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https%3A%2F%2Feurocompliancestudio.com%2F&max_chars=6000) | eurocompliancestudio.com, example.com | Markdown, page metadata and injection indicators. `max_chars` accepts 500–12,000 in the demo |
 
 These calls use changing public sources. A topic can return a different contract on a later run. An HTTP 402 on a demo means the request falls outside the sample. Stop there unless you have arranged separate access.
+
+## Read the dated commerce benchmark
+
+The [public benchmark](https://eurocompliancestudio.com/ucp-leaderboard) and [JSON snapshot](https://api.eurocompliancestudio.com/v1/ucp-leaderboard) cover a curated sample of 100 brands, including our own EuroCompliance Studio. Use the observation date in `data[0].measured_at_utc`. The sample is not a market share survey.
+
+- In self-hosted n8n, choose **Ultrathink Public Data** and run **Get the UCP Benchmark**. Use `data[0].rows`. The top-level `count` counts snapshots. [Get the node](https://www.npmjs.com/package/n8n-nodes-ultrathink-data).
+- **Migration from 4.4**. For ranking, keep rows with `partial === false` and a numeric `score`. An unavailable check has a null signal and appears in `unavailable`. A null score stays out of the mean and ranking. The envelope and snapshot flag incomplete coverage.
+- Each signal percentage reports detections across the full sample. `coverage` gives the number measured for each signal. A negative observation means the check did not detect it. It cannot prove a service is absent.
+- The [Hub](https://github.com/ijgc1020/ultrathink-labs-hub/blob/main/data/ucp_geo_benchmark_top100.json) produces weekly observations. After six days, eligible requests check the public snapshot at most hourly per running Worker instance following a successful read. A failed read keeps the dated local copy. Dates, roster, signal values, scores and totals are validated before changing the view. No caller inputs or credentials are sent.
+- In **Review SEC Form 4 Code P Purchases**, set the n8n limit from 1 to 40. Version 2.2.1 caps larger values from older workflows at 40.
 
 ## Check recent SEC purchases
 
