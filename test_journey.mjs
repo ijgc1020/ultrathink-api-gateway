@@ -82,7 +82,9 @@ test('Accepted selectors and limits reach execution in canonical units and cache
   assert.equal(k('ticker=nvda'),k('limit=5&ticker=NVDA'));
   assert.notEqual(k('ticker=nvda&transaction_type=P'),k('ticker=nvda&transaction_type=S'));
   for (const [alias,chain] of Object.entries({sol:'solana',8453:'base',eth:'ethereum',1:'ethereum',42161:'arbitrum',137:'polygon',56:'bsc'})){
-    assert.equal(parse('token-verdict','chain='+alias+'&mint=sample').args.chain,chain);
+    const mint=chain==='solana'?'So11111111111111111111111111111111111111112':'0x0011223344556677889900112233445566778899';
+    assert.equal(parse('token-verdict','chain='+alias+'&mint='+mint).args.chain,chain);
+    assert.match(parse('token-verdict','chain='+alias+'&mint=sample').error,/address/);
   }
 });
 test('Browser trial loads without contacting a provider, wallet or third-party asset',async t=>{

@@ -4,7 +4,7 @@ description: Inspect annual SEC company facts, Form 4 transactions and recent 8-
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.5.1"
+  version: "4.5.2"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
@@ -39,6 +39,7 @@ To turn an original gateway SEC response or a successful Decision Desk JSON repl
 - Read `cluster_summary` alongside `insider_trades`. `insider_buy_sell_ratio` is the share of combined purchase and sale value accounted for by purchases. Distinguish purchases and sales from option exercises, awards and tax withholding.
 - Keep `form_type` and `filing_row` with the source link. Multiple owners can share a filing and an amendment can report a trade again. Inspect `filings_with_amendments` and `reporting_owner_names` before counting people or trades.
 - The summary covers all parsed rows before the transaction filter. `transactions_returned` counts the rows that matched. Side totals round after aggregation, so adding individual rounded values can differ by a cent.
+- Treat `federal_contracts_12m` as recipient-name search results only. Verify recipient identity independently. Missing totals indicate unavailable evidence.
 - Cite `filing_url` on individual transactions and events. Check `recent_8k_events`, `risk_flags` and `sources_checked` for context.
 
 The response covers a bounded filing sample. A missing value or unavailable source does not establish zero activity. Keep the summary descriptive and distinguish filed figures from calculated ratios.

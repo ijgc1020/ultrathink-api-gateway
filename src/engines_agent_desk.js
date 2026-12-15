@@ -91,7 +91,7 @@ const PROMPT_INJECTION_PATTERNS = [
   { id: 'jailbreak_marker', re: /\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b/i, severity: 'MEDIUM' },
 ];
 
-let tickerMapCache = { expires: 0, byTicker: new Map(), byCik: new Map() };
+let tickerMapCache = { expires: 0, byTicker: new Map() };
 let kalshiCache = { expires: 0, markets: [] };
 
 function badRequest(error) {
@@ -105,11 +105,38 @@ function normalizeTickerInput(raw) {
   return s.replace(/-USD$/i, '').replace(/[^A-Z0-9.-]/g, '');
 }
 
+// Some source failures arrive as HTTP 200 with a normal-looking result list.
+function completeSecRecord(value) {
+  return completeRecord(value) && !value.errorCode && !value.errorMessage && !value.errorReason &&
+    !value.error_code && !value.error_message && !value.error_reason && !value.pending &&
+    (value.complete == null || value.complete === true) &&
+    (value.success == null || value.success === true) && (value.ok == null || value.ok === true) &&
+    (value.status == null || value.status === 200 || (typeof value.status === 'string' &&
+      /^(200|ok|success|complete|completed|empty)$/i.test(value.status.trim())));
+}
+
+function secCik(value) {
+  return ['number','string'].includes(typeof value) && /^\d{1,10}$/.test(value) && Number(value) > 0
+    ? String(value).padStart(10,'0') : null;
+}
+
+function unavailableTickerMap() {
+  throw Object.assign(new Error('SEC ticker directory unavailable. Retry later or supply a known SEC CIK.'), {statusCode:503});
+}
+
+function tickerLookup(byTicker, symbol) {
+  const key = byTicker.has(symbol) ? symbol : symbol.replaceAll('.', '-');
+  const entry = byTicker.get(key);
+  if (entry === null) unavailableTickerMap();
+  return entry;
+}
+
 async function resolveSecTicker(rawInput) {
   const clean = normalizeTickerInput(rawInput);
   if (!clean) return null;
   if (/^\d{1,10}$/.test(clean)) {
-    return { cik: clean.padStart(10, '0'), ticker: clean, title: '' };
+    const cik = secCik(clean);
+    return cik ? { cik, ticker: clean, title: '' } : null;
   }
   const now = Date.now();
   if (now > tickerMapCache.expires || tickerMapCache.byTicker.size === 0) {
@@ -117,22 +144,33 @@ async function resolveSecTicker(rawInput) {
       headers: { 'user-agent': SEC_UA },
       timeoutMs: 9000,
       maxBytes: 2_500_000,
+      requireFull200: true,
       cfCacheTtl: 3600,
     });
-    if (r.ok && r.data && typeof r.data === 'object') {
-      const byTicker = new Map();
-      const byCik = new Map();
-      for (const row of Object.values(r.data)) {
-        if (!row?.ticker || !row?.cik_str) continue;
-        const cik = String(row.cik_str).padStart(10, '0');
-        const entry = { cik, ticker: String(row.ticker).toUpperCase(), title: String(row.title || '') };
-        byTicker.set(entry.ticker, entry);
-        byCik.set(cik, entry);
+    if (!completeJson(r) || !completeSecRecord(r.data)) unavailableTickerMap();
+    const byTicker = new Map();
+    let complete = true;
+    for (const row of Object.values(r.data)) {
+      const cik = secCik(row?.cik_str);
+      const ticker = typeof row?.ticker === 'string' ? row.ticker.trim().toUpperCase() : '';
+      if (!completeSecRecord(row) || !cik || !ticker) {
+        complete = false;
+        continue;
       }
-      tickerMapCache = { expires: now + TICKER_CACHE_TTL_MS, byTicker, byCik };
+      if (byTicker.has(ticker) && byTicker.get(ticker)?.cik !== cik) {
+        complete = false;
+        byTicker.set(ticker, null);
+        continue;
+      }
+      byTicker.set(ticker, { cik, ticker, title: typeof row.title === 'string' ? row.title : '' });
     }
+    // Do not cache a damaged directory or interpret its omissions as invalid symbols.
+    if (!complete || !byTicker.size) {
+      return tickerLookup(byTicker, clean) ?? unavailableTickerMap();
+    }
+    tickerMapCache = { expires: now + TICKER_CACHE_TTL_MS, byTicker };
   }
-  return tickerMapCache.byTicker.get(clean) || tickerMapCache.byTicker.get(clean.replace(/\./g, '-')) || null;
+  return tickerLookup(tickerMapCache.byTicker, clean) ?? null;
 }
 
 const preciseUsd = Symbol('unrounded SEC transaction');
@@ -183,17 +221,30 @@ function durationDays(start, end) {
   return Number.isFinite(ms) ? ms / 86_400_000 : null;
 }
 
+function reportedNumber(value) {
+  if (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
+  return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : null;
+}
+
+function secDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+}
+
 function collectFactEntries(factMaps, tagNames, unit) {
   const out = [];
   for (let p = 0; p < factMaps.length; p++) {
     const fm = factMaps[p];
-    if (!fm || typeof fm !== 'object') continue;
+    if (!completeSecRecord(fm)) continue;
     for (let t = 0; t < tagNames.length; t++) {
-      const arr = fm[tagNames[t]]?.units?.[unit];
+      const tag = fm[tagNames[t]];
+      if (!completeSecRecord(tag) || !completeSecRecord(tag.units)) continue;
+      const arr = tag.units[unit];
       if (!Array.isArray(arr) || !arr.length) continue;
       for (const row of arr) {
-        const val = Number(row?.val);
-        if (!Number.isFinite(val) || !row?.end) continue;
+        const val = reportedNumber(row?.val);
+        if (!completeSecRecord(row) || val === null || !secDate(row.end)
+          || (row.start != null && !secDate(row.start)) || (row.filed != null && !secDate(row.filed))) continue;
         out.push({
           val,
           start: row.start ? String(row.start) : '',
@@ -253,14 +304,10 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
     timeoutMs: 7000,
     maxBytes: 10_000_000,
     retries: 0,
+    requireFull200: true,
     cfCacheTtl: 21600,
   }).catch(() => ({ ok: false, data: null }));
-  const facts = r?.ok ? r.data?.facts : null;
-  const gaap = facts?.['us-gaap'] || null;
-  const ifrs = facts?.['ifrs-full'] || null;
-  const dei = facts?.dei || null;
-  const primaryMaps = [gaap, ifrs].filter((m) => m && typeof m === 'object');
-  if (!primaryMaps.length) {
+  function unavailable() {
     return {
       status: 'unavailable',
       revenue_latest_usd: null,
@@ -278,6 +325,11 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
       xbrl_data_stale: null,
     };
   }
+  if (!completeJson(r) || !completeSecRecord(r.data) || !completeSecRecord(r.data.facts)
+      || (r.data.cik != null && secCik(r.data.cik) !== secCik(cik))) return unavailable();
+  const { 'us-gaap':gaap, 'ifrs-full':ifrs, dei } = r.data.facts;
+  const primaryMaps = [gaap, ifrs].filter(m => completeSecRecord(m) && Object.keys(m).length);
+  if (!primaryMaps.length) return unavailable();
   const rev = pickLatestXbrlMetric(primaryMaps, [
     'RevenueFromContractWithCustomerExcludingAssessedTax',
     'Revenues',
@@ -289,21 +341,20 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
   const opInc = pickLatestXbrlMetric(primaryMaps, ['OperatingIncomeLoss', 'ProfitLossFromOperatingActivities'], 'USD', true);
   const cash = pickLatestXbrlMetric(primaryMaps, [
     'CashAndCashEquivalentsAtCarryingValue',
-    'CashCashEquivalentsAndShortTermInvestments',
     'CashAndCashEquivalents',
   ], 'USD', false);
   const debt = pickLatestXbrlMetric(primaryMaps, [
     'LongTermDebtNoncurrent',
     'LongTermDebt',
-    'NoncurrentFinancialLiabilities',
-    'DebtCurrent',
+    'NoncurrentBorrowings',
   ], 'USD', false);
   const shares = pickLatestXbrlMetric([dei, gaap, ifrs].filter(Boolean), [
     'EntityCommonStockSharesOutstanding',
     'CommonStockSharesOutstanding',
-    'WeightedAverageNumberOfDilutedSharesOutstanding',
-    'NumberOfSharesIssued',
   ], 'shares', false);
+  // Empty taxonomies and unsupported units are not reported zeroes. One
+  // supported company metric suffices; individual gaps remain explicit nulls.
+  if (![rev, netInc, cash, debt, shares].some(Boolean)) return unavailable();
   const revYoy = rev && rev.prev !== null && rev.prev > 0 ? round(((rev.latest - rev.prev) / rev.prev) * 100, 2) : null;
   // Require BOTH annual start and annual end dates to align within 10 days before computing operating margin
   const periodsAligned = Boolean(
@@ -312,10 +363,10 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
     && Math.abs(Date.parse(opInc.end) - Date.parse(rev.end)) <= 10 * 86_400_000,
   );
   const opMargin = periodsAligned && rev.latest > 0 ? round((opInc.latest / rev.latest) * 100, 2) : null;
-  const periodEnd = rev?.end || netInc?.end || cash?.end || null;
+  const periodEnd = rev?.end || netInc?.end || cash?.end || debt?.end || shares?.end || null;
   let lagDays = null;
-  let xbrlStale = false;
-  if (periodEnd && latestAnnualFiling?.reportDate) {
+  let xbrlStale = null;
+  if ((rev || netInc) && secDate(latestAnnualFiling?.reportDate)) {
     const diffMs = Date.parse(latestAnnualFiling.reportDate) - Date.parse(periodEnd);
     if (Number.isFinite(diffMs)) {
       lagDays = Math.max(0, Math.round(diffMs / 86_400_000));
@@ -324,7 +375,7 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
   }
   return {
     status: 'ok',
-    accounting_standard: gaap ? 'US-GAAP' : 'IFRS',
+    accounting_standard: primaryMaps[0] === gaap ? 'US-GAAP' : 'IFRS',
     revenue_latest_usd: rev ? round(rev.latest, 2) : null,
     revenue_period_start: rev?.start || null,
     revenue_period_end: rev?.end || null,
@@ -343,6 +394,35 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
     xbrl_filing_lag_days: lagDays,
     xbrl_data_stale: xbrlStale,
   };
+}
+
+// The award search is text-based. A matching name is not a verified issuer
+// identifier, and a failed search must remain distinct from zero results.
+function federalAwardMatches(response) {
+  const coverage = {match_basis:'recipient_name_search', recipient_identity_verified:false};
+  const unavailable = {
+    ...coverage, status:'unavailable', count:null, total_usd:null, top5_awards_usd:null, top_awards:[],
+  };
+  if (!completeJson(response) || !completeSecRecord(response.data)) return unavailable;
+  const {results, page_metadata:page} = response.data;
+  if (!Array.isArray(results) || results.length > 5 ||
+      (page != null && (!completeSecRecord(page) || (page.page != null && page.page !== 1) ||
+        (!results.length && (page.hasNext || page.count > 0))))) return unavailable;
+  const topAwards = [];
+  for (const award of results) {
+    if (!completeSecRecord(award)) return unavailable;
+    const id = award['Award ID'], recipient = award['Recipient Name'];
+    const amount = reportedNumber(award['Award Amount']);
+    if (typeof id !== 'string' || !id.trim() || typeof recipient !== 'string' || !recipient.trim() ||
+        amount === null || Math.abs(amount) > Number.MAX_SAFE_INTEGER / 100) return unavailable;
+    topAwards.push({
+      award_id:id.trim(), recipient:recipient.trim(), amount_usd:round(amount, 2),
+      agency:typeof award['Awarding Agency'] === 'string' ? award['Awarding Agency'] : '',
+      start_date:typeof award['Start Date'] === 'string' ? award['Start Date'] : '',
+    });
+  }
+  const total = round(topAwards.reduce((sum, a) => sum + a.amount_usd, 0), 2);
+  return {...coverage, status:'ok', count:topAwards.length, total_usd:total, top5_awards_usd:total, top_awards:topAwards};
 }
 
 /**
@@ -368,7 +448,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   if (subRes.status === 404) {
     return badRequest(`SEC EDGAR has no registrant record for CIK ${resolved.cik}.`);
   }
-  if (!completeJson(subRes) || !completeRecord(subRes.data?.filings?.recent) ||
+  if (!completeJson(subRes) || !completeSecRecord(subRes.data) || !completeSecRecord(subRes.data?.filings) ||
+      !completeSecRecord(subRes.data.filings.recent) ||
       !Array.isArray(subRes.data.filings.recent.form) ||
       subRes.data.filings.recent.form.some(f=>typeof f!=='string' || !f.trim())) {
     const err = new Error(`SEC EDGAR submissions unavailable for CIK ${resolved.cik} (HTTP ${subRes.status || 0}).`);
@@ -377,7 +458,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   }
 
   const sub = subRes.data;
-  if (sub.cik!=null && (!['string','number'].includes(typeof sub.cik) || !/^\d{1,10}$/.test(String(sub.cik)) || String(sub.cik).padStart(10,'0')!==resolved.cik)) {
+  if (sub.cik!=null && secCik(sub.cik)!==resolved.cik) {
     throw Object.assign(new Error('SEC submission identity unavailable.'),{statusCode:503});
   }
   const company = {
@@ -437,9 +518,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       }
       seenAccessions.add(acc);
       const rawXmlDoc = doc.includes('/') ? doc.split('/').pop() : doc;
-      const validDate = /^\d{4}-\d{2}-\d{2}$/.test(fDate) && Number.isFinite(Date.parse(fDate))
-        && new Date(fDate).toISOString().slice(0,10)===fDate;
-      if (validDate && /^\d{10}-\d{2}-\d{6}$/.test(acc) && /^[a-z\d._-]+\.xml$/i.test(rawXmlDoc)) {
+      if (secDate(fDate) && /^\d{10}-\d{2}-\d{6}$/.test(acc) && /^[a-z\d._-]+\.xml$/i.test(rawXmlDoc)) {
         form4Jobs.push({ form: f, filingDate: fDate, xmlUrl: `${baseArchive}/${rawXmlDoc}`, filingUrl: `${baseArchive}/${acc}-index.htm` });
       } else missingDocuments++;
     } else if ((f === '8-K' || f === '8-K/A') && recent8k.length < 8) {
@@ -473,6 +552,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       ? fetchJson('https://api.usaspending.gov/api/v2/search/spending_by_award/', {
           method: 'POST',
           timeoutMs: 6500,
+          requireFull200: true,
           retries: 1,
           jsonBody: {
             fields: ['Award ID', 'Recipient Name', 'Award Amount', 'Awarding Agency', 'Start Date'],
@@ -522,22 +602,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const review = Boolean(missing || amendments || joint);
   const clusterBuySignal = !review && uniqueBuyers >= 2 && buyUsd >= 50_000;
 
-  const usaRows = Array.isArray(usaRes?.data?.results) ? usaRes.data.results : [];
-  const topAwards = usaRows.map((a) => ({
-    award_id: String(a['Award ID'] || ''),
-    recipient: String(a['Recipient Name'] || ''),
-    amount_usd: round(Number(a['Award Amount'] || 0), 2),
-    agency: String(a['Awarding Agency'] || ''),
-    start_date: String(a['Start Date'] || ''),
-  }));
-  const top5TotalUsd = round(topAwards.reduce((s, a) => s + a.amount_usd, 0), 2);
-  const federalContracts = {
-    status: usaRes?.ok ? 'ok' : 'unavailable',
-    count: topAwards.length,
-    total_usd: top5TotalUsd,
-    top5_awards_usd: top5TotalUsd,
-    top_awards: topAwards,
-  };
+  const federalContracts = federalAwardMatches(usaRes);
+  const partial = Boolean(missing || fundamentals.status !== 'ok' || federalContracts.status !== 'ok');
 
   const item402Risk = recent8k.some((e) => e.is_accounting_nuke);
   const bullFlags = [];
@@ -545,12 +611,13 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   let score = 62;
 
   if (missing) riskFlags.push('INSIDER_FILINGS_INCOMPLETE');
+  if (fundamentals.status !== 'ok') riskFlags.push('SEC_XBRL_UNAVAILABLE');
+  if (federalContracts.status !== 'ok') riskFlags.push('USASPENDING_UNAVAILABLE');
   if (amendments) riskFlags.push('AMENDMENTS_NOT_RECONCILED');
   if (joint) riskFlags.push('JOINT_REPORTING_OWNERS');
   const formLabel = buys.every(t => t.form_type === '4') ? 'FORM4' : 'OWNERSHIP';
   if (clusterBuySignal) { bullFlags.push(`${formLabel}_CODE_P_CLUSTER (${uniqueBuyers} insiders, $${buyUsd})`); score += 22; }
   else if (!review && buyUsd >= 25_000) { bullFlags.push(`${formLabel}_CODE_P_PURCHASE ($${buyUsd})`); score += 12; }
-  if (top5TotalUsd >= 1_000_000) { bullFlags.push(`FEDERAL_CONTRACTS_ACTIVE (top 5 = $${top5TotalUsd})`); score += 8; }
   if (activist13.some((a) => a.form.includes('13D'))) { bullFlags.push('ACTIVIST_13D_PRESENT'); score += 8; }
 
   if (item402Risk) { riskFlags.push('SEVERE_8K_RESTATEMENT_DELISTING_OR_BANKRUPTCY_ITEM'); score -= 45; }
@@ -571,8 +638,8 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   return {
     provider: 'ultrathink-labs',
     engine: engineName,
-    ...(missing ? {partial:true} : {}),
-    verdict: review && verdict!=='AVOID' ? 'REVIEW' : verdict,
+    ...(partial ? {partial:true} : {}),
+    verdict: (review || partial) && verdict!=='AVOID' ? 'REVIEW' : verdict,
     signal_score: signalScore,
     company,
     fundamentals,
@@ -608,7 +675,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
       'sec_edgar_submissions',
       missing ? 'sec_edgar_form4_unavailable' : 'sec_edgar_form4_xml',
       fundamentals.status === 'ok' ? 'sec_xbrl_companyfacts' : 'sec_xbrl_unavailable',
-      usaRes?.ok ? 'usaspending_awards' : 'usaspending_unavailable',
+      federalContracts.status === 'ok' ? 'usaspending_awards' : 'usaspending_unavailable',
     ],
   };
 }
@@ -1048,16 +1115,18 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
   };
 }
 
-function detectTokenChain(chainArg, address) {
-  const rawAddr = String(address || '').trim();
-  const cKey = String(chainArg || '').trim().toLowerCase();
-  // STRICT: If caller explicitly specifies an unsupported chain, reject immediately (never silently rewrite to Base!)
-  if (cKey) {
-    return Object.hasOwn(CHAIN_ID_MAP,cKey) ? { ok: true, cfg: CHAIN_ID_MAP[cKey] } : { ok: false, error: 'Unsupported chain. Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.' };
-  }
-  if (/^0x[a-fA-F0-9]{40}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.base };
-  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(rawAddr)) return { ok: true, cfg: CHAIN_ID_MAP.solana };
-  return { ok: false, error: 'Invalid token address. Supply a Solana base58 mint or EVM 0x40-hex address.' };
+// Resolve the same address and network before an unsigned quote and execution.
+export function tokenTarget(chain, address) {
+  const evm = /^0x[a-fA-F0-9]{40}$/.test(address);
+  const sol = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+  const key = String(chain || '').trim().toLowerCase() || (evm ? 'base' : sol ? 'solana' : '');
+  if (!key) return {error:'Invalid token address. Supply a Solana base58 mint or EVM 0x40-hex address.'};
+  if (!Object.hasOwn(CHAIN_ID_MAP,key)) return {error:'Unsupported chain. Supported chains: solana, base, ethereum, arbitrum, polygon, bsc.'};
+  const cfg = CHAIN_ID_MAP[key];
+  if (cfg.canonical === 'solana') {
+    if (!sol) return {error:'Invalid Solana base58 mint address.'};
+  } else if (!evm) return {error:'Invalid EVM 0x address for chain '+cfg.canonical+'.'};
+  return {cfg};
 }
 
 // Only fixed reason codes and the HTTP status cross the public diagnostic boundary.
@@ -1233,14 +1302,9 @@ function poolTotal(pairs, read, count = false) {
 export async function engineTokenVerdict({ chain = '', address = '' }) {
   const addr = String(address || '').trim();
   if (!addr) return badRequest('Supply a token address (Solana base58 mint or EVM 0x40-hex address).');
-  const detected = detectTokenChain(chain, addr);
-  if (!detected.ok) return badRequest(detected.error);
-  const chainCfg = detected.cfg;
+  const {cfg:chainCfg,error} = tokenTarget(chain, addr);
+  if (error) return badRequest(error);
   const isSol = chainCfg.canonical === 'solana';
-
-  if (isSol && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) return badRequest('Invalid Solana base58 mint address.');
-  if (!isSol && !/^0x[a-fA-F0-9]{40}$/.test(addr)) return badRequest(`Invalid EVM 0x address for chain ${chainCfg.canonical}.`);
-
   const lookupAddr = isSol ? addr : addr.toLowerCase();
   const [gpRes, dexRes, rcRes] = await Promise.all([
     // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.

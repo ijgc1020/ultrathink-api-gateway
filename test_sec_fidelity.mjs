@@ -38,7 +38,9 @@ function reader(t, files) {
     seen.add(hostname);
     if (pathname.endsWith('/company_tickers.json')) return Response.json({0:{ticker:'GOOGL',cik_str:1652044}});
     if (pathname.includes('/submissions/')) return Response.json({cik, name:'Example Inc.',tickers:['GOOG','GOOGL'],filings:{recent}});
-    if (pathname.includes('/companyfacts/')) return Response.json({facts:{'us-gaap':{}}});
+    if (pathname.includes('/companyfacts/')) return Response.json({cik,facts:{'us-gaap':{
+      Revenues:{units:{USD:[{form:'10-K',val:100,start:'2025-01-01',end:'2025-12-31',filed:'2026-02-10'}]}},
+    }}});
     if (hostname === 'api.usaspending.gov') return Response.json({results:[]});
     if (pathname.includes('/Archives/')) return new Response(files[Number(pathname.match(/doc(\d+)\.xml$/)[1])].xml);
     throw new Error('Unexpected fixture request');

@@ -2,6 +2,7 @@ import { SEC_TRIAL_URL } from './trial.js';
 import release from '../server.json' with { type:'json' };
 /** Data-driven OpenAPI 3.1.0 specification builder for Ultrathink Edge Gateway (50 live endpoints, memoized). */
 
+import { SITE_VALUE } from './site_inputs.js';
 import { documents } from './document_schemas.js';
 import { X402_ROUTE_MAP } from './x402.js';
 import { DEMO_COMPLIANCE_QUERIES, DEMO_EQUITY_TICKERS, DEMO_PREDICTION_QUERIES, DEMO_TOKEN_ADDRESSES } from './edge_cache.js';
@@ -13,6 +14,11 @@ const p = (name, type = 'string', def, en) => {
   if (en) schema.enum = en;
   return { name, in: 'query', schema };
 };
+
+const siteParam = (name,example) => ({
+  name,in:'query',schema:SITE_VALUE,example,
+  description:name==='url' ? 'Public domain or HTTP(S) URL.' : 'Public domain. Supply a and b together.',
+});
 
 export const DUTY_NUMBERS = {
   valueUsd:{type:'number',exclusiveMinimum:0,exclusiveMaximum:1e12,multipleOf:0.01},
@@ -128,6 +134,14 @@ const schemas = {
       signalAvailability('robots.txt','blocked_ai_bots'), signalAvailability('a2a','has_a2a'),
     ],
   },
+  CatalogTemplate:record({
+    count:integer,data:list(record({
+      platform:text,store_url:{...text,format:'uri'},store_name:text,profile_scope:text,installation_note:text,
+      ucp_manifest:{type:'object',description:'Manual template. WooCommerce Store API visibility may include hidden or protected product names.'},
+      plugin_manifest:{type:'object',description:'Preview of the separate filtered product index served by the WooCommerce plugin.'},
+      agents_md:text,robots_txt_snippet:text,wordpress_functions_php:text,nginx_location_block:text,verify_url:text,
+    },['platform','store_url','profile_scope','installation_note','ucp_manifest'])),
+  },['count','data']),
   LiveUcp:{
     ...record({
       domain:text,url:text,partial:flag,unavailable:list(text),issues:list(text),
@@ -144,11 +158,11 @@ const schemas = {
     else:{properties:{agentic_commerce_score:integer,unavailable:{maxItems:0}}},
   },
   LiveUcpReport:record({example_url:text,partial:flag,count,data:list(ref('LiveUcp'))},['count','data']),
-  UcpComparison:record({partial:flag,count,data:list(record({
+  UcpComparison:record({example_domains:record({a:text,b:text},['a','b']),partial:flag,count,data:list(record({
     partial:flag,domain_a:ref('LiveUcp'),domain_b:ref('LiveUcp'),
     winner:{type:['string','null']},score_margin:nullableNumber,
   },['domain_a','domain_b','winner','score_margin']))},['count','data']),
-  SiteChecks:record({partial:flag,count,data:list(record({
+  SiteChecks:record({example_url:text,partial:flag,count,data:list(record({
     partial:flag,unavailable:list(text),compliance_score:nullableNumber,
     bfsg_accessibility:record({has_accessibility_statement:observed('Accessibility statement detected.')}),
     dsgvo_privacy:record({has_impressum:observed('Imprint detected.'),has_privacy_policy:observed('Privacy policy detected.')}),
@@ -248,7 +262,11 @@ const schemas = {
     })),
     recent_8k_events:list(record({form:text,filing_date:text,filing_url:text,items:list(text)})),
     item_402_restatement_risk:flag, activist_13d_13g:list(record({form:text,filing_date:text,filing_url:text})),
-    federal_contracts_12m:record({status:text,count:integer,top5_awards_usd:numeric}),
+    federal_contracts_12m:record({
+      status:text,count:{type:['integer','null']},total_usd:nullableNumber,top5_awards_usd:nullableNumber,
+      match_basis:{type:'string',const:'recipient_name_search'},
+      recipient_identity_verified:{type:'boolean',const:false,description:'Award search matches are leads only. They do not establish the issuer as recipient or add points.'},
+    }),
   }, X402_ROUTE_MAP.get('/v1/x402/equity-dd').requiredOutputKeys),
   Challenge:record({
     x402Version:{type:'integer',const:2}, error:text, resource:record({url:text,description:text,mimeType:text}),
@@ -328,12 +346,12 @@ const ENDPOINTS = [
   ['/v1/china-modelscope-radar', 'get', 'getChinaModelScopeRadar', 'China Alibaba ModelScope Open-Weights AI Model Releases', [p('q'), p('sort', 'string', 'GmtModified'), p('limit', 'integer', 15)]],
   ['/v1/eu-ctis-trials', 'get', 'getEuCtisTrials', 'EU Clinical Trials Information System (CTIS) Public Trial Search', [p('keyword', 'string', 'oncology'), p('limit', 'integer', 15)]],
   ['/v1/global-recalls', 'get', 'getGlobalProductRecalls', 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)', [p('q'), p('gtin'), p('source', 'string', 'ALL', ['ALL', 'FR', 'US', 'EU']), p('limit', 'integer', 15)]],
-  ['/v1/eu-site-compliance', 'get', 'auditEuSiteCompliance', 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)', [p('url', 'string', 'https://apify.com')]],
+  ['/v1/eu-site-compliance', 'get', 'auditEuSiteCompliance', 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)', [siteParam('url','https://apify.com')]],
   ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Review invoice XML structure and arithmetic or inspect EUDR geometry. Check the output before submission.', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
   ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch Invoice review CSV & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], JSON_BODY, { 402: { description: 'Pro API Key Required' } }],
-  ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [p('url', 'string', 'https://eurocompliancestudio.com')]],
+  ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [siteParam('url','https://eurocompliancestudio.com')]],
   ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', 'Stored UCP, A2A, llms.txt and robots.txt benchmark'],
-  ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [p('a', 'string', 'allbirds.com'), p('b', 'string', 'amazon.com')]],
+  ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [siteParam('a','allbirds.com'), siteParam('b','amazon.com')]],
   ['/v1/bfsg-statement', 'get', 'generateBfsgAccessibilityStatement', 'Scan a live website and generate a localized EU EAA / German BFSG Accessibility Statement (EN/DE/FR/ES)', [p('url', 'string', 'https://eurocompliancestudio.com'), p('company', 'string', 'Your Company GmbH'), p('email', 'string', 'accessibility@example.com'), p('lang', 'string', 'de', ['en', 'de', 'fr', 'es'])]],
   ['/v1/import-duty-calc', 'get', 'calculateImportDutyLandedCost', 'Look up codes or estimate base duty. Supply base_rate_pct for a manual scenario. Excludes fees and additional tariffs.', [p('hts'), p('keyword'), {name:'value_usd',in:'query',required:true,schema:DUTY_NUMBERS.valueUsd}, {name:'base_rate_pct',in:'query',schema:DUTY_NUMBERS.baseRatePct}, {name:'freight_usd',in:'query',schema:DUTY_NUMBERS.freightUsd}, {name:'qty',in:'query',schema:DUTY_NUMBERS.qty}, p('origin', 'string', 'CN'), p('dest', 'string', 'US', ['US', 'UK'])]],
   ['/v1/woo-ucp-pack', 'get', 'generateWooCommerceUcpPack', 'Generate a catalog discovery profile for a public WooCommerce store or an example to adapt. No checkout or payment implementation.', [p('url', 'string', 'https://your-woo-store.com'), p('name', 'string', 'My Store'), p('platform', 'string', 'woocommerce')]],
@@ -387,16 +405,20 @@ export function buildOpenApi(origin) {
       op.requestBody = { required: true, content: { 'application/json': { schema: documents.get(path) } } };
     } else if (requestBody) op.requestBody = requestBody;
     if (method === 'get' && !path.startsWith('/v1/x402/')) op.responses[503] = { description: 'Required source unavailable. Retry later.' };
+    if (path==='/v1/woo-ucp-pack') {
+      op.description='WooCommerce returns two profiles. Preview plugin_manifest for the filtered index at /ultrathink/v1/products or review the existing public Store API before using ucp_manifest. Choose one. Other platforms return a manual example only.';
+      op.responses[200]=response('Catalog discovery templates.','CatalogTemplate');
+    }
     if (path==='/v1/ucp-audit') {
-      op.description='Live structure and discovery checks. Omitting url requests the EuroCompliance Studio example and sets example_url. Inspect partial and unavailable. An incomplete audit has a null score. A missing file and an unavailable source are separate states. A generated profile is a template.';
+      op.description='Live structure and discovery checks. Supply url once as a nonempty string. Omitting url requests the EuroCompliance Studio example and sets example_url. Inspect partial and unavailable. An incomplete audit has a null score. A missing file and an unavailable source are separate states. A generated profile is a template.';
       op.responses[200]=response('Live UCP signals and availability.','LiveUcpReport');
     }
     if (path==='/v1/ucp-compare') {
-      op.description='No winner or margin is assigned when either side is incomplete.';
+      op.description='Supply a and b once each as nonempty strings. Omitting both requests an Allbirds and Amazon comparison labeled example_domains. No winner or margin is assigned when either side is incomplete.';
       op.responses[200]=response('Two site reports with a conditional winner and margin.','UcpComparison');
     }
     if (path==='/v1/eu-site-compliance') {
-      op.description='Check partial and unavailable before using a score. Missing observations are null. Scores covering only completed checks are provisional.';
+      op.description='Supply url once as a nonempty string. Omitting url requests the Apify example and sets example_url. Check partial and unavailable before using a score. Missing observations are null. Scores covering only completed checks are provisional.';
       op.responses[200]=response('EU site discovery and coverage.','SiteChecks');
     }
     if (path==='/v1/ucp-leaderboard') {

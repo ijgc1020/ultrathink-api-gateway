@@ -93,8 +93,9 @@ export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.c
   return {
     store_url: safeOrigin, store_name: safeName, platform: safePlat,
     profile_scope: woo ? 'woocommerce_catalog' : 'merchant_example',
-    installation_note: woo ? 'Verify your public WooCommerce Store API and pretty permalinks. The plugin provides catalog discovery only. It does not implement checkout or payment.'
+    installation_note: woo ? 'Manual catalog discovery only. Check the Store API as a signed-out visitor. It may include hidden or password-protected product names. The plugin serves a separate filtered profile. Choose only one installation method.'
       : 'Example only. Configure a working UCP service and remove unsupported capabilities before publishing.',
+    ...(woo ? {plugin_manifest:wooProfile(safeOrigin,true)} : {}),
     ucp_manifest: woo ? wooProfile(safeOrigin) : generateUcpManifest(safeOrigin),
     agents_md: `# ${safeName}\n\n- [Storefront](${safeOrigin})\n- [Commerce profile](${safeOrigin}/.well-known/ucp)\n${catalog}\nConsult the store's terms and robots.txt for access policies.\n`,
     robots_txt_snippet: `# Keep your existing crawler rules. Review your access policy before changing them.\n# Commerce profile ${safeOrigin}/.well-known/ucp\n`,

@@ -8,7 +8,8 @@ import { decisionInput, decisionKey } from './decision_input.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { hasProEntitlement, jsonResponse } from './utils.js';
+import { hasProEntitlement, jsonResponse, readBoundedText } from './utils.js';
+import { completeRecord } from './engines_global.js';
 
 export const X402_VERSION = 2;
 export const BASE_NETWORK = 'eip155:8453';
@@ -119,7 +120,7 @@ export const X402_ENDPOINTS = [
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
-      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top_awards: [] },
+      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
       bull_flags: [],
       risk_flags: [],
       sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
@@ -170,7 +171,7 @@ export const X402_ENDPOINTS = [
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
-      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top_awards: [] },
+      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
       bull_flags: [],
       risk_flags: [],
       sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
@@ -263,7 +264,7 @@ export const X402_ENDPOINTS = [
     tags: ['kyb', 'compliance', 'eu', 'gdpr', 'bfsg', 'ucp', 'due-diligence'],
     inputExample: { q: 'mistral', country: 'FR', url: 'https://mistral.ai' },
     inputSchema: {
-      q: { type: 'string', description: 'Company name, SIREN, LEI, or registration query.' },
+      q: { type: 'string', description: 'Company name, SIREN or LEI. For PL supply a 10-digit NIP, CZ an 8-digit ICO, BR a 14-digit CNPJ.' },
       country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'], description: 'Registry searches default to FR. GLOBAL queries GLEIF LEI. Use vat_country for VIES.' },
       url: { type: 'string', description: 'Optional public HTTPS company website for live BFSG/DSGVO/UCP/A2A compliance audit.' },
       vat_country: { type: 'string', description: 'Optional 2-letter EU country code for live EU VIES VAT validation.' },
@@ -410,6 +411,14 @@ export function buildAccepts(spec, env) {
   return accepts;
 }
 
+function canonicalQuerySchema(fields) {
+  const rules = fields.ticker ? {required:['ticker']}
+    : fields.address ? {required:['address']}
+    : fields.vat_number ? {anyOf:['q','url','vat_number'].map(key=>({required:[key]})),dependentRequired:{vat_country:['vat_number']}}
+    : fields.url ? {required:['url']} : {not:{required:['slug','market_id']}};
+  return {type:'object',properties:fields,additionalProperties:false,...rules};
+}
+
 export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Payment Required') {
   const resourceUrl = `${origin.replace(/\/+$/, '')}${spec.path}`;
   const accepts = buildAccepts(spec, env);
@@ -440,10 +449,9 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
               properties: {
                 type: { type: 'string', const: 'http' },
                 method: { type: 'string', enum: [spec.method] },
-                queryParams: { type: 'object', properties: spec.inputSchema,
-                  ...(spec.inputSchema.ticker ? { required: ['ticker'], additionalProperties: false } : {}) },
+                queryParams: canonicalQuerySchema(spec.inputSchema),
               },
-              required: ['type', 'method'],
+              required: spec.inputSchema.market_id ? ['type','method'] : ['type','method','queryParams'],
             },
             output: {
               type: 'object',
@@ -461,7 +469,15 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
   };
 }
 
+// One rendered unsigned challenge per route and isolate. Never retain a
+// request, selector, signature, facilitator rejection, or response stream.
+const publicChallenges = new WeakMap();
 export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}) {
+  const standard = arguments.length===3 && X402_ROUTE_MAP.get(spec.path)===spec;
+  const key = standard && JSON.stringify([origin,spec.amountAtomic,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
+    env?.X402_FACILITATOR_URL?.trim() ? getFacilitatorList(env)[0].solanaFeePayer : FACILITATORS[0].solanaFeePayer]);
+  const hit = standard && publicChallenges.get(spec);
+  if (hit && hit.key===key) return jsonResponse(hit.body,402,hit.headers);
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
   const message = new TextEncoder().encode(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
@@ -491,14 +507,16 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
         transaction_value_usd:r.transaction_value_usd,filing_row:r.filing_row,filing_url:r.filing_url}],
     };
   }
-  const encoded = toBase64Utf8(JSON.stringify(challenge));
-  const body = Object.keys(extra).length ? { ...challenge, ...extra } : challenge;
-  return jsonResponse(body, 402, {
-    'cache-control': 'no-store',
-    'payment-required': encoded,
-    'x-payment-required': encoded,
-    'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
-  });
+  const serialized = JSON.stringify(challenge);
+  const encoded = toBase64Utf8(serialized);
+  const headers = {
+    'cache-control':'no-store',
+    'payment-required':encoded,
+    'x-payment-required':encoded,
+    'access-control-expose-headers':PAYMENT_HEADERS_ALLOW,
+  };
+  if (standard) publicChallenges.set(spec,{key,body:serialized,headers});
+  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,headers);
 }
 
 function normalizeNetwork(net) {
@@ -515,7 +533,7 @@ function addressesEqual(network, a, b) {
 }
 
 function isCanonicalUintString(v) {
-  return typeof v === 'string' && /^\d+$/.test(v);
+  return typeof v === 'string' && /^(0|[1-9]\d{0,77})$/.test(v);
 }
 
 export function parseAndMatchPaymentHeader(rawHeader, accepts) {
@@ -557,6 +575,7 @@ export function parseAndMatchPaymentHeader(rawHeader, accepts) {
   if (BigInt(offeredAmt) < BigInt(matched.amount)) {
     return { ok: false, reason: 'insufficient_payment_amount' };
   }
+  if (offeredAmt !== matched.amount) return { ok:false, reason:'payment_amount_mismatch' };
 
   // Strict chain-specific payload checks before burning outbound facilitator subrequests
   let effectiveReq = matched;
@@ -572,12 +591,13 @@ export function parseAndMatchPaymentHeader(rawHeader, accepts) {
     if (!auth.to || !addressesEqual(BASE_NETWORK, auth.to, matched.payTo)) {
       return { ok: false, reason: 'authorization_recipient_mismatch' };
     }
-    if (!isCanonicalUintString(String(auth.value ?? ''))) {
+    if (!isCanonicalUintString(auth.value)) {
       return { ok: false, reason: 'invalid_authorization_value' };
     }
-    if (BigInt(String(auth.value)) < BigInt(matched.amount)) {
+    if (BigInt(auth.value) < BigInt(matched.amount)) {
       return { ok: false, reason: 'authorization_amount_below_price' };
     }
+    if (auth.value !== matched.amount) return { ok:false, reason:'authorization_amount_mismatch' };
   } else if (reqNet === SOLANA_NETWORK) {
     const tx = paymentPayload.payload?.transaction;
     if (typeof tx !== 'string' || tx.trim().length < 32) {
@@ -616,6 +636,31 @@ function completeOutput(spec, result) {
   });
 }
 
+// A partial reply is not evidence of either approval or rejection. Never
+// follow redirects with a payment payload or retry an ambiguous settlement.
+async function facilitatorReply(res) {
+  if (![200,400,402].includes(res.status) || res.redirected || res.headers.has('content-range') ||
+      res.headers.get('cf-mitigated') === 'challenge') {
+    res.body?.cancel().catch(() => {});
+    return null;
+  }
+  try {
+    const text = await readBoundedText(res, 64 * 1024, true);
+    const data = text && JSON.parse(text);
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        data.partial || data.truncated || data.incomplete || data.pending ||
+        (data.complete != null && data.complete !== true)) return null;
+    return data;
+  } catch { return null; }
+}
+
+function confirmedReply(data, statusPattern) {
+  return completeRecord(data) && !data.invalidReason && !data.errorReason && !data.errorMessage &&
+    !data.errorCode && !data.error_code && !data.error_message && !data.error_reason &&
+    (data.success == null || data.success === true) && (data.ok == null || data.ok === true) &&
+    (data.status == null || data.status === 200 || (typeof data.status === 'string' && statusPattern.test(data.status.trim())));
+}
+
 async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetch) {
   let lastErr = 'facilitator_unavailable';
   const payloadStr = JSON.stringify(bodyObj);
@@ -627,17 +672,14 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'UltrathinkLabs-x402/4.2' },
         body: payloadStr,
+        redirect: 'manual',
         signal: controller.signal,
       });
-      let data = null;
-      try { data = await res.json(); } catch { data = null; }
-      if (res.status >= 500) {
-        lastErr = data?.invalidReason || `facilitator_http_${res.status}`;
-        continue;
-      }
-      return { ok: res.ok, status: res.status, facilitator: fac.name, data };
+      const data = await facilitatorReply(res);
+      return { ok: res.status === 200, status: res.status, facilitator: fac.name, data };
     } catch (err) {
       lastErr = err?.name === 'AbortError' ? 'facilitator_timeout' : 'facilitator_network_error';
+      if (endpoint === '/settle') break;
     } finally {
       clearTimeout(timer);
     }
@@ -695,7 +737,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     };
     const vRes = await callFacilitator(activeFacs, '/verify', verifyBody, fetchImpl);
     if (vRes.status >= 500 || typeof vRes.data?.isValid !== 'boolean' ||
-      (vRes.data.isValid && (!vRes.ok || vRes.data.invalidReason || vRes.data.error ||
+      (vRes.data.isValid && (!vRes.ok || !confirmedReply(vRes.data,/^(200|ok|valid|verified|success|complete|completed)$/i) ||
         (vRes.data.network != null && vRes.data.network !== matched.paymentRequirements.network)))) {
       return jsonResponse({ code:'VERIFICATION_UNAVAILABLE', charged:false, settled:false,
         error:'Payment verification unavailable. Settlement skipped.' },503,{'cache-control':'no-store'});
@@ -782,8 +824,9 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     const receipt = sRes.data;
     const tx = receipt?.transaction ?? receipt?.txHash;
     const ambiguous = sRes.status >= 500 || typeof receipt?.success !== 'boolean' ||
-      (receipt?.success === false && !!(receipt.transaction || receipt.txHash)) ||
-      (receipt?.success === true && (!sRes.ok || receipt.error || receipt.errorReason || receipt.invalidReason ||
+      (receipt?.success === false && (receipt.transaction || receipt.txHash ||
+        (receipt.status != null && !/^(200|400|402|rejected|declined|failed|error|invalid)$/i.test(String(receipt.status).trim())))) ||
+      (receipt?.success === true && (!sRes.ok || !confirmedReply(receipt,/^(200|ok|settled|confirmed|success|complete|completed)$/i) || receipt.isValid === false ||
         typeof tx !== 'string' || !tx.trim() || (receipt.txHash != null && receipt.txHash !== tx) ||
         receipt.network !== matched.paymentRequirements.network ||
         (receipt.payer && verifyPayer && receipt.payer !== verifyPayer)));

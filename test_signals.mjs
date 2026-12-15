@@ -321,7 +321,7 @@ test('UCP configuration, versions and key declarations are validated without ass
 
 test('an example site audit is labeled on REST and MCP, and aliases never request it silently',async ()=>{
   const call=async (path,init)=>worker.fetch(new Request('https://offline.example'+path,init),{GATEWAY_AUTH_MODE:'open'},{});
-  for (const qs of ['', '?url=']) {
+  for (const qs of ['', '?utm_source=studio']) {
     const r=await (await call('/v1/ucp-audit'+qs)).json();
     assert.equal(r.example_url,'https://eurocompliancestudio.com');
     assert.equal(r.data[0].agentic_commerce_score,95);

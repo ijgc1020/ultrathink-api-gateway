@@ -291,7 +291,15 @@ function validResultSet(payload, total) {
     && (total === 0 || payload.results.length > 0));
 }
 
-function requireId(query, digits, message) {
+const registryIds = new Map([
+  ['PL', [10, 'Provide a 10-digit Polish NIP.']],
+  ['CZ', [8, 'Provide an 8-digit Czech ICO.']],
+  ['BR', [14, 'Provide a 14-digit Brazilian CNPJ.']],
+]);
+export function registryTarget(country, query) {
+  const rule = registryIds.get(country);
+  if (!rule) return query;
+  const [digits,message] = rule;
   const value = query.replace(/[ .\/-]/g, '');
   if (!/^\d+$/.test(value) || value.length !== digits || /^0+$/.test(value)) throw new KybInvalidInput(message);
   return value;
@@ -327,7 +335,7 @@ function mapGleifRows(data) {
 
 const KYB_HANDLERS = {
   PL: async (query) => {
-    const nip = requireId(query, 10, 'Provide a 10-digit Polish NIP.');
+    const nip = registryTarget('PL', query);
     const r = await fetchJson(`https://wl-api.mf.gov.pl/api/search/nip/${nip}?date=${new Date().toISOString().slice(0, 10)}`, { cfCacheTtl: 600 });
     if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'PL_BIALA_LISTA');
@@ -339,7 +347,7 @@ const KYB_HANDLERS = {
     return [{ registry: 'PL_BIALA_LISTA_VAT_IBAN', nip, legal_name: s.name, vat_status: s.statusVat || '', regon: s.regon || '', krs: s.krs || '', address: s.workingAddress || s.residenceAddress || '', verified_bank_ibans: s.accountNumbers || [], request_id: r.data.result.requestId || '' }];
   },
   CZ: async (query) => {
-    const ico = requireId(query, 8, 'Provide an 8-digit Czech ICO.');
+    const ico = registryTarget('CZ', query);
     const r = await fetchJson(`https://ares.gov.cz/ekonomicke-subjekty-v-be/rest/ekonomicke-subjekty/${ico}`, { cfCacheTtl: 600 });
     if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'CZ_ARES');
@@ -359,7 +367,7 @@ const KYB_HANDLERS = {
     return rows.map((e) => ({ registry: 'NO_BRREG', org_number: e.organisasjonsnummer, legal_name: e.navn, org_form: e.organisasjonsform?.beskrivelse || '', employees: e.antallAnsatte || 0, registered_vat: Boolean(e.registrertIMvaregisteret), bankrupt: Boolean(e.konkurs), city: e.forretningsadresse?.poststed || '' }));
   },
   BR: async (query) => {
-    const cnpj = requireId(query, 14, 'Provide a 14-digit Brazilian CNPJ.');
+    const cnpj = registryTarget('BR', query);
     const r = await fetchJson(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, { cfCacheTtl: 600 });
     if (!completeJson(r)) {
       throw new KybSourceUnavailable(r.status, 'BR_BRASILAPI_CNPJ');

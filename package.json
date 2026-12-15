@@ -1,11 +1,11 @@
 {
   "name": "ultrathink-api-gateway",
-  "version": "4.5.1",
+  "version": "4.5.2",
   "type": "module",
   "private": true,
   "scripts": {
     "check:actors": "node scripts/build_actors.mjs --check",
     "check:hts": "node scripts/build_hts.mjs --check",
-    "test": "node --test --test-concurrency=1 test_release.mjs test_discovery.mjs test_actor_data.mjs test_actor_routes.mjs test_actor_ui.mjs test_trial_navigation.mjs test_sec_table.mjs test_sec_fidelity.mjs test_sec_submission.mjs test_sec_window.mjs test_export_discovery.mjs test_benchmark_refresh.mjs test_benchmark_schema.mjs test_benchmark_pages.mjs test_audit_consumer.mjs test_public_catalog_feeds.mjs test_goplus_status.mjs test_route_coverage.mjs test_vat_inputs.mjs test_token_status.mjs test_duty_limits.mjs test_duty_ui.mjs test_source_status.mjs test_decision_coverage.mjs test_journey.mjs test_signals.mjs test_action.mjs test_document_integrity.mjs test_reliability.mjs test_feed_failures.mjs test_global_coverage.mjs test_decisions.mjs test_skill_contracts.mjs test_x402.mjs test_hts.mjs test_news.mjs test_feeds.mjs test_studio_tariff.mjs && node test_worker.mjs"
+    "test": "node --test --test-concurrency=1 test_release.mjs test_read_errors.mjs test_site_inputs.mjs test_sec_sources.mjs test_wordpress_archive.mjs test_prequote.mjs test_settlement_coverage.mjs test_discovery.mjs test_actor_data.mjs test_actor_routes.mjs test_actor_ui.mjs test_trial_navigation.mjs test_sec_table.mjs test_sec_fidelity.mjs test_sec_submission.mjs test_sec_window.mjs test_export_discovery.mjs test_benchmark_refresh.mjs test_benchmark_schema.mjs test_benchmark_pages.mjs test_audit_consumer.mjs test_public_catalog_feeds.mjs test_goplus_status.mjs test_route_coverage.mjs test_vat_inputs.mjs test_token_status.mjs test_duty_limits.mjs test_duty_ui.mjs test_source_status.mjs test_decision_coverage.mjs test_journey.mjs test_signals.mjs test_action.mjs test_document_integrity.mjs test_reliability.mjs test_feed_failures.mjs test_global_coverage.mjs test_decisions.mjs test_skill_contracts.mjs test_x402.mjs test_hts.mjs test_news.mjs test_feeds.mjs test_studio_tariff.mjs && node test_worker.mjs"
   }
 }

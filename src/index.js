@@ -1,5 +1,6 @@
 import { SEC_TRIAL_URL } from './trial.js';
 import release from '../server.json' with { type:'json' };
+import { SITE_AUDIT_INPUT, SITE_COMPARE_INPUT, readSiteTargets, hasRepeatedJsonKeys } from './site_inputs.js';
 import { decisionInput, upgradeDetails } from './decision_input.js';
 import { readFilings, readNewsletter, readNews, readPodcasts } from './public_feeds.js';
 /**
@@ -30,6 +31,7 @@ import { BASE_HEADERS, checkAuth, clampInt, corsPreflightResponse, DEFAULT_PRO_C
 import { buildA2aAgentCard, buildAgenticLinkHeader, compareTwoDomainsUcp, CURATED_MAP, markdownAgentResponse, normalizePublicDomain, renderCompareHtml, renderCompareOgSvg, renderEmbedWidgetJs, renderPageMarkdown, pageFormat, wantsMarkdownForAgents } from './viral_agentic.js';
 import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBundle } from './wave2_gap_tools.js';
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
+import { wordpressArchive } from './wordpress_archive.js';
 import { buildAiAttributionKit, buildCpscCpc, calculateEuEprLucid, renderWooCommercePluginPhp } from './wave3_tier2_tools.js';
 
 import { isFreeDemoAllowed, isCacheablePayload, runEdgeCached } from './edge_cache.js';
@@ -64,8 +66,8 @@ const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP offers 41 read-only stateless
 const MCP_TOOL_DEFS = [
   ['ats_direct_jobs', 'Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs' }, keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a, renderOwnHomepage), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }, true],
-  ['ucp_commerce_audit', 'Check public UCP profile structure, A2A, Markdown, /llms.txt and AI crawler access. Missing measurements are null. Omit url only for the EuroCompliance Studio example.', siteAudit, { url: { type: 'string', description: 'Public HTTPS URL. An empty input returns the example_url.' } }, true],
-  ['ucp_compare', 'Compare two public domains on UCP, A2A, /llms.txt and AI crawler access. Partial comparisons have no winner or margin.', async (a) => [await compareTwoDomainsUcp(a.a || 'allbirds.com', a.b || 'amazon.com')], { a: { type: 'string' }, b: { type: 'string' } }, true],
+  ['ucp_commerce_audit', 'Check public UCP profile structure, A2A, Markdown, /llms.txt and AI crawler access. Missing measurements are null. Omit url only for the EuroCompliance Studio example, identified by example_url.', siteAudit, SITE_AUDIT_INPUT, true],
+  ['ucp_compare', 'Compare two public domains on UCP, A2A, /llms.txt and AI crawler access. Supply both a and b, or omit both for the Allbirds and Amazon example identified by example_domains. Partial comparisons have no winner or margin.', compareSites, SITE_COMPARE_INPUT, true],
   ['google_news_intel', 'Use queries for one to five comma-separated searches. Omit queries for the NVIDIA example. Inspect partial and coverage. MCP returns at most 25 of up to 50 matched rows.', readNews, {
     type:'object',additionalProperties:false,properties:{
       queries:{type:'string',minLength:1},when:{type:'string',default:'7d'},
@@ -88,12 +90,12 @@ const MCP_TOOL_DEFS = [
   ['china_modelscope_radar', 'Track newly updated open-weights AI models on China Alibaba ModelScope.', (a) => engineChinaModelScope(a), { query: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['eu_ctis_clinical_trials', 'Search official EU CTIS public clinical trials.', (a) => engineEuCtisTrials(a), { keyword: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['global_product_recalls', 'Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a) => engineGlobalProductRecalls(a), { query: { type: 'string' }, gtin: { type: 'string' }, source: { type: 'string', enum: ['ALL', 'FR', 'US', 'EU'] }, limit: { type: 'integer' } }, true],
-  ['eu_site_compliance', 'Review EU accessibility and privacy signals, DMARC, SPF and llms.txt. Unavailable signals are null. Check partial before using the score.', async (a) => [await auditEuSiteCompliance(a.url || 'https://apify.com', renderOwnHomepage)], { url: { type: 'string' } }, true],
+  ['eu_site_compliance', 'Review EU accessibility and privacy signals, DMARC, SPF and llms.txt. Omit url only for the Apify example, identified by example_url. Unavailable signals are null. Check partial before using the score.', euSiteAudit, SITE_AUDIT_INPUT, true],
   ['validate_einvoice_xml', 'Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export a review CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string' } }, false],
   ['repair_eudr_geojson', 'Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons.', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object' }, input: { type: 'string' } }, false],
   ['generate_bfsg_statement', 'Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES).', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)], { url: { type: 'string' }, company: { type: 'string' }, email: { type: 'string' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'] } }, true],
   ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs), { hts: { type: 'string' }, keyword: { type: 'string' }, ...DUTY_NUMBERS, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }, true],
-  ['generate_woocommerce_ucp_pack', 'Create a WooCommerce catalog discovery profile and setup notes. The template does not provide checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string' } }, false],
+  ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string' } }, false],
   ['generate_eu_gpsr_safety_block', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & EU Responsible Person safety blocks (HTML, Liquid, Markdown).', async (a) => [buildEuGpsrBlock(a)], documents.get('/v1/gpsr-generator'), false],
   ['sanitize_shopify_hts_csv', 'Audit & sanitize Shopify products_export.csv for stripped leading zeros and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string' } }, false],
   ['check_eudr_forest_risk', 'Pre-screen farm CSV/KML/GeoJSON plots against live Copernicus Sentinel-2 (2020 vs 2026) & EU 2025/1093 tier.', async (a) => [await screenEudrDeforestationRisk(a.input || a.geojson || a, a.commodity || 'coffee', a.operator || 'EU Operator GmbH')], { input: { type: 'string' }, commodity: { type: 'string' }, operator: { type: 'string' } }, true],
@@ -201,10 +203,10 @@ const GET_API_MAP = new Map([
   ['/v1/china-modelscope-radar', (sp) => ['china-modelscope-ai-radar', engineChinaModelScope({ query: sp.get('q') || '', sortBy: sp.get('sort') || 'GmtModified', limit: clampInt(sp.get('limit'), 15, 1, 40) })]],
   ['/v1/eu-ctis-trials', (sp) => ['eu-ctis-clinical-trials', engineEuCtisTrials({ keyword: sp.get('keyword') || sp.get('q') || 'oncology', limit: clampInt(sp.get('limit'), 15, 1, 30) })]],
   ['/v1/global-recalls', (sp) => ['global-gtin-product-recalls', engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
-  ['/v1/eu-site-compliance', (sp) => ['eu-site-compliance-auditor', auditEuSiteCompliance(sp.get('url') || 'https://apify.com', renderOwnHomepage).then((r) => [r])]],
+  ['/v1/eu-site-compliance', (sp) => ['eu-site-compliance-auditor', euSiteAudit(sp)]],
   ['/v1/ucp-audit', (sp) => ['google-ucp-agentic-commerce-auditor', siteAudit(sp)]],
   ['/v1/ucp-leaderboard', (_,opts) => ['google-ucp-2026-global-benchmark', Promise.resolve([opts.benchmark])]],
-  ['/v1/ucp-compare', (sp) => ['google-ucp-head-to-head-compare', compareTwoDomainsUcp(sp.get('a') || 'allbirds.com', sp.get('b') || 'amazon.com').then((r) => [r])]],
+  ['/v1/ucp-compare', (sp) => ['google-ucp-head-to-head-compare', compareSites(sp)]],
   ['/v1/bfsg-statement', (sp) => ['eu-bfsg-eaa-statement-generator', generateBfsgStatement({ url: sp.get('url') || 'https://eurocompliancestudio.com', company: sp.get('company') || 'Your Company GmbH', email: sp.get('email') || 'accessibility@example.com', lang: sp.get('lang') || 'de' }, renderOwnHomepage).then((r) => [r])]],
   ['/v1/import-duty-calc', (sp, opts) => ['us-uk-hts-import-duty-calculator', dutyRows(sp,opts.tariffs)]],
   ['/v1/woo-ucp-pack', sp=>['woocommerce-google-ucp-pack',wooBundle(sp)]],
@@ -245,7 +247,7 @@ async function publicToolSample(entry,args,kind,ctx,share) {
   const fields = Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0);
   const eligible = share && fields.every(([,value]) => String(value).length <= 128) &&
     (!args.url || /^https?:\/\/[a-z0-9.-]+\/?$/i.test(args.url));
-  const cacheKey = eligible ? JSON.stringify([kind === 'equity' ? 'public-sec-440' : kind === 'compliance' ? 'public-site-451' : 'public',entry[0],fields]) : '';
+  const cacheKey = eligible ? JSON.stringify([kind === 'equity' ? 'public-sec-452' : kind === 'compliance' ? 'public-site-452' : 'public',entry[0],fields]) : '';
   return runEdgeCached(cacheKey,DEMO_TTL[kind],async()=>{
     const [record] = await entry[2](args);
     if (!record || record.error || record.__httpError) throw Object.assign(new Error(record?.error || 'No result.'), {statusCode:record?.status});
@@ -269,16 +271,26 @@ function publicCoordinates(path,params) {
 }
 
 async function siteAudit(input) {
-  const rest = input instanceof URLSearchParams;
-  const url = rest ? input.get('url') ?? '' : input.url===undefined ? '' : input.url;
-  const keys = rest ? [...input.keys()] : Object.keys(input);
-  if (typeof url!=='string' || (rest && input.getAll('url').length>1) ||
-      (!url && keys.some(k=>k!=='url'))) {
-    throw Object.assign(new Error('Supply one public URL using url.'),{statusCode:400});
-  }
-  const data = [await auditUcpAndAgenticCommerce(url || SITE_ORIGIN)];
-  if (!url) data.exampleUrl=SITE_ORIGIN;
-  return data;
+  const target = readSiteTargets(input,SITE_AUDIT_INPUT);
+  const rows = [await auditUcpAndAgenticCommerce(target?.url ?? SITE_ORIGIN)];
+  if (!target) rows.exampleUrl = SITE_ORIGIN;
+  return rows;
+}
+
+async function euSiteAudit(input) {
+  const target = readSiteTargets(input,SITE_AUDIT_INPUT);
+  const example = 'https://apify.com';
+  const rows = [await auditEuSiteCompliance(target?.url ?? example,renderOwnHomepage)];
+  if (!target) rows.exampleUrl = example;
+  return rows;
+}
+
+async function compareSites(input) {
+  const targets = readSiteTargets(input,SITE_COMPARE_INPUT);
+  const {a,b} = targets ?? {a:'allbirds.com',b:'amazon.com'};
+  const rows = [await compareTwoDomainsUcp(a,b)];
+  if (!targets) rows.exampleDomains = {a,b};
+  return rows;
 }
 
 async function wooBundle(sp) {
@@ -286,7 +298,7 @@ async function wooBundle(sp) {
     throw Object.assign(new Error('Supply each store option once.'),{statusCode:400});
   }
   return [buildWooCommerceUcpBundle({storeUrl:sp.get('url') ?? undefined,
-    storeName:sp.get('name') ?? 'My Store',platform:sp.get('platform') ?? undefined})];
+    storeName:sp.get('name') ?? 'My Store',platform:sp.get('platform')==='manual' ? 'woocommerce' : sp.get('platform') ?? undefined})];
 }
 
 function requestOptions(request, env, ctx) {
@@ -320,7 +332,25 @@ function unavailableHeaders(err) {
 function coverageFields(rows) {
   const partial = rows.scan?.complete === false || rows.coverage?.unavailable?.length || rows.some(row => row?.partial || row?.error)
     || (rows.schedule && rows.schedule.status !== 'confirmed');
-  return {scan:rows.scan, coverage:rows.coverage, source_issues:rows.sourceIssues, schedule:rows.schedule, feed:rows.feed, example_query:rows.exampleQuery, example_url:rows.exampleUrl, ...(partial ? {partial:true} : {})};
+  return {scan:rows.scan, coverage:rows.coverage, source_issues:rows.sourceIssues, schedule:rows.schedule, feed:rows.feed, example_query:rows.exampleQuery, example_url:rows.exampleUrl, example_domains:rows.exampleDomains, ...(partial ? {partial:true} : {})};
+}
+
+// Empty checked feeds are valid. Failed reads have no measured rows, and
+// blocked inputs retain their separate client-error path.
+function readFailure(rows) {
+  const coverage=rows.coverage;
+  if (coverage?.error) return {code:'INVALID_INPUT',error:coverage.error};
+  if (coverage && !coverage.checked.length) {
+    return {code:'SOURCE_UNAVAILABLE',coverage,error:'Recall data unavailable. Please retry later.'};
+  }
+  if (rows.length && rows.every(r=>r?.error && !r.blocked_ssrf && !r.__httpError)) {
+    return {code:'SOURCE_UNAVAILABLE',error:rows[0].error,upstream_status:rows[0].http_status??null,count:0,data:[]};
+  }
+}
+
+function unmeasuredUcp(site) {
+  return site?.partial && ['has_ucp_manifest','has_llms_txt','blocked_ai_bots','has_a2a_agent_card',
+    'supports_markdown_for_agents'].every(key=>site[key]===null);
 }
 
 async function handleMcp(request, env, origin, ctx) {
@@ -352,10 +382,16 @@ async function handleMcp(request, env, origin, ctx) {
   if (method === 'tools/call') {
     const entry = MCP_TOOL_MAP.get(params?.name);
     if (!entry) return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: `Unknown tool: ${String(params?.name || '')}` } });
-    if (params.arguments != null && (typeof params.arguments !== 'object' || Array.isArray(params.arguments))) {
-      return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Tool arguments must be an object.' } });
+    const siteTool = entry[3]===SITE_AUDIT_INPUT || entry[3]===SITE_COMPARE_INPUT;
+    if ((siteTool || PAID_MCP_TOOLS.has(params.name)) && (hasRepeatedJsonKeys(raw) ||
+        Object.keys(params).some(key=>!['name','arguments','_meta','task'].includes(key)))) {
+      return jsonResponse({jsonrpc:'2.0',id:rpcId,error:{code:-32602,message:'Pass each selector once inside arguments.'}},
+        200,{'cache-control':'no-store'});
     }
-    if (params.arguments===null && ['google_news_intel','ucp_commerce_audit'].includes(params.name)) {
+    if (params.arguments != null && (typeof params.arguments !== 'object' || Array.isArray(params.arguments))) {
+      return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Tool arguments must be an object.' } },200,siteTool ? {'cache-control':'no-store'} : {});
+    }
+    if (params.arguments===null && (siteTool || params.name==='google_news_intel')) {
       return jsonResponse({jsonrpc:'2.0',id:rpcId,error:{code:-32602,message:'Supply an object for the tool arguments.'}},
         200,{'cache-control':'no-store'});
     }
@@ -406,17 +442,16 @@ async function handleMcp(request, env, origin, ctx) {
       const sample = freeSandbox ? await publicToolSample(entry,args,paidMeta.demoKind,ctx,options.anonymous) : null;
       const rows = sample ? [sample.data] : await entry[2](args,options);
       const failure = rows.find(r => r?.__httpError) || (rows.length && rows.every(r => r?.error) ? rows[0] : null);
-      const pageFailure = params.name==='eu_site_compliance' && failure?.partial && !failure.blocked_ssrf;
-      if (failure && (rows.sourceIssues?.length || pageFailure)) {
-        const error = failure.error || 'Invalid tool input.';
+      // Validation-only tools can also emit an error row, without an HTTP read.
+      const readError = (rows.coverage || Number.isInteger(failure?.http_status)) && readFailure(rows);
+      if (readError || (failure && rows.sourceIssues?.length)) {
+        const error = readError?.error || failure.error || 'Invalid tool input.';
         return jsonResponse({jsonrpc:'2.0',id:rpcId,result:{
           isError:true,content:[{type:'text',text:'Tool execution error: '+error}],
-          structuredContent:{...coverageFields(rows),error,
-            ...(pageFailure ? {code:'SOURCE_UNAVAILABLE',upstream_status:failure.http_status ?? null} : {})},
+          structuredContent:{...coverageFields(rows),error,...readError},
         }},200,{'cache-control':'private, no-store'});
       }
       if (failure) throw new Error(failure.error || 'Invalid tool input.');
-      if (rows.coverage && !rows.coverage.checked.length) throw new Error(rows.coverage.error || 'Recall data unavailable.');
       const payload = {
         ...coverageFields(rows),
         count: Math.min(rows.length,25),
@@ -425,13 +460,21 @@ async function handleMcp(request, env, origin, ctx) {
         ...(freeSandbox ? { cache_status: sample.cacheStatus, tier: 'free_sandbox_demo', upgrade_x402_endpoint: `${origin}${paidMeta.path}`, upgrade_hint: `Free sandbox covers ${paidMeta.demoExamples}. Query any symbol/market/token/URL keyless via x402 Base/Solana USDC or Pro X-API-Key.` } : {}),
         data: rows.slice(0, 25),
       };
+      // Keep the existing JSON report readable by text clients, but signal
+      // tool failure if even the negative observations are all unavailable.
+      if ((params.name==='ucp_commerce_audit' && unmeasuredUcp(rows[0])) ||
+          (params.name==='ucp_compare' && unmeasuredUcp(rows[0]?.domain_a) && unmeasuredUcp(rows[0]?.domain_b))) {
+        const report={...payload,code:'SOURCE_UNAVAILABLE',error:'No discovery checks could be completed.'};
+        return jsonResponse({jsonrpc:'2.0',id:rpcId,result:{isError:true,structuredContent:report,
+          content:[{type:'text',text:JSON.stringify(report)}]}},200,{'cache-control':'private, no-store'});
+      }
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } },
         200, { 'cache-control': 'private, no-store' });
     } catch (err) {
       const link = err instanceof FeedUnavailable && err.source === 'GOOGLE_NEWS' ? err.searchUrl
         : err instanceof TariffSourceUnavailable ? err.officialUrl : '';
       const text = 'Tool execution error: ' + (err?.message || 'Invalid arguments') + (link ? ' ' + link : '');
-      const details = params.name==='google_news_intel' && err?.statusCode===400
+      const details = (siteTool || params.name==='google_news_intel') && err?.statusCode===400
         ? {code:'INVALID_INPUT'} : providerDetails(err);
       return jsonResponse({jsonrpc:'2.0',id:rpcId,result:{
         isError:true,content:[{type:'text',text}],...(details ? {structuredContent:{...details,error:err.message}} : {}),
@@ -504,6 +547,12 @@ function renderOwnHomepage(value) {
 
 const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
+function catalogKey(origin,env,route) {
+  const custom=Boolean(env?.X402_FACILITATOR_URL?.trim());
+  return JSON.stringify([route,origin,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
+    custom,custom ? env.X402_SOLANA_FEE_PAYER : null]);
+}
+let wooArchive;
 const CC_ASSET = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
 const SITEMAP_EXTRA = [...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']);
 
@@ -532,7 +581,7 @@ export default {
       // FAST-PATH 1: API & MCP routes (O(1) Map dispatch — skips all HTML/SEO/static checks!)
       if (path === '/v1/x402/catalog') {
         if (request.method !== 'GET') return methodNotAllowed('GET');
-        return cachedStatic(request, `x402cat:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', 'public, max-age=120, stale-while-revalidate=600');
+        return cachedStatic(request, catalogKey(url.origin,env,"x402cat"), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', 'public, max-age=120, stale-while-revalidate=600');
       }
       const x402Spec = X402_ROUTE_MAP.get(path);
       if (x402Spec) {
@@ -640,7 +689,7 @@ export default {
         const sp = new URLSearchParams([...url.searchParams.entries()].filter(([k]) => !/^utm_|^fbclid$/i.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
         const isPrivate = !opts.anonymous || !publicCoordinates(path,sp);
         const revision=opts.benchmark ? 'ucp-v2-'+opts.benchmark.measured_at_utc.slice(0,19).replace(/[:-]/g,'') :
-          ['/v1/ucp-audit','/v1/ucp-compare','/v1/eu-site-compliance'].includes(path) ? 'site-451' : 'v427';
+          ['/v1/ucp-audit','/v1/ucp-compare','/v1/eu-site-compliance'].includes(path) ? 'site-452' : 'v452';
         const cacheKey = isPrivate ? '' : `${origin}/${revision}${path}${sp.toString() ? `?${sp.toString()}` : ''}`;
         return cachedDynamic(request, cacheKey, ttl, 600, async () => {
           const t0 = Date.now();
@@ -659,13 +708,9 @@ export default {
               error:err.message,...details},503,unavailableHeaders(err))};
           }
           if (path === '/v1/ucp-compare' && rows[0]?.status === 400) return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400, {'cache-control':'no-store'}) };
-          if (rows.coverage?.error) return { noCache: true, response: jsonResponse({ error: rows.coverage.error }, 400, {'cache-control':'no-store'}) };
-          if (rows.coverage && !rows.coverage.checked.length) return { noCache: true, response: jsonResponse({ coverage: rows.coverage, error: 'Recall data unavailable. Please retry later.' }, 503, {'cache-control':'no-store'}) };
-          if (rows.length && rows.every(row => row?.error && !row.blocked_ssrf)) {
-            return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine,
-              error: rows[0].error, code: 'SOURCE_UNAVAILABLE', upstream_status: rows[0].http_status ?? null,
-              count: 0, data: [] }, 503, { 'cache-control': 'no-store' }) };
-          }
+          const failure=readFailure(rows);
+          if (failure) return {noCache:true,response:jsonResponse({provider:'ultrathink-labs',engine,example_url:rows.exampleUrl,...failure},
+            failure.code==='INVALID_INPUT'?400:503,{'cache-control':'no-store'})};
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
           const body = JSON.stringify({ provider: 'ultrathink-labs', engine,
             ...coverageFields(rows), count: rows.length, latency_ms: Date.now() - t0, data: rows });
@@ -721,7 +766,7 @@ export default {
       if (path === '/llms-full.txt') return cachedStatic(request, `llmsf:${origin}`, () => buildLlmsFullTxt(origin), 'text/plain', CC_HTML);
       if (path === '/agents.md' || path === '/AGENTS.md') return cachedStatic(request, `agents:${origin}`, () => buildLlmsFullTxt(origin), 'text/markdown', CC_HTML);
       if (path === `/${INDEXNOW_KEY}.txt`) return cachedStatic(request, 'idxnow', () => INDEXNOW_KEY, 'text/plain', CC_ASSET);
-      if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, `wkx402:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, catalogKey(url.origin,env,"wkx402"), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/skill.md' || path === '/SKILL.md') return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
       if (path === '/benchmarks') {
         const payKey = `${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`;
@@ -741,7 +786,14 @@ export default {
       if (path === '/feed.xml') return cachedStatic(request, `feed:${snapshot}:${origin}`, () => renderAtomFeedXml(origin), 'application/atom+xml', CC_HTML);
       if (path === '/favicon.svg') return cachedStatic(request, 'fav', () => FAVICON_SVG, 'image/svg+xml', CC_ASSET);
       if (path === '/widget.js') return cachedStatic(request, `wjs:${origin}`, () => renderEmbedWidgetJs(origin), 'application/javascript', CC_ASSET);
-      if (path === '/downloads/ultrathink-google-ucp-geo.php') return cachedStatic(request, 'wpphp', renderWooCommercePluginPhp, 'text/plain', CC_ASSET, { 'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"' });
+      if (path === '/downloads/ultrathink-google-ucp-geo.zip') {
+        wooArchive ??= wordpressArchive(renderWooCommercePluginPhp());
+        return new Response(request.method==='HEAD' ? null : wooArchive, {headers:{
+          'content-type':'application/zip', 'x-content-type-options':'nosniff', 'cache-control':'public, no-cache',
+          'content-disposition':'attachment; filename="ultrathink-google-ucp-geo.zip"',
+        }});
+      }
+      if (path === '/downloads/ultrathink-google-ucp-geo.php') return cachedStatic(request, 'wpphp', renderWooCommercePluginPhp, 'text/plain', 'public, no-cache', { 'content-disposition': 'attachment; filename="ultrathink-google-ucp-geo.php"' });
       if (path === '/badge/ucp' || path === '/badge/geo' || path === '/badge/compliance') {
         const sc = suppliedScore(url.searchParams,'score');
         if (!Number.isInteger(sc)) return textResponse('Supply one integer score from 0 to 100.',

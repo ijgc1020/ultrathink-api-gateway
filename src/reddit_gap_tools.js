@@ -151,7 +151,7 @@ function mdToCleanHtml(md) {
 export async function generateBfsgStatement({ url = 'https://eurocompliancestudio.com', company = 'Your Company GmbH', email = 'accessibility@example.com', lang = 'de' }, renderOwnHomepage) {
   const safeLang = ['en', 'de', 'fr', 'es'].includes(String(lang || '').toLowerCase()) ? String(lang).toLowerCase() : 'de';
   const scan = await auditEuSiteCompliance(url, renderOwnHomepage);
-  if (scan.error && !scan.blocked_ssrf) return { error: scan.error, partial: true };
+  if (scan.error && !scan.blocked_ssrf) return { error: scan.error, partial: true, http_status: scan.http_status };
   if (scan.blocked_ssrf) return { blocked_ssrf: true, error: scan.error || 'Private or forbidden target URL.' };
   const today = new Date().toISOString().slice(0, 10);
   const safeComp = String(company || 'Your Company').trim().slice(0, 120);

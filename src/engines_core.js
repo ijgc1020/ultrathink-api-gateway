@@ -24,6 +24,7 @@ const SHOPIFY_APPS = [
 const cleanDomain = (raw) => String(raw || '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
 
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
+const incompletePage = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated') === 'challenge';
 const invalidInput = message => Object.assign(new Error(message), { statusCode: 400 });
 function completeRecord(value) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
@@ -132,7 +133,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     if (page.blocked_ssrf) {
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
     }
-    if (page.status !== 200 || !hasText(page.text)) {
+    if (page.status !== 200 || incompletePage(page) || !hasText(page.text)) {
       const error = 'The storefront did not return a readable page.';
       return { url:String(raw), http_status:page.status || 0, error, seo_score:null, ai_geo_score:null, issues:[error] };
     }
@@ -158,8 +159,10 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
       ]);
       // Only a completed check can establish absence. A denial is different from a missing file.
       const observed = (res, file, valid) => {
-        if (res.status === 200) return valid(res);
-        if ([404, 410].includes(res.status)) return false;
+        if (!incompletePage(res)) {
+          if (res.status === 200) return valid(res);
+          if ([404, 410].includes(res.status)) return false;
+        }
         unavailable.push(file);
         return null;
       };
@@ -259,7 +262,7 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
     if (r.blocked_ssrf) {
       return { domain: dom, url: r.url, status: 'blocked_ssrf', blocked_ssrf: true, error: r.error, dns_resolves: false, emails: [], email_count: 0, linkedin: '', twitter_x: '', tech_stack: [] };
     }
-    if (r.status !== 200 || !hasText(r.text) || /\bjson\b/i.test(r.headers?.get('content-type') || '')) {
+    if (r.status !== 200 || incompletePage(r) || !hasText(r.text) || /\bjson\b/i.test(r.headers?.get('content-type') || '')) {
       // Do not extract contact details or technology signatures from an upstream error page.
       return {
         domain: dom, url: r.url, status: r.status === 200 ? 'unreadable' : 'http_' + r.status,
@@ -319,7 +322,7 @@ export async function engineAppStore({ appIds = ['1232780281'], countries = ['us
   }
   const batches = await mapConcurrent(pairs, 4, async ([id, cc]) => {
     const r = await fetchText('https://apps.apple.com/' + cc + '/app/id' + id + '?see-all=reviews', { maxBytes: 1_500_000, cfCacheTtl: 300 });
-    if (r.status !== 200) throw new FeedUnavailable('APP_STORE', r.status);
+    if (r.status !== 200 || incompletePage(r)) throw new FeedUnavailable('APP_STORE', r.status);
     return appReviewRows(r.text, id, cc);
   });
   return batches.flat();
@@ -375,7 +378,7 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
   const batches = await mapConcurrent(toStringArray(stores, ['colourpop.com']).slice(0, 3), 3, async (raw) => {
     const dom = cleanDomain(raw);
     const [prod, home] = await Promise.all([
-      safeFetchJson(`https://${dom}/products.json?limit=${safeLimit}`, { maxBytes: 1_000_000 }),
+      safeFetchJson(`https://${dom}/products.json?limit=${safeLimit}`, { maxBytes: 1_000_000, requireFull200: true }),
       safeFetchText(`https://${dom}`, { maxBytes: 512_000 }),
     ]);
     if (prod.blocked_ssrf || home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error }];
@@ -384,7 +387,7 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
           (!Array.isArray(p.variants) || p.variants.some(v => !v || typeof v !== 'object' || Array.isArray(v)))))) {
       return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable. For your own store, open the Shopify app or use a product export.' }];
     }
-    const apps = home.status === 200 && hasText(home.text)
+    const apps = home.status === 200 && !incompletePage(home) && hasText(home.text)
       ? SHOPIFY_APPS.filter(([, re]) => re.test(home.text)).map(([name]) => name) : null;
     return (prod.data?.products || []).slice(0, safeLimit).map((p) => {
       const variants = Array.isArray(p.variants) ? p.variants.filter(Boolean) : [];

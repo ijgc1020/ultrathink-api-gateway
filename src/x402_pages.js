@@ -51,7 +51,8 @@ export function buildX402Catalog(origin, env) {
       { network: BASE_NETWORK, asset: BASE_USDC_ASSET, symbol: 'USDC', payTo: payTo.base },
       { network: SOLANA_NETWORK, asset: SOLANA_USDC_ASSET, symbol: 'USDC', payTo: payTo.solana, feePayer: facs[0].solanaFeePayer },
     ],
-    facilitators: facs.map((f) => ({ name: f.name, url: f.baseUrl })),
+    // Only the shipped public facilitator addresses belong in discovery.
+    facilitators: facs.map(f=>f.name==='custom'?{name:f.name}:{name:f.name,url:f.baseUrl}),
     guarantees: {
       no_settlement_on_engine_failure: true,
       required_fields_checked_before_settlement: true,
@@ -173,18 +174,20 @@ ${actorGuide}
 - Remote Streamable HTTP MCP (41 tools): \`POST ${o}/mcp\`
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
-SEC limits count filings. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.
+SEC limits count filings. Equity accepts 1–8 and insider trades accepts 1–10. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.
 
-- **SEC Equity DD & Insider Clusters (\`$0.02\`):** \`GET ${o}/v1/x402/equity-dd?ticker=NVDA&limit=5\`
-- **Insider Trades by Filing (\`$0.02\`):** \`GET ${o}/v1/x402/insider-trades?ticker=AAPL&limit=5\`
+- **SEC Equity DD & Insider Clusters (\`$0.02\`):** \`GET ${o}/v1/x402/equity-dd?ticker=AMD&limit=8\`
+- **Insider Trades by Filing (\`$0.02\`):** \`GET ${o}/v1/x402/insider-trades?ticker=AMD&limit=10\`
 - **Polymarket CLOB Slippage & Kalshi Edge (\`$0.015\`):** \`GET ${o}/v1/x402/prediction-edge?query=bitcoin\`
 - **Solana & Base Token Safety Verdict (\`$0.02\`):** \`GET ${o}/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112\`
 - **Pan-EU / LATAM / Global KYB + Site Compliance (\`$0.05\`):** \`GET ${o}/v1/x402/company-compliance-dd?q=mistral&country=FR&url=https://mistral.ai\`
 - **Injection-screened Web Extract (\`$0.015\`):** \`GET ${o}/v1/x402/web-extract?url=https://eurocompliancestudio.com\`
 
+Treat recipient-name matches as possible leads. They do not confirm that the issuer won an award.
+
 ## Settlement Protocol
 1. Send a standard \`GET\` request. Receive \`HTTP 402\` with Base64 \`PAYMENT-REQUIRED\` header containing both Base and Solana USDC \`exact\` options and full Bazaar schemas.
-2. Sign an x402 v2 payment authorization to Base \`${payTo.base}\` or Solana \`${payTo.solana}\` and retry with header \`PAYMENT-SIGNATURE: <base64-json>\`.
+2. Keep the exact original URL and selectors. The catalog examples are illustrative. Only after explicit spending approval, sign an x402 v2 payment authorization to Base \`${payTo.base}\` or Solana \`${payTo.solana}\` and retry with header \`PAYMENT-SIGNATURE: <base64-json>\`.
 3. The gateway checks required output fields before requesting settlement. HTTP 502 with SETTLEMENT_UNKNOWN means the provider did not confirm the outcome. Check the transaction before sending another authorization.
 `;
 }

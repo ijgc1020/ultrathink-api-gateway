@@ -14,11 +14,23 @@ export const wooProducts = {
   }},
 };
 
-export function wooProfile(origin) {
+export const indexPath = '/ultrathink/v1';
+const indexSchema = 'https://eurocompliancestudio.com/schemas/woocommerce-index.json';
+const indexSpec = 'https://eurocompliancestudio.com/woocommerce-ucp-generator#catalog-index';
+const {id,name,permalink} = wooProducts.items.properties;
+export const wooIndex = {
+  $schema:wooProducts.$schema, $id:indexSchema, type:'array', maxItems:50,
+  title:'Ultrathink public product index',
+  description:'GET /products returns up to 50 links visible to visitors. No pagination or prices.',
+  items:{...wooProducts.items,properties:{id,name,permalink},additionalProperties:false},
+};
+
+export function wooProfile(origin, plugin=false) {
+  const reference = plugin ? indexSpec : spec;
   return {ucp:{
     version, payment_handlers:{},
-    services:{[service]:[{version,spec,transport:'rest',endpoint:origin+'/wp-json/wc/store/v1'}]},
-    capabilities:{[service+'.catalog']:[{version,spec,schema}]},
+    services:{[service]:[{version,spec:reference,transport:'rest',endpoint:origin+(plugin ? indexPath : '/wp-json/wc/store/v1')}]},
+    capabilities:{[service+'.catalog']:[{version,spec:reference,schema:plugin ? indexSchema : schema}]},
   },keys:[]};
 }
 
@@ -30,7 +42,7 @@ const contract = (slug,title,tool,properties,requirement) => ({
 });
 const input = {type:'string',minLength:1};
 export const publicSchemas = new Map([
-  wooProducts,
+  wooProducts,wooIndex,
   contract('einvoice-validate','Invoice XML review','validate_einvoice_xml',{xml:input},{required:['xml']}),
   contract('eudr-repair','EUDR geometry repair','repair_eudr_geojson',{input,geojson:{type:'object'}},
     {oneOf:[{required:['input']},{required:['geojson']}]}),

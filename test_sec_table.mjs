@@ -79,6 +79,6 @@ test('Pre-parser cache keys cannot serve an old paid SEC report',()=>{
   for (const name of ['equity-dd','insider-trades','prediction-edge']) {
     const spec=X402_ROUTE_MAP.get('/v1/x402/'+name);
     const key=JSON.parse(decisionKey(spec,{}));
-    assert.equal(key[0],name==='prediction-edge'?'paid':'paid-sec-440');
+    assert.equal(key[0],name==='prediction-edge'?'paid':'paid-sec-452');
   }
 });

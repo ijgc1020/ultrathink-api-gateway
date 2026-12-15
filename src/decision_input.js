@@ -1,4 +1,6 @@
-import { normalizeVat, KybInvalidInput } from './engines_global.js';
+import { assertSafePublicHttpUrl } from './utils.js';
+import { tokenTarget } from './engines_agent_desk.js';
+import { normalizeVat, KybInvalidInput, registryTarget } from './engines_global.js';
 
 // One canonical request for access checks, execution and cache identity.
 // Never combine duplicate selectors, even if one name is a legacy alias.
@@ -42,10 +44,14 @@ export function decisionInput(spec, input, mode) {
   }
   // Bare GET is a public price challenge. An execution must identify a target.
   if (mode === 'quote' && !Object.keys(args).length) return {args};
+  if (args.url) {
+    try { assertSafePublicHttpUrl(args.url); }
+    catch { return invalid('Target URL must be a public HTTP or HTTPS site.'); }
+  }
   if (spec.inputSchema.ticker) {
     if (demo || mcp) args.ticker ||= 'NVDA';
     if (!args.ticker) return invalid('Specify ticker or CIK in ticker for SEC requests.');
-    if (!/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(args.ticker) || args.ticker.length > 20 || /^\d{11,}$/.test(args.ticker)) {
+    if (!/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(args.ticker) || args.ticker.length > 20 || /^0+$|^\d{11,}$/.test(args.ticker)) {
       return invalid('Provide a US ticker or CIK.');
     }
     args.limit ??= spec.inputSchema.limit.default;
@@ -55,6 +61,8 @@ export function decisionInput(spec, input, mode) {
   } else if (tool === 'token-verdict') {
     if (demo && !args.chain) args.address ||= 'So11111111111111111111111111111111111111112';
     if (!args.address) return invalid('Provide a token address.');
+    const {error} = tokenTarget(args.chain,args.address);
+    if (error) return invalid(error);
   } else if (tool === 'web-extract') {
     if (demo) args.url ||= 'https://eurocompliancestudio.com';
     if (!args.url) return invalid('Provide a public URL.');
@@ -63,24 +71,24 @@ export function decisionInput(spec, input, mode) {
     if (args.vat_country && !args.vat_number) return invalid('Provide vat_number with vat_country.');
     if (demo && !args.url && !args.vat_number) args.q ||= 'mistral';
     if (!args.q && !args.url && !args.vat_number) return invalid('Provide a company name, public website or VAT number.');
-    if (args.vat_number) {
+    if (!args.vat_number) args.country ||= 'FR';
+    if (!args.vat_number && !spec.inputSchema.country.enum.includes(args.country)) return invalid('Use a supported registry country or GLOBAL.');
+    try {
+      if (args.q && !args.vat_number) registryTarget(args.country,args.q);
       // A missing issuer is not the same as a French VAT number. Validate the
       // input before returning an unsigned challenge or consulting a cache.
-      try {
-        normalizeVat({country:args.country,vatCountry:args.vat_country,vatNumber:args.vat_number});
-      } catch (err) {
-        if (err instanceof KybInvalidInput) return invalid(err.message);
-        throw err;
-      }
-    } else args.country ||= 'FR';
-    if (!args.vat_number && !spec.inputSchema.country.enum.includes(args.country)) return invalid('Use a supported registry country or GLOBAL.');
+      if (args.vat_number) normalizeVat({country:args.country,vatCountry:args.vat_country,vatNumber:args.vat_number});
+    } catch (err) {
+      if (err instanceof KybInvalidInput) return invalid(err.message);
+      throw err;
+    }
   }
   return {args};
 }
 
 export function decisionKey(spec,args) {
   if (args.vat_number || (args.url && /[?#@]/.test(args.url))) return '';
-  return JSON.stringify([spec.inputSchema.ticker ? 'paid-sec-440' : spec.path.endsWith('/company-compliance-dd') ? 'paid-site-451' : 'paid',spec.path,Object.keys(args).sort().map(k => [k,args[k]])]);
+  return JSON.stringify([spec.inputSchema.ticker ? 'paid-sec-452' : spec.path.endsWith('/company-compliance-dd') ? 'paid-site-452' : 'paid',spec.path,Object.keys(args).sort().map(k => [k,args[k]])]);
 }
 
 // Preserve the route and field names without reflecting VAT IDs or private URLs.
