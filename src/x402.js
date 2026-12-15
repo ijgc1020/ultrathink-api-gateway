@@ -57,6 +57,27 @@ function sampleBook(token_id, best_bid, best_ask, total_bid_depth_usd, total_ask
     buy_slippage:curve(best_ask),sell_slippage:curve(best_bid)};
 }
 
+// Illustrative catalog examples. Use one actual filing per issuer to keep
+// the per-filing totals, transaction fields and EDGAR links reproducible.
+function filingExample(row) {
+  const sold=row.transaction_code==='S';
+  const sales=sold ? row.transaction_value_usd : 0;
+  return {
+    example_notice:'Illustration only. The linked filing is historical. The score and receipt are placeholders.',
+    cluster_summary:{
+      filing_limit:1, filings_parsed:1, filings_unavailable:0, filings_with_amendments:0,
+      transactions_parsed:1, transactions_returned:1,
+      totals_scope:'All parsed filings before transaction filtering.',
+      scope:'Non-derivative P/S codes include open market and private transactions.',
+      open_market_buy_count:0, open_market_sell_count:Number(sold),
+      open_market_buy_usd:0, open_market_sell_usd:sales, net_insider_usd:sales ? -sales : 0,
+      insider_buy_sell_ratio:sold ? 0 : null, unique_buyers:0, unique_sellers:Number(sold),
+      cluster_buy_signal:false, noise_transactions_filtered:Number(!sold), derivative_transactions_count:0,
+    },
+    insider_trades:[row],
+  };
+}
+
 export const X402_ENDPOINTS = [
   {
     path: '/v1/x402/equity-dd',
@@ -67,7 +88,7 @@ export const X402_ENDPOINTS = [
     title: 'SEC Equity Due-Diligence & Insider Cluster Bundle',
     description: 'Review SEC filings, insider transactions, annual company facts and federal awards. Check the reporting dates and source flags.',
     tags: ['finance', 'sec', 'edgar', 'insider-trades', 'due-diligence', 'stocks'],
-    inputExample: { ticker: 'NVDA', limit: 5 },
+    inputExample: { ticker: 'NVDA', limit: 1 },
     inputSchema: {
       ticker: { type: 'string', description: 'US ticker symbol (e.g. NVDA, AAPL, AAPL-USD) or 10-digit SEC CIK.' },
       limit: { type: 'integer', minimum: 1, maximum: 8, default: 5, description: 'Maximum recent SEC ownership filings (1-8). One filing can contain multiple transactions.' },
@@ -80,9 +101,21 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 68,
       company: { ticker: 'NVDA', cik: '0001045810', name: 'NVIDIA CORP', sic: '3674', sic_description: 'Semiconductors & Related Devices', exchanges: ['Nasdaq'] },
-      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
-      cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 3, open_market_buy_usd: 0, open_market_sell_usd: 12500000, net_insider_usd: -12500000, unique_buyers: 0, unique_sellers: 2, cluster_buy_signal: false, noise_transactions_filtered: 4 },
-      insider_trades: [{ ticker: 'NVDA', name: 'Example Officer', title: 'CFO', transaction_type: 'Open market or private sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 140.5, transaction_value_usd: 1405000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/1045810/000104581026000001/index.htm' }],
+      fundamentals:{
+        status:"ok", period_end:"2026-01-25",
+        revenue_latest_usd:215938000000, operating_margin_pct:60.38,
+      },
+      ...filingExample({
+        ticker:"NVDA", name:"GAWEL SCOTT",
+        title:"Principal Accounting Officer", reporting_owner_names:["GAWEL SCOTT"],
+        form_type:"4", filing_row:1,
+        security_title:"Common Stock", table:"non_derivative",
+        transaction_type:"Tax withholding share surrender", transaction_code:"F",
+        acquired_disposed:"D", transaction_shares:2933,
+        transaction_price_per_share:129.86, transaction_value_usd:380879.38,
+        shares_owned_after:128018, transaction_date:"2026-12-09",
+        filing_date:"2026-12-11", filing_url:"https://www.sec.gov/Archives/edgar/data/1045810/000124382126000011/0001243821-26-000011-index.htm",
+      }),
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
@@ -106,7 +139,7 @@ export const X402_ENDPOINTS = [
     title: 'SEC Insider Trades by Filing + Cluster & 8-K Risk Signal',
     description: 'Inspect up to 10 recent SEC ownership filings with transaction and cluster details. The limit counts filings. No date, name or cursor filters.',
     tags: ['insider-trades', 'insider-trading', 'sec', 'stock', 'form-4'],
-    inputExample: { ticker: 'AAPL', limit: 5 },
+    inputExample: { ticker: 'AAPL', limit: 1 },
     inputSchema: {
       ticker: { type: 'string', description: 'US ticker symbol (e.g. AAPL, NVDA, AAPL-USD) or CIK.' },
       limit: { type: 'integer', minimum: 1, maximum: 10, default: 5, description: 'Maximum recent SEC ownership filings (1-10). One filing can contain multiple transactions.' },
@@ -119,9 +152,21 @@ export const X402_ENDPOINTS = [
       verdict: 'WATCH',
       signal_score: 55,
       company: { ticker: 'AAPL', cik: '0000320193', name: 'Apple Inc.', sic: '3571', sic_description: 'Electronic Computers', exchanges: ['Nasdaq'] },
-      fundamentals: { status: 'ok', period_end: '2025-12-31', revenue_latest_usd: 1000000, operating_margin_pct: 10 },
-      cluster_summary: { filings_parsed: 5, open_market_buy_count: 0, open_market_sell_count: 2, open_market_buy_usd: 0, open_market_sell_usd: 5000000, net_insider_usd: -5000000, unique_buyers: 0, unique_sellers: 1, cluster_buy_signal: false, noise_transactions_filtered: 3 },
-      insider_trades: [{ ticker: 'AAPL', name: 'Example Officer', title: 'CEO', transaction_type: 'Open market or private sale', transaction_code: 'S', transaction_shares: 10000, transaction_price_per_share: 250.0, transaction_value_usd: 2500000, transaction_date: '2026-12-01', filing_date: '2026-12-03', filing_url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/index.htm' }],
+      fundamentals:{
+        status:"ok", period_end:"2026-09-26",
+        revenue_latest_usd:478834000000, operating_margin_pct:33.01,
+      },
+      ...filingExample({
+        ticker:"AAPL", name:"Newstead Jennifer",
+        title:"SVP, GC and Government Affairs", reporting_owner_names:["Newstead Jennifer"],
+        form_type:"4", filing_row:1,
+        security_title:"Common Stock", table:"non_derivative",
+        transaction_type:"Open market or private sale", transaction_code:"S",
+        acquired_disposed:"D", transaction_shares:2398,
+        transaction_price_per_share:350.37, transaction_value_usd:840187.26,
+        shares_owned_after:18006, transaction_date:"2026-12-08",
+        filing_date:"2026-12-10", filing_url:"https://www.sec.gov/Archives/edgar/data/320193/000114036126047716/0001140361-26-047716-index.htm",
+      }),
       recent_8k_events: [],
       item_402_restatement_risk: false,
       activist_13d_13g: [],
@@ -419,7 +464,7 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
 export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}) {
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
-  const message = JSON.stringify(errorMessage).length > 200 ? 'Payment Required' : errorMessage;
+  const message = new TextEncoder().encode(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
   const challenge = buildPaymentRequiredObject(spec, origin, env, message);
   if (spec.id === 'x402PredictionEdge') {
     // One illustrative size per side here. Preserve all five in the catalog.
@@ -429,6 +474,22 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
       ...book, buy_slippage: book.buy_slippage.slice(0, 1), sell_slippage: book.sell_slippage.slice(0, 1),
     });
     output.example = { ...output.example, orderbooks: { yes: compact(yes), no: compact(no) } };
+  }
+  if (spec.id === 'x402EquityDd' || spec.id === 'x402InsiderTradesDropIn') {
+    // Include an auditable transaction and its matching summary. The catalog
+    // carries the complete row and all additional coverage fields.
+    const output = challenge.extensions.bazaar.info.output;
+    const {company,cluster_summary:s,insider_trades:[r]} = output.example;
+    output.example = {
+      ...output.example,
+      example_notice:'Illustration. Score and receipt are placeholders.',
+      company:{ticker:company.ticker,cik:company.cik,name:company.name},
+      cluster_summary:{filings_parsed:s.filings_parsed,transactions_returned:s.transactions_returned,
+        open_market_buy_usd:s.open_market_buy_usd,open_market_sell_usd:s.open_market_sell_usd,net_insider_usd:s.net_insider_usd},
+      insider_trades:[{ticker:r.ticker,transaction_code:r.transaction_code,
+        transaction_shares:r.transaction_shares,transaction_price_per_share:r.transaction_price_per_share,
+        transaction_value_usd:r.transaction_value_usd,filing_row:r.filing_row,filing_url:r.filing_url}],
+    };
   }
   const encoded = toBase64Utf8(JSON.stringify(challenge));
   const body = Object.keys(extra).length ? { ...challenge, ...extra } : challenge;

@@ -15,9 +15,10 @@ function decoded(text) {
   });
 }
 
-function parseXml(xml) {
+export function parseXml(xml, attributes = false) {
   if (typeof xml !== 'string' || /[\0-\x08\x0B\x0C\x0E-\x1F\uFFFD]/.test(xml)) invalid();
   const root = { name:'', children:[], text:'' };
+  if (attributes) root.attrs = Object.create(null);
   const stack = [root];
   const tag = /<(\/?)([A-Za-z_][\w.-]*)/y;
   const attr = /\s+([:\w.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
@@ -49,15 +50,14 @@ function parseXml(xml) {
     if (!match) invalid();
     const [,closing,name] = match;
     i = tag.lastIndex;
+    const attrs = closing ? null : Object.create(null);
     if (!closing) {
-      const keys = new Set();
       for (;;) {
         attr.lastIndex = i;
         const pair = attr.exec(xml);
         if (!pair) break;
-        if (keys.has(pair[1])) invalid();
-        keys.add(pair[1]);
-        decoded(pair[2] ?? pair[3]);
+        if (Object.hasOwn(attrs, pair[1])) invalid();
+        attrs[pair[1]] = decoded(pair[2] ?? pair[3]);
         i = attr.lastIndex;
       }
     }
@@ -71,6 +71,7 @@ function parseXml(xml) {
     } else {
       if (stack.length > 64) invalid();
       const node = { name, children:[], text:'' };
+      if (attributes) node.attrs = attrs;
       parent.children.push(node);
       if (!empty) stack.push(node);
     }
@@ -187,7 +188,9 @@ function ownerDetails(doc) {
   return { names, title };
 }
 
-export function ownershipFiling(xml, cik, form) {
+// For a full submission the SGML header supplies a second, independent list
+// of reporting parties. A bare ownership XML read has no such header.
+export function ownershipFiling(xml, cik, form, ownerCiks) {
   const root = parseXml(xml);
   const doc = child(root, 'ownershipDocument');
   if (!doc || root.children.length !== 1 || doc.text.trim()) invalid();
@@ -195,16 +198,32 @@ export function ownershipFiling(xml, cik, form) {
   const ticker = text(grouped(doc, 'issuer', 'issuerTradingSymbol'));
   if (!issuer || !/^\d{1,10}$/.test(issuer) || issuer.padStart(10, '0') !== cik ||
       !ticker || text(child(doc, 'documentType'))?.toUpperCase() !== form) invalid();
-  return { ticker:ticker.toUpperCase(), ...ownerDetails(doc), rows:tradeRows(doc, true) };
+  const result = { ticker:ticker.toUpperCase(), ...ownerDetails(doc), rows:tradeRows(doc, true) };
+  if (ownerCiks) {
+    const issuerName = text(grouped(doc, 'issuer', 'issuerName'));
+    const ids = children(doc, 'reportingOwner').map(owner => {
+      const id = text(grouped(owner, 'reportingOwnerId', 'rptOwnerCik'));
+      if (!id || !/^\d{1,10}$/.test(id) || !Number(id)) invalid();
+      return id.padStart(10, '0');
+    });
+    if (!issuerName || !ids.length || new Set(ids).size !== ids.length ||
+        ids.sort().join(',') !== [...ownerCiks].sort().join(',')) invalid();
+    result.issuerName = issuerName;
+  }
+  return result;
 }
 
 export function transactionTotals(xml) {
   const root = parseXml(xml);
   const doc = child(root, 'ownershipDocument');
   if (doc && root.children.length !== 1) invalid();
+  return purchaseTotals(tradeRows(doc || root, false));
+}
+
+export function purchaseTotals(rows) {
   let shares=0n, amount=0n, dated=true;
   const dates = new Set();
-  for (const trade of tradeRows(doc || root, false)) {
+  for (const trade of rows) {
     if (trade.table !== 'non_derivative' || trade.code !== 'P') continue;
     shares += trade.quantity;
     amount += trade.amount;
@@ -214,7 +233,9 @@ export function transactionTotals(xml) {
   if (!shares) return null;
   if (shares > BigInt(Number.MAX_SAFE_INTEGER)*SCALE) invalid();
   const divisor = shares*SCALE;
+  const priceCents = (amount*100n+divisor/2n)/divisor;
+  if (priceCents > BigInt(Number.MAX_SAFE_INTEGER)) invalid();
   return { transaction_date:dated && dates.size===1 ? [...dates][0] : '', transaction_dates:[...dates].sort(),
     transaction_code:'P', shares_bought:units(shares), total_usd:dollars(amount),
-    price_per_share_usd:Number((amount*100n+divisor/2n)/divisor)/100 };
+    price_per_share_usd:Number(priceCents)/100 };
 }

@@ -187,7 +187,7 @@ export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
 export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
   new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...extraHeaders } });
 
-async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null) {
+async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null, decode = null) {
   if (!body || typeof body.getReader !== 'function') return '';
   const reader = body.getReader(), chunks = [];
   let total = 0;
@@ -216,11 +216,11 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
   const merged = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
-  return DEC.decode(merged);
+  return decode ? decode(merged) : DEC.decode(merged);
 }
 
 /** Stream-read an incoming HTTP request body with exact UTF-8 byte ceiling (blocks chunked OOM). */
-export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false) {
+export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false, decode = null) {
   const cl = Number(request.headers.get('content-length') || 0);
   if (Number.isFinite(cl) && cl > maxBytes) return null;
   // Encoded wire lengths are not comparable with a decompressed stream.
@@ -230,10 +230,10 @@ export async function readBoundedText(request, maxBytes = 1_048_576, checkLength
     const size = ENC.encode(txt).byteLength;
     return size > maxBytes || (expected !== null && size !== expected) ? null : txt;
   }
-  return readStream(request.body, maxBytes, true, expected);
+  return readStream(request.body, maxBytes, true, expected, null, decode);
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false } = {}) {
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(250, timeoutMs));
   try {
@@ -250,7 +250,7 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
     const prefix = {};
-    const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200)
+    const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200, decode)
       : resp.body ? await readStream(resp.body, maxBytes, false, null, prefix) : await resp.text();
     if (text === null) {
       resp.body?.cancel?.().catch(() => {});

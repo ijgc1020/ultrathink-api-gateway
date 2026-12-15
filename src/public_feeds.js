@@ -1,5 +1,6 @@
+import { validWindowHit } from './sec_window.js';
 import { runEdgeCached } from './edge_cache.js';
-import { engineGoogleNews, enginePodcasts, FeedUnavailable, engineSecForm4, engineSubstack, filingThreshold } from './engines_core.js';
+import { engineGoogleNews, enginePodcasts, FeedUnavailable, scanPurchases, engineSubstack, filingThreshold } from './engines_core.js';
 import { clampInt, parseCsv } from './utils.js';
 
 // Only content selected entirely by the public feed coordinates is eligible.
@@ -32,10 +33,37 @@ export function readNewsletter(args, options) {
   return publicRead(['newsletter',site,limit],options,()=>engineSubstack({publications:[site],limit}));
 }
 
-export async function readFilings(args, options) {
-  const limit = clampInt(args.limit,20,1,40);
-  const minUsd = filingThreshold(args.minUsd);
-  return publicRead(['form4',limit,minUsd], options, ()=>engineSecForm4({limit,minUsd}));
+export async function readFilings(input,options) {
+  const rest=input instanceof URLSearchParams;
+  const bad=()=>{ throw Object.assign(new Error('Use filings (1–40) and min_usd in REST, or numeric limit and minUsd in MCP. Supply each once.'),{statusCode:400}); };
+  const fields=rest ? ['filings','min_usd'] : ['limit','minUsd'];
+  const seen=new Set();
+  for (const key of rest ? input.keys() : Object.keys(input)) {
+    if (!fields.includes(key) || seen.has(key)) bad();
+    seen.add(key);
+  }
+  const rawLimit=rest ? input.get('filings') ?? '20' : input.limit;
+  const threshold=rest ? input.get('min_usd') ?? '10000' : input.minUsd;
+  if (rest ? !/^[1-9]\d?$/.test(rawLimit) :
+      (rawLimit!==undefined && !Number.isInteger(rawLimit)) ||
+      (threshold!==undefined && typeof threshold!=='number')) bad();
+  const limit=Number(rawLimit ?? 20);
+  if (limit<1 || limit>40) bad();
+  const minUsd=filingThreshold(threshold);
+  const ttl=options?.anonymous ? Math.min(180, Number(options.cacheSeconds)||0) : 0;
+  // The scan is independent of the dollar threshold. Filter the complete
+  // validated observation per caller, never a previously filtered response.
+  const {data,cacheStatus}=await runEdgeCached(JSON.stringify(['sec-scan-v2',ttl,limit]),ttl,async()=>{
+    const signal={stopped:false};
+    try { return await scanPurchases(limit,signal); }
+    finally { signal.stopped=true; }
+  },options?.ctx,hit=>validWindowHit(hit,limit));
+  const rows=data.rows.filter(row=>row.total_usd>=minUsd);
+  rows.scan={...data.scan,min_usd:minUsd,below_threshold:data.rows.length-rows.length};
+  if (ttl>0 && !data.partial && rows.length) {
+    rows.feed={cache_status:cacheStatus,fetched_at:data.scan.checked_at,max_age_seconds:ttl};
+  }
+  return rows;
 }
 
 // Only these single public examples cross REST/MCP. Inspect raw parameters

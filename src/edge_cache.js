@@ -102,7 +102,7 @@ export function isCacheablePayload(data) {
  * Execute computeFn with L1 isolate TTL LRU + L2 Cloudflare Edge Cache.
  * Only caches clean, non-degraded JSON objects (never __httpError, errors, or unavailable sub-sources).
  */
-export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
+export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acceptRegional = null) {
   const t0 = Date.now();
   const safeTtl = Math.max(0, Math.min(3600, Math.trunc(Number(ttlSec) || 0)));
   if (!cacheKey || safeTtl <= 0) {
@@ -128,8 +128,8 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
     const shared = await pending.promise;
     return { data: safeClone(shared.data), cacheStatus: 'COALESCED', computeMs: Date.now() - t0 };
   }
-  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, safeTtl, computeFn, ctx, t0);
-  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) };
+  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional);
+  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional) };
   IN_FLIGHT.set(hashedKey, task);
   try {
     return await task.promise;
@@ -138,7 +138,7 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null) {
   }
 }
 
-async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) {
+async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional) {
   const edgeCache = regionalCache();
   let cacheReq = null;
   if (edgeCache) {
@@ -149,7 +149,7 @@ async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0) {
         const expires = Number(hit.headers.get('x-ut-expires'));
         const parsed = await hit.json();
         const remaining = expires - Date.now();
-        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed)) {
+        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed))) {
           l1Set(hashedKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000));
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
         }

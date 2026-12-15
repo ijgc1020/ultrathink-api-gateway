@@ -1,4 +1,6 @@
 import { renderPage } from './ssr_kit.js';
+import { SEC_EXPORT_CMD, SEC_EXPORT_URL } from './x402_pages.js';
+import { escHtml } from './utils.js';
 
 const styles = `
 .connect{max-width:970px;margin:clamp(24px,6vw,68px) auto 48px}
@@ -22,14 +24,23 @@ const styles = `
 export function renderIntegrationsHtml(origin) {
   return renderPage({
     origin, canonical: `${origin}/integrations`,
-    title: 'Ultrathink Data for Chrome, Shopify, n8n and Apify',
-    desc: 'Audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find downloads, setup instructions, pricing and support for Ultrathink Data.',
+    title: 'Ultrathink Data for SEC research, Chrome, Shopify, n8n and Apify',
+    desc: 'Export SEC transactions, audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find setup instructions and support for Ultrathink Data.',
     extraCss: styles,
     bodyHtml: `<article class="connect">
       <div class="label">EuroCompliance Studio / Integrations</div>
       <h1>Where do you want to run a check?</h1>
-      <p class="lede">Review one page in Chrome, screen a Shopify catalog or schedule recurring checks with n8n and Apify.</p>
-      <nav aria-label="Integration guides"><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
+      <p class="lede">Review SEC transactions in a spreadsheet, check a storefront or schedule a recurring workflow.</p>
+      <nav aria-label="Integration guides"><a href="#sec">SEC filings</a><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
+      <section id="sec"><div class="label">Decision Desk</div><div>
+        <h2>Export SEC transactions with filing links</h2>
+        <p>Choose a ticker and select Preview to inspect up to five recent filings for free. When the sample contains transactions, select Download CSV. Each row links to its source. Review partial coverage and amendments before adding up trades.</p>
+        <p><a class="install" href="${SEC_EXPORT_URL}">Open the free SEC preview</a></p>
+        <details><summary>Convert a saved result offline</summary>
+          <p>Install <a href="https://github.com/ijgc1020/ultrathink-decision-desk">Decision Desk</a> 1.5 or later. Save the <a href="https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">NVDA JSON response</a> as <code>nvda.json</code> without reordering its fields.</p>
+          <p>In a shell with input redirection, run <code>${escHtml(SEC_EXPORT_CMD)}</code> and check the exit status before importing the file.</p>
+        </details>
+      </div></section>
       <section id="chrome"><div class="label">Chrome Web Store</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
         <p>Open a public page and click the extension to check headings, metadata and crawler access. Copy a report to share with an editor, export JSON for a workflow or draft an llms.txt file from the page’s links.</p>
@@ -45,9 +56,10 @@ export function renderIntegrationsHtml(origin) {
       <section id="n8n"><div class="label">Self-hosted n8n</div><div>
         <h2>Turn a one-off check into a workflow</h2>
         <p>Use 18 operations to compare stores, find procurement notices and check product recalls.</p>
-        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.1.1</code>. In the node picker, search for <strong>Ultrathink Data Intelligence</strong>. Save your direct gateway key in an n8n credential.</p>
+        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.2.0</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Use public inputs only.</p>
+        <p>For your own gateway or key, keep using <strong>Ultrathink Data Intelligence</strong> with an n8n credential.</p>
         <p><a class="install" href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data">View the node on npm</a></p>
-        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#try-a-store-comparison">Try a store comparison</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.1.1">Download archive and checksum</a>
+        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#first-run-without-a-key">Run the public benchmark</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.2.0">Download archive and checksum</a>
       </div></section>
       <section id="apify"><div class="label">Apify Store</div><div>
         <h2>Schedule a dataset delivery</h2>

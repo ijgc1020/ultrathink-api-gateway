@@ -72,7 +72,7 @@ test('MCP paid decision tools allow 5-asset free sandbox preview, gate all custo
 test('dual payment challenge headers fit Node clients and preserve full catalog examples', async () => {
   for (const spec of X402_ENDPOINTS) {
     const catalog = structuredClone(spec.outputExample);
-    for (const reason of [undefined, '\u62d2'.repeat(190), 'provider'.repeat(500)]) {
+    for (const reason of [undefined, '\u62d2'.repeat(190), 'provider'.repeat(500), 'x'.repeat(198)]) {
       const response = paymentRequiredResponse(spec, ORIGIN, OPEN_ENV, reason);
       const bytes = [...response.headers].reduce((n, [k, v]) => n + Buffer.byteLength(k + v) + 4, 2);
       assert.ok(bytes < 13500, spec.path + ' header bytes: ' + bytes);
@@ -82,6 +82,10 @@ test('dual payment challenge headers fit Node clients and preserve full catalog 
       assert.deepEqual(await response.json(), challenge);
       const example = challenge.extensions.bazaar.info.output.example;
       for (const key of spec.requiredOutputKeys) assert.ok(Object.hasOwn(example, key), key);
+      if (example.insider_trades) {
+        assert.equal(example.insider_trades[0].filing_url,catalog.insider_trades[0].filing_url);
+        assert.equal(example.cluster_summary.net_insider_usd,catalog.cluster_summary.net_insider_usd);
+      }
       if (spec.id === 'x402PredictionEdge') {
         for (const side of ['yes', 'no']) for (const key of ['buy_slippage', 'sell_slippage']) {
           assert.deepEqual(example.orderbooks[side][key], catalog.orderbooks[side][key].slice(0, 1));
@@ -165,7 +169,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.4.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.4.1');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -383,7 +387,7 @@ test('SSRF (incl. lvh.me/vcap.me) and strict parameter validation guards reject 
   }
 });
 
-test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', async () => {
+test('LIVE integration across the five non-token x402 endpoints', async () => {
   const proHdr = { 'x-api-key': 'qa-test-pro-key' };
 
   // 1. Equity DD (NVDA) + transaction_type underscore filter + SEC XBRL fundamentals
@@ -407,37 +411,6 @@ test('LIVE integration & value-fidelity audit across all 6 x402 endpoints', asyn
   assert(typeof pm.orderbooks.yes.orderbook_imbalance === 'number');
   assert(pm.orderbooks.yes.dynamic_taker_fee_bps <= 500);
   assert.equal(pm.kalshi_cross_venue.status, 'ok', 'Kalshi events fetch must succeed without hitting stream byte cap');
-
-  // 4. A live token must reflect its current evidence, including unavailable contract checks.
-  const wsol = await (await call('/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112', { headers: proHdr }, PRO_ENV)).json();
-  for (const k of X402_ENDPOINTS[3].requiredOutputKeys) assert(k in wsol, `Missing ${k}`);
-  assert.equal(wsol.chain, 'solana');
-  assert.equal(wsol.address, 'So11111111111111111111111111111111111111112');
-  assert(wsol.liquidity.pair_count > 0 && wsol.liquidity.total_liquidity_usd > 0);
-  assert(wsol.sources_checked.includes('dexscreener'));
-  if (wsol.partial) {
-    assert(wsol.warnings.some(w=>['INCOMPLETE_CONTRACT_CHECKS','INCOMPLETE_RUGCHECK'].includes(w)));
-    assert.equal(wsol.verdict, 'WARN');
-    assert(wsol.safety_score <= 55);
-    assert(wsol.risk_breakdown.contract_score === null || wsol.risk_breakdown.tax_score === null ||
-      (wsol.security.rugcheck_score===null && ['empty','unavailable'].includes(wsol.source_status.rugcheck.status)));
-    assert.notEqual(process.env.REQUIRE_LIVE_TOKEN,'1','Live contract evidence incomplete');
-  } else {
-    assert.equal(wsol.verdict,'CLEAR');
-    assert.deepEqual(wsol.warnings,[]);
-    assert(wsol.sources_checked.includes('goplus_security'));
-    assert.equal(typeof wsol.risk_breakdown.contract_score, 'number');
-  }
-
-  const solUsdc = await (await call('/v1/x402/token-verdict?chain=solana&address=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', { headers: proHdr }, PRO_ENV)).json();
-  assert.notEqual(solUsdc.verdict, 'AVOID', 'Regulated Solana USDC must not be AVOID');
-  assert(solUsdc.token.price_usd >= 0.95 && solUsdc.token.price_usd <= 1.05, `Solana USDC price out of range: ${solUsdc.token.price_usd}`);
-
-  const baseUsdc = await (await call('/v1/x402/token-verdict?chain=base&address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', { headers: proHdr }, PRO_ENV)).json();
-  assert(baseUsdc.token.price_usd >= 0.95 && baseUsdc.token.price_usd <= 1.05, `Base USDC price out of range: ${baseUsdc.token.price_usd}`);
-
-  const wrongChain = await call('/v1/x402/token-verdict?chain=base&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', { headers: proHdr }, PRO_ENV);
-  assert.equal(wrongChain.status, 400, 'Ethereum USDC queried on Base must fail closed with 400, never CLEAR 100');
 
   // 5. Company Compliance DD (exact SIREN BODACC + real DMARC/UCP/llms.txt fields)
   const cc = await (await call('/v1/x402/company-compliance-dd?q=mistral&country=FR&url=https://mistral.ai', { headers: proHdr }, PRO_ENV)).json();
@@ -709,4 +682,41 @@ test('SEC paid routes reject unsupported filters before a quote, execution, or a
     assert.equal((await call(path+'?cursor=old',{method:'POST'})).status,405);
     assert.equal((await call(path+'?cursor=old',{method:'OPTIONS'})).status,204);
   }
+});
+
+// This test calls three live contract providers. Keep it opt-in so ordinary
+// development runs respect a provider cooldown. The mock suite always runs.
+test('LIVE token provider audit', {skip:process.env.REQUIRE_LIVE_TOKEN!=='1' &&
+  process.env.RUN_LIVE_TOKEN!=='1' && 'Set RUN_LIVE_TOKEN=1 after checking provider limits.'},async()=>{
+  const proHdr = { 'x-api-key': 'qa-test-pro-key' };
+  // 4. A live token must reflect its current evidence, including unavailable contract checks.
+  const wsol = await (await call('/v1/x402/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112', { headers: proHdr }, PRO_ENV)).json();
+  for (const k of X402_ENDPOINTS[3].requiredOutputKeys) assert(k in wsol, `Missing ${k}`);
+  assert.equal(wsol.chain, 'solana');
+  assert.equal(wsol.address, 'So11111111111111111111111111111111111111112');
+  assert(wsol.liquidity.pair_count > 0 && wsol.liquidity.total_liquidity_usd > 0);
+  assert(wsol.sources_checked.includes('dexscreener'));
+  if (wsol.partial) {
+    assert(wsol.warnings.some(w=>['INCOMPLETE_CONTRACT_CHECKS','INCOMPLETE_RUGCHECK'].includes(w)));
+    assert.equal(wsol.verdict, 'WARN');
+    assert(wsol.safety_score <= 55);
+    assert(wsol.risk_breakdown.contract_score === null || wsol.risk_breakdown.tax_score === null ||
+      (wsol.security.rugcheck_score===null && ['empty','unavailable'].includes(wsol.source_status.rugcheck.status)));
+    assert.notEqual(process.env.REQUIRE_LIVE_TOKEN,'1','Live contract evidence incomplete');
+  } else {
+    assert.equal(wsol.verdict,'CLEAR');
+    assert.deepEqual(wsol.warnings,[]);
+    assert(wsol.sources_checked.includes('goplus_security'));
+    assert.equal(typeof wsol.risk_breakdown.contract_score, 'number');
+  }
+
+  const solUsdc = await (await call('/v1/x402/token-verdict?chain=solana&address=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', { headers: proHdr }, PRO_ENV)).json();
+  assert.notEqual(solUsdc.verdict, 'AVOID', 'Regulated Solana USDC must not be AVOID');
+  assert(solUsdc.token.price_usd >= 0.95 && solUsdc.token.price_usd <= 1.05, `Solana USDC price out of range: ${solUsdc.token.price_usd}`);
+
+  const baseUsdc = await (await call('/v1/x402/token-verdict?chain=base&address=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', { headers: proHdr }, PRO_ENV)).json();
+  assert(baseUsdc.token.price_usd >= 0.95 && baseUsdc.token.price_usd <= 1.05, `Base USDC price out of range: ${baseUsdc.token.price_usd}`);
+
+  const wrongChain = await call('/v1/x402/token-verdict?chain=base&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', { headers: proHdr }, PRO_ENV);
+  assert.equal(wrongChain.status, 400, 'Ethereum USDC queried on Base must fail closed with 400, never CLEAR 100');
 });

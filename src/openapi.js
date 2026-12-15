@@ -31,8 +31,18 @@ const numeric = { type:'number' };
 const nullableNumber = { type:['number','null'] };
 const integer = { type:'integer' };
 const flag = { type:'boolean' };
+const count = { type:'integer', minimum:0 };
+const filingLimit = { type:'integer', minimum:1, maximum:40, default:20 };
+const purchaseMinimum = { type:'number', minimum:0, maximum:100000000, multipleOf:0.01, default:10000 };
+const ownerNames = { type:'array', items:text, description:'Names on this filing. A joint report can name more than one owner.' };
+const secLink = { type:'string', format:'uri', description:'SEC filing index for this transaction or filing total.' };
 const list = items => ({ type:'array', items });
 const record = (properties, required) => ({ type:'object', properties, ...(required ? {required} : {}) });
+const purchaseFields = {
+  purchase_transactions:{...integer,minimum:1}, transaction_code:{type:'string',const:'P'},
+  transaction_date:{...text,description:'A single shared date or an empty string. See transaction_dates for multiple dates.'},
+  transaction_dates:list({type:'string',format:'date'}),
+};
 const response = (description, name, headers) => ({
   description, content:{'application/json':{schema:ref(name)}}, ...(headers ? {headers} : {}),
 });
@@ -76,6 +86,32 @@ const schemas = {
     },['origin_country','origin_defaulted','estimate_available','estimate_status','estimate_scope','breakdown_usd'])),
   },['count','partial','data']),
   DecisionResult:record(receipt,['provider','engine','timestamp_utc','receipt_sha256']),
+  Form4Error:record({
+    provider:text,engine:text,error:text,code:text,upstream_status:{type:['integer','null']},
+  },['error','code']),
+  Form4Scan:record({
+    filings_requested:{...count,minimum:1,maximum:40},
+    filings_checked:{...count,maximum:40,description:'Distinct accessions inspected before purchase and amount filters.'},
+    atom_entries:{...count,maximum:100}, unique_filings:count, amendments_checked:count,
+    with_purchases:count, below_threshold:count,
+    min_usd:numeric, complete:{...flag,description:'False if the available feed did not cover the requested scan.'},
+    checked_at:{type:'string',format:'date-time'}, newest_entry_at:{type:'string',format:'date-time'},
+  },['filings_requested','filings_checked','atom_entries','unique_filings','amendments_checked',
+    'with_purchases','below_threshold','min_usd','complete','checked_at','newest_entry_at']),
+  Form4Purchases:record({
+    provider:text, engine:text, count, partial:flag, latency_ms:numeric, scan:ref('Form4Scan'),
+    data:list(record({
+      accession:text, form_type:{type:'string',enum:['4','4/A']}, ticker:text, issuer_name:text, issuer_cik:text,
+      insider_name:text, insider_role:text, reporting_owner_names:ownerNames, filing_url:secLink,
+      ...purchaseFields, security_count:{...integer,minimum:1}, security_title:{type:['string','null']},
+      mixed_security_classes:{...flag,description:'If true, use securities for shares and prices. Combining these across classes would be misleading.'},
+      shares_bought:nullableNumber, total_usd:{...numeric,description:'Total for all qualifying Code P purchases in this filing.'},
+      price_per_share_usd:{...nullableNumber,description:'Share-weighted price in USD for one security class. Null when there are multiple classes.'},
+      securities:list(record({
+        ...purchaseFields, security_title:text, shares_bought:numeric, total_usd:numeric, price_per_share_usd:numeric,
+      })),
+    })),
+  },['count','data','scan']),
   SecResult:record({
     ...receipt, verdict:{type:'string',description:'Research label. Review risk flags and source coverage independently.'},
     signal_score:integer, risk_flags:list(text), bull_flags:list(text), sources_checked:list(text),
@@ -86,16 +122,25 @@ const schemas = {
       revenue_latest_usd:nullableNumber, operating_margin_pct:nullableNumber,
     }),
     cluster_summary:record({
-      filings_parsed:integer, filings_unavailable:integer, scope:text,
+      filings_parsed:count, filings_unavailable:count, scope:text, filing_limit:{...integer,minimum:1,maximum:10},
+      filings_with_amendments:{...count,description:'Amended filings in this sample. Check for repeated transactions.'},
+      transactions_parsed:{...count,description:'Transaction rows before filters.'},
+      transactions_returned:{...count,description:'Rows returned in insider_trades after filters.'},
+      totals_scope:text, noise_transactions_filtered:count, derivative_transactions_count:count,
       open_market_buy_count:integer, open_market_sell_count:integer,
       open_market_buy_usd:numeric, open_market_sell_usd:numeric, net_insider_usd:numeric,
       unique_buyers:integer, unique_sellers:integer, cluster_buy_signal:flag, insider_buy_sell_ratio:nullableNumber,
     }),
     insider_trades:list(record({
-      ticker:text, name:text, title:text, table:text, transaction_code:text, transaction_type:text,
-      transaction_date:{type:['string','null']}, transaction_shares:numeric,
-      transaction_price_per_share:nullableNumber, transaction_value_usd:nullableNumber,
-      shares_owned_after:nullableNumber, filing_url:text, filing_date:text,
+      ticker:{...text,description:'Symbol reported in the filing. Can differ from company.ticker for multiple share classes.'},
+      name:text, title:text, reporting_owner_names:ownerNames, form_type:{type:'string',enum:['4','4/A','5','5/A']},
+      filing_row:{...integer,minimum:1,description:'One-based position in the filing before filtering.'},
+      table:{type:'string',enum:['non_derivative','derivative']}, security_title:{type:['string','null']},
+      transaction_code:text, transaction_type:text, acquired_disposed:{type:['string','null'],enum:['A','D',null]},
+      transaction_date:{type:['string','null'],format:'date'}, transaction_shares:numeric,
+      transaction_price_per_share:{...nullableNumber,description:'Null means unknown. A reported zero stays zero.'},
+      transaction_value_usd:{...nullableNumber,description:'Rounded to cents per row. Aggregate values round after summing.'},
+      shares_owned_after:nullableNumber, filing_url:secLink, filing_date:{type:'string',format:'date'},
     })),
     recent_8k_events:list(record({form:text,filing_date:text,filing_url:text,items:list(text)})),
     item_402_restatement_risk:flag, activist_13d_13g:list(record({form:text,filing_date:text,filing_url:text})),
@@ -165,7 +210,10 @@ const ENDPOINTS = [
   ['/v1/podcast-leads', 'get', 'getPodcastLeads', 'Podcast Host Booking Emails & RSS Feeds', [p('keywords', 'string', 'SaaS founders'), p('limit', 'integer', 6)]],
   ['/v1/shopify-catalog', 'get', 'getShopifyCatalog', 'Shopify Store Products & Installed App Stack', [p('stores', 'string', 'colourpop.com'), p('limit', 'integer', 20)]],
   ['/v1/substack-posts', 'get', 'getSubstackPosts', 'Substack Newsletter Archives', [p('publications', 'string', 'https://www.lennysnewsletter.com'), p('limit', 'integer', 10)]],
-  ['/v1/sec-form4-buys', 'get', 'getSecForm4Buys', 'SEC EDGAR Form 4 priced non-derivative purchases, including private transactions', [{name:'min_usd',in:'query',schema:{type:'number',default:10000,minimum:0,maximum:100000000,multipleOf:0.01}}, p('filings', 'integer', 20)]],
+  ['/v1/sec-form4-buys', 'get', 'getSecForm4Buys', 'SEC EDGAR Form 4 priced non-derivative purchases, including private transactions', [
+    {name:'min_usd',in:'query',required:false,schema:purchaseMinimum,description:'Minimum total purchase value per filing in USD. Use at most two decimal places.'},
+    {name:'filings',in:'query',required:false,schema:filingLimit,description:'Number of distinct Form 4 or 4/A accessions to inspect.'},
+  ]],
   ['/v1/biotech-catalysts', 'get', 'getBiotechCatalysts', 'US ClinicalTrials.gov Phase-3 Biotech Catalysts', [p('condition'), p('limit', 'integer', 15)]],
   ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [p('symbols', 'string', '2330,2317,2454,2382,6669'), p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
   ['/v1/tariff-hts-lookup', 'get', 'lookupTariffHts', 'Dated USITC tariff schedule and UK HMRC code search. Check edition, classification and Chapter 99 references.', [p('keyword', 'string', 'laptop'), p('country', 'string', 'US', ['US', 'UK']), p('limit', 'integer', 15)]],
@@ -250,6 +298,12 @@ export function buildOpenApi(origin) {
     if (path==='/v1/eu-kyb-registry') {
       op.description='Use q for a company search (registry default FR). For VIES, supply an issuer-prefixed VAT number or both vat_country and vat_number. Validation alone cannot establish a company identity. Supply each field once.';
     }
+    if (path==='/v1/sec-form4-buys') {
+      op.description='Scan up to 100 recent SEC Atom entries for distinct Form 4 and 4/A accessions. Each row sums priced non-derivative Code P purchases in one filing. Purchases can be private and amendments can repeat trades. Check scan.complete before interpreting a short or empty sample. If mixed_security_classes is true, read shares and prices from securities.';
+      op.responses[200]=response('Purchase totals and scan coverage. A partial scan can return no matches.','Form4Purchases');
+      op.responses[400]=response('Invalid query. Check filings and min_usd.','Form4Error');
+      op.responses[503]=response('SEC filing source unavailable. Retry later.','Form4Error');
+    }
     const paid = X402_ROUTE_MAP.get(path);
     if (paid || path.startsWith('/v1/demo/')) {
       const sec = Boolean(paid?.inputSchema.ticker) || path === '/v1/demo/equity-dd';
@@ -266,7 +320,7 @@ export function buildOpenApi(origin) {
         if (path.endsWith('/prediction-edge')) op.description += ' Use only one of slug and market_id.';
       }
       if (token) op.description += ' Check source_status for each provider. Incomplete contract, fee or required chain evidence prevents a CLEAR label. Token coverage failures do not settle.';
-      op.externalDocs = {url:SEC_TRIAL_URL,description:'Try SEC research and preview unsigned quotes'};
+      if (sec) op.externalDocs = {url:SEC_TRIAL_URL,description:'Try SEC research, download a source-linked CSV and preview unsigned quotes'};
     }
     if (path === '/v1/compliance-batch') op.responses[402] = { description: 'Pro subscription required.' };
     paths[path] = { [method]: op };

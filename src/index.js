@@ -64,7 +64,7 @@ const MCP_TOOL_DEFS = [
   ['podcast_host_leads', 'Search Apple Podcasts and report public feed contacts when supplied.', readPodcasts, { keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['shopify_catalog_apps', 'Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a), { stores: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['substack_archive', 'Read up to three public newsletter archives. Inspect coverage and source_issues before using partial results.', readNewsletter, { publications: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['sec_form4_cash_buys', 'Read priced non-derivative Form 4 code P purchases. These may be open market or private transactions.', readFilings, { limit: { type: 'integer' }, minUsd: { type: 'number', minimum:0, maximum:100000000, multipleOf:0.01 } }, true],
+  ['sec_form4_cash_buys', 'Scan up to 40 distinct recent SEC Form 4 and 4/A filings for priced non-derivative code P purchases, including private trades. Read scan for filing coverage and threshold exclusions.', readFilings, { limit: { type: 'integer', default:20, minimum:1, maximum:40 }, minUsd: { type: 'number', default:10000, minimum:0, maximum:100000000, multipleOf:0.01 } }, true],
   ['biotech_phase3_catalysts', 'Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a), { condition: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['taiwan_monthly_revenue', 'Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a), { symbols: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['tariff_hts_lookup', 'Search the dated USITC schedule and UK HMRC codes. Check edition and Chapter 99 references. Suggestions require classification review.', (a, opts) => engineTariffLookup(a, opts.tariffs), { keyword: { type: 'string' }, country: { type: 'string', enum: ['US', 'UK'] }, limit: { type: 'integer' } }, true],
@@ -177,7 +177,7 @@ const GET_API_MAP = new Map([
       publications:pubs.length ? pubs.join(',') : undefined,limit:clampInt(sp.get('limit'),10,1,30),
     },opts)];
   }],
-  ['/v1/sec-form4-buys', (sp, opts) => ['sec-edgar-insider-clusters', readFilings({ limit: clampInt(sp.get('filings'), 20, 1, 40), minUsd: sp.get('min_usd') ?? undefined }, opts)]],
+  ['/v1/sec-form4-buys', (sp, opts) => ['sec-edgar-insider-clusters', readFilings(sp, opts)]],
   ['/v1/biotech-catalysts', (sp) => ['biotech-fda-catalyst-radar', engineBiotech({ condition: sp.get('condition') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/taiwan-monthly-revenue', (sp) => ['taiwan-semiconductor-monthly-revenue', engineTaiwanRevenue({ symbols: parseCsv(sp.get('symbols'), ''), industry: sp.get('industry') || '', minYoyPct: parseOptionalNumber(sp.get('min_yoy_pct')), limit: clampInt(sp.get('limit'), 25, 1, 100) })]],
   ['/v1/tariff-hts-lookup', (sp, opts) => ['us-uk-hts-tariff-duty-api', engineTariffLookup({ keyword: sp.get('keyword') ?? sp.get('q') ?? 'laptop', country: sp.get('country') ?? 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) }, opts.tariffs)]],
@@ -284,9 +284,9 @@ function unavailableHeaders(err) {
 }
 
 function coverageFields(rows) {
-  const partial = rows.coverage?.unavailable?.length || rows.some(row => row?.partial || row?.error)
+  const partial = rows.scan?.complete === false || rows.coverage?.unavailable?.length || rows.some(row => row?.partial || row?.error)
     || (rows.schedule && rows.schedule.status !== 'confirmed');
-  return {coverage:rows.coverage, source_issues:rows.sourceIssues, schedule:rows.schedule, feed:rows.feed, example_query:rows.exampleQuery, ...(partial ? {partial:true} : {})};
+  return {scan:rows.scan, coverage:rows.coverage, source_issues:rows.sourceIssues, schedule:rows.schedule, feed:rows.feed, example_query:rows.exampleQuery, ...(partial ? {partial:true} : {})};
 }
 
 async function handleMcp(request, env, origin, ctx) {
@@ -620,7 +620,7 @@ export default {
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
           const body = JSON.stringify({ provider: 'ultrathink-labs', engine,
             ...coverageFields(rows), count: rows.length, latency_ms: Date.now() - t0, data: rows });
-          if (hasSsrf || rows.schedule || rows.some(row => row?.error || row?.partial) || rows.coverage?.unavailable?.length || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
+          if (hasSsrf || rows.scan || rows.schedule || rows.some(row => row?.error || row?.partial) || rows.coverage?.unavailable?.length || rows.length === 0) return { noCache: true, response: jsonResponse(body, 200, { 'cache-control': 'no-store' }) };
           return { status: 200, body, headers: { 'content-type': 'application/json; charset=utf-8' } };
         }, ctx, isPrivate, true);
       }

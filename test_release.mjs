@@ -1,3 +1,4 @@
+import {page,entry,index,submission} from './test_sec_samples.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from './src/index.js';
@@ -195,7 +196,9 @@ test('news and SEC feed denials cannot masquerade as empty result sets',async()=
         assert.equal(r.status,503);
         assert.equal((await r.json()).code,code+'_UNAVAILABLE');
       }
-      globalThis.fetch=async()=>new Response(code==='SEC'?'<feed></feed>':'<rss><channel></channel></rss>');
+      globalThis.fetch=async url=>new Response(code==='SEC'
+        ? (url.includes('browse-edgar')?page():submission({code:'S'}))
+        : '<rss><channel></channel></rss>');
       const empty=await check(path);
       assert.equal(empty.status,200);
       assert.equal((await empty.json()).count,0);
@@ -230,13 +233,8 @@ test('a missing or incomplete news feed offers the same search without copying u
 test('arbitrary SEC limits use supported feed sizes, count unique filings and read each archive once', async () => {
   const saved = globalThis.fetch;
   const received = [];
-  const path = '/Archives/edgar/data/';
-  const id = '0000112233-26-000123';
-  const index = cik => path+cik+'/'+id.replaceAll('-','')+'/'+id+'-index.htm';
-  const entry = ref => '<entry><link rel="alternate" href="'+ref+'"/></entry>';
-  const feed = '<feed>'+entry('https://www.sec.gov'+index(100))+entry(index(101))+'</feed>';
-  const tx = '<nonDerivativeTransaction><transactionCode>P</transactionCode><transactionShares><value>250</value></transactionShares><transactionPricePerShare><value>120</value></transactionPricePerShare></nonDerivativeTransaction>';
-  const document = '<SEC-DOCUMENT><XML><ownershipDocument><issuerTradingSymbol>EXAMPLE</issuerTradingSymbol>'+tx+'</ownershipDocument></XML></SEC-DOCUMENT>';
+  const feed = page(entry(101,'Reporting')+entry(100));
+  const document = submission({quantity:250,price:120});
   try {
     globalThis.fetch=async url=>{
       const u=new URL(url);
@@ -246,14 +244,18 @@ test('arbitrary SEC limits use supported feed sizes, count unique filings and re
     };
     const r=await check('/v1/sec-form4-buys?min_usd=25000&filings=25');
     assert.equal(r.status,200);
-    assert.equal(received[0].searchParams.get('count'),'40');
+    assert.equal(received[0].searchParams.get('count'),'100');
     assert.equal(received.length,2);
     assert.equal(received[1].pathname,index(100).replace('-index.htm','.txt'));
     const body=await r.json();
     assert.equal(body.count,1);
     assert.equal(body.data[0].total_usd,30000);
     assert.equal(body.data[0].filing_url,'https://www.sec.gov'+index(100));
-    assert.equal(body.data[0].transaction_date,'');
+    assert.equal(body.data[0].transaction_date,'2026-12-09');
+    assert.equal(body.partial,true);
+    assert.equal(body.scan.filings_checked,1);
+    assert.equal(body.scan.filings_requested,25);
+    assert.equal(body.scan.complete,false);
   } finally { globalThis.fetch=saved; }
 });
 

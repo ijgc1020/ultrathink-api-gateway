@@ -1,4 +1,5 @@
-import { transactionTotals } from './sec_transactions.js';
+import { purchaseFiling } from './sec_submission.js';
+import { decodeAtom, filingWindow } from './sec_window.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
@@ -484,13 +485,18 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
 
 // Pace all EDGAR reads within one Worker isolate. Bound queueing during bursts.
 let nextEdgarRequest = 0;
-async function readEdgar(url, maxBytes) {
+async function readEdgar(url, maxBytes, signal, decode = null) {
+  if (signal?.stopped) throw new FeedUnavailable('SEC',0);
   const now = Date.now();
   const start = Math.max(now, nextEdgarRequest);
   if (start - now > 3000) throw new FeedUnavailable('SEC', 429);
   nextEdgarRequest = start + 150;
   if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
-  const response = await fetchText(url, { maxBytes, cfCacheTtl: 180, retries: 0, requireFull200:true });
+  if (signal?.stopped) throw new FeedUnavailable('SEC',0);
+  // HTTP 200 is not evidence of a complete submission. Cache the validated
+  // public observation only, never raw documents or access denials.
+  const response = await fetchText(url, { maxBytes, decode, retries: 0, requireFull200:true, redirect:'manual',
+    headers:{'user-agent':'UltrathinkLabs/4.0 (contact@eurocompliancestudio.com)'} });
   if (!response.ok) throw new FeedUnavailable('SEC', response.status);
   return response.text;
 }
@@ -501,42 +507,31 @@ export function filingThreshold(value=10000) {
   return Number(value);
 }
 
-/** 9. SEC Form 4 filings. Each accession can occur once per reporting party in the feed. */
-export async function engineSecForm4({ limit = 20, minUsd = 10000 }) {
-  const safeLimit = clampInt(limit, 20, 1, 40);
-  const safeMinUsd = filingThreshold(minUsd);
-  const pageSize = safeLimit <= 10 ? 10 : safeLimit <= 20 ? 20 : 40;
-  const atom = await readEdgar('https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count='+pageSize+'&output=atom', 512_000);
-  if (!/<feed\b/i.test(atom) || !/<\/feed>/i.test(atom)) throw new FeedUnavailable('SEC', 200);
-  const starts = (atom.match(/<entry\b/gi)||[]).length;
-  const ends = (atom.match(/<\/entry>/gi)||[]).length;
-  if (starts!==ends) throw new FeedUnavailable('SEC',200);
-  const unique = new Map();
-  for (const entry of atom.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
-    const link = entry[1].match(/href\s*=\s*["'](?:https:\/\/www\.sec\.gov)?(\/Archives\/edgar\/data\/\d+\/(\d{18})\/(\d{10}-\d{2}-\d{6})-index\.html?)["']/i);
-    if (!link || link[2] !== link[3].replaceAll('-', '')) throw new FeedUnavailable('SEC', 200);
-    if (!unique.has(link[2])) unique.set(link[2], 'https://www.sec.gov'+link[1]);
-    if (unique.size === safeLimit) break;
-  }
-  if (!unique.size && /<entry\b/i.test(atom)) throw new FeedUnavailable('SEC', 200);
-  const results = await mapConcurrent([...unique.values()], 3, async (idxUrl) => {
-    // The full submission contains the XML, avoiding an extra request for each index page.
-    const filing = await readEdgar(idxUrl.replace(/-index\.html?$/i, '.txt'), 512_000);
-    const xml = filing.match(/<ownershipDocument\b[^>]*>[\s\S]*?<\/ownershipDocument>/i)?.[0];
-    if (!xml) throw new FeedUnavailable('SEC', 200);
-    let totals;
-    try { totals = transactionTotals(xml); }
-    catch { throw new FeedUnavailable('SEC',200); }
-    if (!totals || totals.total_usd < safeMinUsd) return null;
-    return {
-      ticker: (xml.match(/<issuerTradingSymbol>([^<]+)</)?.[1] || '').trim(),
-      issuer_name: (xml.match(/<issuerName>([^<]+)</)?.[1] || '').trim(),
-      insider_name: (xml.match(/<rptOwnerName>([^<]+)</)?.[1] || '').trim(),
-      insider_role: (xml.match(/<officerTitle>([^<]+)</)?.[1] || '').trim(),
-      ...totals, filing_url: idxUrl,
-    };
+/** A bounded, newest-first scan of distinct Form 4 and 4/A filings. */
+export async function scanPurchases(limit, signal) {
+  const source = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&count=100&output=atom';
+  const atom = await readEdgar(source, 512_000,signal,decodeAtom);
+  let page;
+  try { page=filingWindow(atom); }
+  catch { throw new FeedUnavailable('SEC',200); }
+  const selected=page.filings.slice(0,limit);
+  const results=await mapConcurrent(selected,3,async item=>{
+    const text=await readEdgar(item.url.replace(/-index\.html?$/,'.txt'),512_000,signal);
+    try {
+      const row=purchaseFiling(text,item);
+      return row && {...row,filing_url:item.url};
+    } catch { throw new FeedUnavailable('SEC',200); }
   });
-  return results.filter(Boolean);
+  const rows=results.filter(Boolean);
+  const scan={
+    filings_requested:limit, filings_checked:selected.length,
+    atom_entries:page.atom_entries, unique_filings:page.filings.length,
+    amendments_checked:selected.filter(item=>item.form==='4/A').length,
+    with_purchases:rows.length, complete:selected.length===limit,
+    checked_at:new Date().toISOString(), newest_entry_at:page.newest_entry_at,
+  };
+  // A short window or an empty scan is never a reusable public success.
+  return {rows,scan,partial:!scan.complete || !rows.length};
 }
 
 /** 10. Biotech Phase-3 industry clinical trial completion catalysts. */

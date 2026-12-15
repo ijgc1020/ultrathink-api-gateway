@@ -4,13 +4,15 @@ description: Inspect annual SEC company facts, Form 4 transactions and recent 8-
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.4.0"
+  version: "4.4.1"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
 # SEC financials and insider filings
 
 Confirm the ticker and issuer in `company` before interpreting a result. Report amounts with their units, period end and the source filing wherever available.
+
+For a cross-issuer scan use `sec_form4_cash_buys` with numeric `limit` (1–40) and `minUsd`. Check `scan.filings_checked`, `scan.complete` and `scan.below_threshold`. This samples distinct accessions from the latest 100 feed entries. Amendments may repeat purchases. Code P includes private trades. For mixed securities, use `securities` for class-level quantities and prices.
 
 ## Try the free example
 

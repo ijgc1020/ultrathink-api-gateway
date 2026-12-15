@@ -1,4 +1,5 @@
 import { actorGuide } from './actor_directory.js';
+import { SEC_EXPORT_URL } from './x402_pages.js';
 import { directoryPanels, LOOKUP_CLIENT } from './directory.js';
 import { ATLAS } from './atlas.js';
 import { labels, documentPanel } from './workbench.js';
@@ -80,6 +81,12 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   const ui = labels(c.lang);
   const canonical = reqPath === '/' ? `${origin}/` : reqPath && reqPath !== '/studio' ? `${origin}${reqPath}` : `${origin}/${c.lang}`;
   const isHomeLang = !pseo;
+  const trialLabel = {
+    en:'Preview SEC filings and download CSV',
+    de:'SEC-Meldungen ansehen und CSV herunterladen',
+    fr:'Consulter les dépôts SEC et télécharger le CSV',
+    es:'Consultar informes de la SEC y descargar CSV',
+  }[c.lang];
   const ogSlug = (reqPath || 'home').replace(/^\/+/, '') || 'home';
   const brief = { en: ['Invoice','Maps','Website','Store','APIs'], de: ['XML','Karte','Web','Shop','APIs'], fr: ['Facture','Cartes','Site','Boutique','API'], es: ['Factura','Mapas','Sitio','Tienda','API'] }[c.lang];
   const tabsMeta = [
@@ -95,6 +102,7 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
     ${heroLangs}
     <h1${pseo ? ' class="topic"' : ''}>${pseo ? escHtml(pageH1) : 'EuroCompliance <em>Studio</em>'}</h1>
     <p class="sub">${escHtml(pseo ? pageDesc : ui.sub)}</p>
+    ${isHomeLang ? `<a class="sec-preview" href="${SEC_EXPORT_URL}">${trialLabel} <span aria-hidden="true">→</span></a>` : ''}
     </div>${ATLAS}</section>`;
 
   const bodyHtml = `${heroHtml}<div class="workbench"><div class="tabs no-print" role="tablist" aria-label="Compliance workspaces">${tabsMeta.map(([n, t, ic]) => `<button id="tab-${n}" class="tab ${initialTab === n ? 'active' : ''}" role="tab" aria-label="${escHtml(t)}" aria-selected="${initialTab === n ? 'true' : 'false'}" aria-controls="p${n}" tabindex="${initialTab === n ? 0 : -1}" onclick="showTab(${n},this)">${ic}<span data-short="${brief[n-1]}">${escHtml(t)}</span></button>`).join('')}</div>
@@ -116,7 +124,8 @@ ${renderPseoFooterContent(pseo, origin, reqPath)}
 
   return renderPage({
     lang: c.lang, origin, canonical, title: pageTitle, desc: pageDesc, ogImg: `${origin}/og/${ogSlug}.svg`,
-    hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true, extraCss: STUDIO_CSS,
+    hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true,
+    extraCss: STUDIO_CSS+`.hero-split .sec-preview{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;color:var(--acc);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:4px}.sec-preview:hover{color:var(--fg)}`,
     jsonLd: [
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: pseo ? pageH1 : 'EuroCompliance Studio by Ultrathink Labs', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: canonical, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, description: pageDesc },
       buildFaqJsonLdObj(pseo?.faqs),
@@ -136,7 +145,7 @@ ${secDiscoveryGuide(origin)}
 ${actorGuide}
 
 ## Core Interactive Tools & Benchmarks (EN / DE / FR / ES)
-- [EuroCompliance Studio Home](${origin}/)
+- [EuroCompliance Studio Home](https://eurocompliancestudio.com/)
 - [Plug-and-Play Agent Skill (/skill.md)](${origin}/skill.md)
 - [Dual-Chain x402 v2 Discovery Catalog](${origin}/.well-known/x402)
 - [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard)

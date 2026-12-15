@@ -1,3 +1,4 @@
+import {page,submission} from './test_sec_samples.mjs';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './src/index.js';
@@ -70,9 +71,7 @@ test('private headers, custom URLs and disabled caches always bypass anonymous r
   assert.equal(i,6);
 });
 test('filing samples match between interfaces and isolate the threshold',async t=>{
-  const index='/Archives/edgar/data/1/000011223326000123/0000112233-26-000123-index.htm';
-  const atom='<feed><entry><link href="'+index+'"/></entry></feed>';
-  const xml='<ownershipDocument><nonDerivativeTransaction><transactionCode>P</transactionCode><transactionShares><value>50</value></transactionShares><transactionPricePerShare><value>20</value></transactionPricePerShare></nonDerivativeTransaction></ownershipDocument>';
+  const atom=page(), xml=submission();
   const fetch=t.mock.method(globalThis,'fetch',async url=>new Response(url.includes('browse-edgar')?atom:xml));
   const r=await fetchLocal('/v1/sec-form4-buys?min_usd=1000&filings=1');
   assert.equal((await r.json()).data[0].total_usd,1000);
@@ -80,7 +79,7 @@ test('filing samples match between interfaces and isolate the threshold',async t
   assert.equal(match.feed.cache_status,'L1_HIT');
   assert.equal(match.data[0].total_usd,1000);
   assert.equal((await tool('sec_form4_cash_buys',{minUsd:1000.01,limit:1})).count,0);
-  assert.equal(fetch.mock.callCount(),4);
+  assert.equal(fetch.mock.callCount(),2); // identical underlying scan, per-request threshold
 });
 
 test('unconfigured TTL still isolates private reads, root aliases share one public key',async t=>{

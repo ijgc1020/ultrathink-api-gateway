@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.4.0
+# Ultrathink API Gateway · 4.4.1
 
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 
@@ -41,6 +41,15 @@ The response is a single JSON object. Compare `fundamentals.period_end` with `fu
 | [Web extraction](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https%3A%2F%2Feurocompliancestudio.com%2F&max_chars=6000) | eurocompliancestudio.com, example.com | Markdown, page metadata and injection indicators. `max_chars` accepts 500–12,000 in the demo |
 
 These calls use changing public sources. A topic can return a different contract on a later run. An HTTP 402 on a demo means the request falls outside the sample. Stop there unless you have arranged separate access.
+
+## Check recent SEC purchases
+
+[Scan five distinct filings](https://api.eurocompliancestudio.com/v1/sec-form4-buys?filings=5&min_usd=0) or call `sec_form4_cash_buys` with `{"limit":5,"minUsd":0}`. Choose 1–40 filings. The defaults are 20 filings and $10,000 per filing.
+
+- `scan.filings_checked` counts distinct Form 4 and 4/A accessions in the latest 100 SEC feed entries. Each owner can have a separate index entry. A short window has `partial: true`. An unreadable source returns HTTP 503 or an MCP tool error.
+- Check `scan.with_purchases` and `scan.below_threshold` before interpreting an empty list. Code P includes open market and private purchases. Amendments can repeat earlier transactions. This sample excludes derivatives.
+- Inspect `securities` for quantities and prices when a filing covers several security classes. Read `filing_url` before relying on the totals. MCP displays up to 25 results and reports `available_count` when truncated. REST returns all matches in the window.
+- Anonymous callers can reuse a complete, nonempty observation for up to 180 seconds. Changing the minimum filters that observation. Use `Cache-Control: no-store` for a fresh scan.
 
 ## Find a dataset on Apify
 
@@ -184,8 +193,11 @@ python -m examples.langchain_tools
 # Offline contract and decision tests
 node --test test_decisions.mjs test_skill_contracts.mjs test_document_integrity.mjs
 
-# Full suite, including live upstream smoke checks
+# Default suite includes live smoke checks. The live token provider is opt-in.
 npm test
+
+# Only after checking provider limits, include the live token audit
+RUN_LIVE_TOKEN=1 npm test
 
 # Separate public endpoint timing sample
 node bench/run_benchmark.mjs
