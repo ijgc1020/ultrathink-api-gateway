@@ -413,7 +413,19 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
 }
 
 export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}) {
-  const challenge = buildPaymentRequiredObject(spec, origin, env, errorMessage);
+  // The same challenge travels in two headers. Keep space for proxy headers
+  // under the 16 KiB client limit, including on facilitator rejections.
+  const message = JSON.stringify(errorMessage).length > 200 ? 'Payment Required' : errorMessage;
+  const challenge = buildPaymentRequiredObject(spec, origin, env, message);
+  if (spec.id === 'x402PredictionEdge') {
+    // One illustrative size per side here. Preserve all five in the catalog.
+    const output = challenge.extensions.bazaar.info.output;
+    const { yes, no } = output.example.orderbooks;
+    const compact = book => ({
+      ...book, buy_slippage: book.buy_slippage.slice(0, 1), sell_slippage: book.sell_slippage.slice(0, 1),
+    });
+    output.example = { ...output.example, orderbooks: { yes: compact(yes), no: compact(no) } };
+  }
   const encoded = toBase64Utf8(JSON.stringify(challenge));
   const body = Object.keys(extra).length ? { ...challenge, ...extra } : challenge;
   return jsonResponse(body, 402, {

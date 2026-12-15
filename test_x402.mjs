@@ -12,6 +12,7 @@ import {
   fromBase64Utf8,
   handleX402Request,
   parseAndMatchPaymentHeader,
+  paymentRequiredResponse,
   SOLANA_NETWORK,
   SOLANA_USDC_ASSET,
   toBase64Utf8,
@@ -66,6 +67,29 @@ test('MCP paid decision tools allow 5-asset free sandbox preview, gate all custo
   const payload = JSON.parse(authed.result.content[0].text);
   assert.equal(payload.tier, undefined, 'Pro-entitled call must not be tagged as free sandbox');
   assert(payload.data[0].title.includes('EuroCompliance'), 'Self-fetch fallback must render EuroCompliance homepage');
+});
+
+test('dual payment challenge headers fit Node clients and preserve full catalog examples', async () => {
+  for (const spec of X402_ENDPOINTS) {
+    const catalog = structuredClone(spec.outputExample);
+    for (const reason of [undefined, '\u62d2'.repeat(190), 'provider'.repeat(500)]) {
+      const response = paymentRequiredResponse(spec, ORIGIN, OPEN_ENV, reason);
+      const bytes = [...response.headers].reduce((n, [k, v]) => n + Buffer.byteLength(k + v) + 4, 2);
+      assert.ok(bytes < 13500, spec.path + ' header bytes: ' + bytes);
+      const header = response.headers.get('payment-required');
+      assert.equal(header, response.headers.get('x-payment-required'));
+      const challenge = JSON.parse(fromBase64Utf8(header));
+      assert.deepEqual(await response.json(), challenge);
+      const example = challenge.extensions.bazaar.info.output.example;
+      for (const key of spec.requiredOutputKeys) assert.ok(Object.hasOwn(example, key), key);
+      if (spec.id === 'x402PredictionEdge') {
+        for (const side of ['yes', 'no']) for (const key of ['buy_slippage', 'sell_slippage']) {
+          assert.deepEqual(example.orderbooks[side][key], catalog.orderbooks[side][key].slice(0, 1));
+        }
+      }
+      assert.deepEqual(spec.outputExample, catalog);
+    }
+  }
 });
 
 test('all 6 x402 endpoints enforce HTTP 402 even when GATEWAY_AUTH_MODE=open and emit valid Base+Solana Bazaar headers', async () => {
