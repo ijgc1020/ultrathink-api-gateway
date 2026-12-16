@@ -6,7 +6,7 @@ import worker from './src/index.js';
 import { calculateImportDuty, parseDutyRatePct } from './src/reddit_gap_tools.js';
 import { GAP_TOOLS } from './src/tool_catalog.js';
 import { escHtml } from './src/utils.js';
-import index from './data/hts.json' with {type:'json'};
+import index from './assets/_internal/hts.json' with {type:'json'};
 
 const sample = {hts:'4202221500',valueUsd:100};
 const tariff = [{htsno:sample.hts,general:'16%',other:'45%',description:'Fixture'}];

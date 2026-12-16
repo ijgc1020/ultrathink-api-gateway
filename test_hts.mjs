@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import worker from './src/index.js';
 import { engineTariffLookup } from './src/engines_global.js';
 import { calculateImportDuty } from './src/reddit_gap_tools.js';
-import { catalogStatus } from './src/hts.js';
+import { catalogStatus, clearHtsIndexCache } from './src/hts.js';
 import { newestEdition } from './src/usitc_release.js';
-import index from './data/hts.json' with {type:'json'};
+import index from './assets/_internal/hts.json' with {type:'json'};
 
 const now = Date.parse('2026-12-15T00:00:00Z');
 const item = {contentUrl:index.url,encodingFormat:'application/json'};
@@ -103,4 +103,51 @@ test('invalid keywords fail before requesting any data',async t=>{
   const request=t.mock.method(globalThis,'fetch',async()=>Response.json([]));
   for (const term of ['', '  ',false,[],{},'X\nY','a'.repeat(121)]) await assert.rejects(()=>lookup(term),{statusCode:400});
   assert.equal(request.mock.calls.length,0);
+});
+test('HTS index loads lazily via Cloudflare ASSETS binding and /_internal/hts.json stays private (404)', async t => {
+  clearHtsIndexCache();
+  let assetHits = 0;
+  const mockAssets = {
+    async fetch(req) {
+      assetHits++;
+      assert.equal(new URL(req.url).pathname, '/_internal/hts.json');
+      return Response.json(index);
+    },
+  };
+  t.mock.method(Date, 'now', () => now + 7200002);
+  t.mock.method(globalThis, 'fetch', async () => new Response(catalog()));
+  const res = await worker.fetch(
+    new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=8471.30.0100&limit=1'),
+    { GATEWAY_AUTH_MODE: 'open', US_TARIFF_SOURCE: 'published', ASSETS: mockAssets },
+    {},
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.data[0].general_duty, 'Free');
+  assert.equal(assetHits, 1);
+  // Second call uses in-isolate cache (0 additional ASSETS fetches)
+  const res2 = await worker.fetch(
+    new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=0101.21.00.10&limit=1'),
+    { GATEWAY_AUTH_MODE: 'open', US_TARIFF_SOURCE: 'published', ASSETS: mockAssets },
+    {},
+  );
+  assert.equal(res2.status, 200);
+  assert.equal(assetHits, 1);
+  // Direct public request to /_internal/hts.json returns 404 from Worker
+  const priv = await worker.fetch(
+    new Request('https://api.eurocompliancestudio.com/_internal/hts.json'),
+    { GATEWAY_AUTH_MODE: 'open', ASSETS: mockAssets },
+    {},
+  );
+  assert.equal(priv.status, 404);
+  // Failing ASSETS binding returns clean HTTP 503 JSON instead of uncaught exception
+  clearHtsIndexCache();
+  const broken = await worker.fetch(
+    new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=laptop&limit=1'),
+    { GATEWAY_AUTH_MODE: 'open', US_TARIFF_SOURCE: 'published', ASSETS: { async fetch() { return new Response('missing', { status: 404 }); } } },
+    {},
+  );
+  assert.equal(broken.status, 503);
+  const brokenBody = await broken.json();
+  assert.equal(brokenBody.code, 'USITC_UNAVAILABLE');
 });

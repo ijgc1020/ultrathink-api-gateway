@@ -1,10 +1,11 @@
 // Run with Node 22. Refresh only after reviewing the official release metadata.
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { archiveURL, newestEdition } from '../src/usitc_release.js';
 
-const dest = new URL('../data/hts.json',import.meta.url);
+const dest = new URL('../assets/_internal/hts.json',import.meta.url);
+const metaDest = new URL('../data/hts_meta.json',import.meta.url);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 async function get(url) {
   const response = await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
@@ -74,12 +75,16 @@ assert.ok(codes.size>28000 && inherited>10000 && Object.keys(chapters).length>=9
 for (const key of Object.keys(chapters)) chapters[key] = '\n'+chapters[key].join('\n')+'\n';
 const data = { ...info, sha256, rowCount:rows.length, codeCount:codes.size, inherited, pool, chapters };
 console.log({records:rows.length, codes:codes.size, inherited});
+const metaBytes = JSON.stringify({ ...info, sha256, rowCount:rows.length, codeCount:codes.size, inherited }, null, 2) + '\n';
 const bytes = JSON.stringify(data,null,1)+'\n';
 if (mode==='--check') {
   assert.equal(digest(await readFile(dest)),digest(bytes),'Rebuild the reviewed index before release');
+  assert.equal(digest(await readFile(metaDest)),digest(metaBytes),'Rebuild hts_meta.json before release');
 } else {
   assert.equal(acceptedHash,sha256,'Check the new revision and digest first');
+  await mkdir(new URL('./', dest), { recursive: true });
   const staging = new URL('./hts.json.tmp',dest);
   await writeFile(staging,bytes,{flag:'wx'});
   await rename(staging,dest);
+  await writeFile(metaDest,metaBytes);
 }

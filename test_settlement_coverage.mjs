@@ -127,14 +127,14 @@ for (const product of ['equity-dd','insider-trades']) {
       assert.equal(response.status,503);
       assert.equal(doc.charged,false);
       assert.equal(doc.settled,false);
-      assert.deepEqual(calls,['verify','submissions','awards','facts']);
+      assert.deepEqual(calls,['verify','submissions','facts','awards']);
       assert.ok(!response.headers.has('payment-response'));
     }
     Object.assign(replies,good);
     const recovered = await run();
     const doc = await recovered.json();
     assert.equal(recovered.status,200);
-    assert.deepEqual(calls,['verify','submissions','awards','facts','settle']);
+    assert.deepEqual(calls,['verify','submissions','facts','awards','settle']);
     assert.equal(doc.federal_contracts_12m.total_usd,1030000);
     assert.equal(doc.federal_contracts_12m.recipient_identity_verified,false);
     assert.equal(JSON.parse(fromBase64Utf8(recovered.headers.get('payment-response'))).amount_usdc,'0.0200');

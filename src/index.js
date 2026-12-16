@@ -82,7 +82,7 @@ const MCP_TOOL_DEFS = [
   ['sec_form4_cash_buys', 'Scan up to 40 distinct recent SEC Form 4 and 4/A filings for priced non-derivative code P purchases, including private trades. Read scan for filing coverage and threshold exclusions.', readFilings, { limit: { type: 'integer', default:20, minimum:1, maximum:40 }, minUsd: { type: 'number', default:10000, minimum:0, maximum:100000000, multipleOf:0.01 } }, true],
   ['biotech_phase3_catalysts', 'Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a), { condition: { type: 'string' }, limit: { type: 'integer' } }, true],
   ['taiwan_monthly_revenue', 'Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a), { symbols: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['tariff_hts_lookup', 'Search the dated USITC schedule and UK HMRC codes. Check edition and Chapter 99 references. Suggestions require classification review.', (a, opts) => engineTariffLookup(a, opts.tariffs), { keyword: { type: 'string' }, country: { type: 'string', enum: ['US', 'UK'] }, limit: { type: 'integer' } }, true],
+  ['tariff_hts_lookup', 'Search the dated USITC schedule and UK HMRC codes. Check edition and Chapter 99 references. Suggestions require classification review.', (a, opts) => engineTariffLookup(a, opts.tariffs, opts.assets), { keyword: { type: 'string' }, country: { type: 'string', enum: ['US', 'UK'] }, limit: { type: 'integer' } }, true],
   ['eu_ted_tenders', 'Search official EU TED v3 public procurement tenders across 27 countries.', (a) => engineEuTedTenders(a), { countries: { type: 'string' }, keyword: { type: 'string' }, daysBack: { type: 'integer' }, limit: { type: 'integer' } }, true],
   ['eu_latam_kyb_registry', 'Use query for registry lookup or vatNumber and vatCountry for EU VIES. VAT validation does not match the company name.', registryRows, { country: { type: 'string' }, query: { type: 'string' }, vatCountry: { type: 'string' }, vatNumber: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, true],
   ['france_bodacc_events', 'Fetch real-time French BODACC insolvency, M&A and liquidation notices.', (a) => engineFranceBodacc(a), { query: { type: 'string' }, family: { type: 'string' }, limit: { type: 'integer' } }, true],
@@ -94,7 +94,7 @@ const MCP_TOOL_DEFS = [
   ['validate_einvoice_xml', 'Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export a review CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string' } }, false],
   ['repair_eudr_geojson', 'Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons.', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object' }, input: { type: 'string' } }, false],
   ['generate_bfsg_statement', 'Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES).', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)], { url: { type: 'string' }, company: { type: 'string' }, email: { type: 'string' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'] } }, true],
-  ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs), { hts: { type: 'string' }, keyword: { type: 'string' }, ...DUTY_NUMBERS, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }, true],
+  ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs, opts.assets), { hts: { type: 'string' }, keyword: { type: 'string' }, ...DUTY_NUMBERS, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }, true],
   ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform === 'manual' ? 'woocommerce' : a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string', enum: ['woocommerce', 'manual', 'custom', 'nextjs', 'magento'] } }, false],
   ['generate_eu_gpsr_safety_block', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & EU Responsible Person safety blocks (HTML, Liquid, Markdown).', async (a) => [buildEuGpsrBlock(a)], documents.get('/v1/gpsr-generator'), false],
   ['sanitize_shopify_hts_csv', 'Audit & sanitize Shopify products_export.csv for stripped leading zeros and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string' } }, false],
@@ -138,10 +138,10 @@ const dutyFields = new Map([
 
 // Resolve every selector exactly once before any lookup. Silently losing origin
 // or a supplied rate can turn a different calculation into a plausible answer.
-async function dutyRows(input,tariffs) {
+async function dutyRows(input,tariffs,assets) {
   const args = readSelectors(input,'calculate_import_duty',dutyFields);
   if (args.hts && args.keyword) throw Object.assign(new Error('Choose only one tariff code or search keyword.'),{statusCode:400});
-  return [await calculateImportDuty(args,tariffs)];
+  return [await calculateImportDuty(args,tariffs,assets)];
 }
 
 const registryFields = new Map([
@@ -195,7 +195,7 @@ const GET_API_MAP = new Map([
   ['/v1/sec-form4-buys', (sp, opts) => ['sec-edgar-insider-clusters', readFilings(sp, opts)]],
   ['/v1/biotech-catalysts', (sp) => ['biotech-fda-catalyst-radar', engineBiotech({ condition: sp.get('condition') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/taiwan-monthly-revenue', (sp) => ['taiwan-semiconductor-monthly-revenue', engineTaiwanRevenue({ symbols: parseCsv(sp.get('symbols'), ''), industry: sp.get('industry') || '', minYoyPct: parseOptionalNumber(sp.get('min_yoy_pct')), limit: clampInt(sp.get('limit'), 25, 1, 100) })]],
-  ['/v1/tariff-hts-lookup', (sp, opts) => ['us-uk-hts-tariff-duty-api', engineTariffLookup({ keyword: sp.get('keyword') ?? sp.get('q') ?? 'laptop', country: sp.get('country') ?? 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) }, opts.tariffs)]],
+  ['/v1/tariff-hts-lookup', (sp, opts) => ['us-uk-hts-tariff-duty-api', engineTariffLookup({ keyword: sp.get('keyword') ?? sp.get('q') ?? 'laptop', country: sp.get('country') ?? 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) }, opts.tariffs, opts.assets)]],
   ['/v1/eu-ted-tenders', (sp) => ['eu-ted-procurement-tenders', engineEuTedTenders({ countries: parseCsv(sp.get('countries') || sp.get('country'), ''), keyword: sp.get('keyword') || sp.get('q') || '', daysBack: clampInt(sp.get('days'), 14, 1, 90), limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/eu-kyb-registry', sp => ['eu-latam-kyb-company-registry',registryRows(sp)]],
   ['/v1/france-bodacc-events', (sp) => ['france-bodacc-insolvency-events', engineFranceBodacc({ query: sp.get('q') || '', family: sp.get('family') || '', department: sp.get('department') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
@@ -208,7 +208,7 @@ const GET_API_MAP = new Map([
   ['/v1/ucp-leaderboard', (_,opts) => ['google-ucp-2026-global-benchmark', Promise.resolve([opts.benchmark])]],
   ['/v1/ucp-compare', (sp) => ['google-ucp-head-to-head-compare', compareSites(sp)]],
   ['/v1/bfsg-statement', (sp) => ['eu-bfsg-eaa-statement-generator', generateBfsgStatement({ url: sp.get('url') || 'https://eurocompliancestudio.com', company: sp.get('company') || 'Your Company GmbH', email: sp.get('email') || 'accessibility@example.com', lang: sp.get('lang') || 'de' }, renderOwnHomepage).then((r) => [r])]],
-  ['/v1/import-duty-calc', (sp, opts) => ['us-uk-hts-import-duty-calculator', dutyRows(sp,opts.tariffs)]],
+  ['/v1/import-duty-calc', (sp, opts) => ['us-uk-hts-import-duty-calculator', dutyRows(sp,opts.tariffs,opts.assets)]],
   ['/v1/woo-ucp-pack', sp=>['woocommerce-google-ucp-pack',wooBundle(sp)]],
   ['/v1/ai-attribution-kit', (sp) => ['ai-shopping-crawler-attribution-kit', Promise.resolve([buildAiAttributionKit(sp.get('domain') || 'yourstore.com')])]],
 ]);
@@ -305,7 +305,7 @@ function requestOptions(request, env, ctx) {
   const anonymous = String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase()==='open' &&
     !/\bno-store\b/i.test(request.headers.get('cache-control')||'') &&
     !['authorization','cookie','x-api-key','x-rapidapi-proxy-secret','x-zyla-secret','x-zyla-proxy-secret','payment-signature','x-payment'].some(k=>request.headers.has(k));
-  return { anonymous, tariffs:env?.US_TARIFF_SOURCE, cacheSeconds:anonymous ? (env?.CACHE_TTL_SEC ?? 180) : 0, ctx };
+  return { anonymous, tariffs:env?.US_TARIFF_SOURCE, assets:env?.ASSETS, cacheSeconds:anonymous ? (env?.CACHE_TTL_SEC ?? 180) : 0, ctx };
 }
 
 function providerDetails(err) {
@@ -691,7 +691,7 @@ export default {
         const revision=opts.benchmark ? 'ucp-v2-'+opts.benchmark.measured_at_utc.slice(0,19).replace(/[:-]/g,'') :
           ['/v1/ucp-audit','/v1/ucp-compare','/v1/eu-site-compliance'].includes(path) ? 'site-452' : 'v452';
         const cacheKey = isPrivate ? '' : `${origin}/${revision}${path}${sp.toString() ? `?${sp.toString()}` : ''}`;
-        return cachedDynamic(request, cacheKey, ttl, 600, async () => {
+        return await cachedDynamic(request, cacheKey, ttl, 600, async () => {
           const t0 = Date.now();
           const [engine, rowsPromise] = getHandler(url.searchParams, opts);
           let rows;
@@ -827,7 +827,7 @@ export default {
         const isPrivate = !requestOptions(request,env,ctx).anonymous ||
           !publicCoordinates('/v1/ucp-compare',[['a',domA],['b',domB]]);
         const cacheKey = isPrivate ? '' : `${origin}/audit-v2/__ssr_compare?a=${encodeURIComponent(domA)}&b=${encodeURIComponent(domB)}&s=${encodeURIComponent(slug)}&fmt=${wantMd ? 'md' : 'html'}`;
-        return cachedDynamic(request, cacheKey, 600, 3600, async () => {
+        return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
           if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd, slug);
@@ -869,7 +869,7 @@ export default {
         const rawDomain = normalizePublicDomain(dec);
         if (!rawDomain) return jsonResponse({ error: 'Invalid public domain for /audit/<domain>' }, 400);
         const cacheKey = `${origin}/audit-v2/__ssr_audit?d=${encodeURIComponent(rawDomain)}&fmt=${wantMd ? 'md' : 'html'}`;
-        return cachedDynamic(request, cacheKey, 600, 3600, async () => {
+        return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const targetUrl = `https://${rawDomain}`;
           const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl, renderOwnHomepage)]);
           if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return { noCache: true, response: jsonResponse({ error: 'Private or forbidden target domain' }, 400) };

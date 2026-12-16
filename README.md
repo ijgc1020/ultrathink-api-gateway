@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.5.3
+# Ultrathink API Gateway · 4.6.0
 
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 

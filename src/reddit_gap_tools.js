@@ -224,7 +224,7 @@ function fixedUnits(raw, places, name) {
 }
 
 export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,
-  origin, dest='US', baseRatePct }, source) {
+  origin, dest='US', baseRatePct }, source, assets) {
   const goods = fixedUnits(valueUsd,2,'goods value'), freight = fixedUnits(freightUsd,2,'freight');
   const quantity = fixedUnits(qty,0,'quantity');
   if (!goods || !quantity || quantity > 1000000n) dutyInputError('Use a positive goods value and 1 to 1,000,000 whole units.');
@@ -246,7 +246,7 @@ export async function calculateImportDuty({ hts='', keyword='', valueUsd, freigh
   if (unknownOrigin) warnings.push('This origin is outside the supported U.S. Schedule C code list. Use a specific country of origin.');
   if (digits.length === 9) warnings.push('SHOPIFY-CSV-ZERO-STRIP: Check the original product code for a missing leading zero.');
   if (!exact) warnings.push('Select and verify a 10-digit commodity code before estimating duty.');
-  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source);
+  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source, assets);
   const candidates = matches.filter(m => String(m.hts_code || m.code || '').replace(/[. ]/g,'') === digits);
   const best = exact && candidates.length === 1 ? candidates[0] : null;
   const specialChapter = safeDest==='US' && /^(98|99)/.test(digits);

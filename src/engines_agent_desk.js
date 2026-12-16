@@ -6,7 +6,7 @@ import { ownershipFiling, units, dollars } from './sec_transactions.js';
  */
 
 import { auditEuSiteCompliance } from './engines_compliance.js';
-import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat } from './engines_global.js';
+import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat, registryTarget } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { clampInt, fetchJson, fetchText, mapConcurrent, round, safeFetchText } from './utils.js';
 
@@ -298,8 +298,8 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
   return { latest: latest.val, prev: null, start: latest.start || null, end: latest.end, form: latest.form };
 }
 
-export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
-  const r = await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
+function fetchSecCompanyFacts(cik) {
+  return fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 7000,
     maxBytes: 10_000_000,
@@ -307,6 +307,10 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null) {
     requireFull200: true,
     cfCacheTtl: 21600,
   }).catch(() => ({ ok: false, data: null }));
+}
+
+export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, prefetched = null) {
+  const r = await (prefetched || fetchSecCompanyFacts(cik));
   function unavailable() {
     return {
       status: 'unavailable',
@@ -441,13 +445,15 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     return badRequest(`Unknown or invalid US ticker/CIK: "${String(ticker || '')}". Supply a valid SEC ticker like NVDA, AAPL, MSFT, or 10-digit CIK.`);
   }
   const safeLimit = clampInt(limit, 5, 1, engineName === 'x402-insider-trades' ? MAX_FORM4_FILINGS : 8);
-  const subRes = await fetchJson(`https://data.sec.gov/submissions/CIK${resolved.cik}.json`, {
+  const subPromise = fetchJson(`https://data.sec.gov/submissions/CIK${resolved.cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 9000,
     maxBytes: 2_000_000,
     requireFull200:true,
     cfCacheTtl: 300,
   });
+  const factsFetch = fetchSecCompanyFacts(resolved.cik);
+  const subRes = await subPromise;
   if (subRes.status === 404) {
     return badRequest(`SEC EDGAR has no registrant record for CIK ${resolved.cik}.`);
   }
@@ -573,7 +579,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           },
         })
       : Promise.resolve({ skipped: true }),
-    fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling),
+    fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling, factsFetch),
   ]);
 
   const validBatches = parsedBatches.filter(Array.isArray);
@@ -1491,9 +1497,23 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   const cleanVatN = String(vatNumber || '').trim();
   let vat;
   let kybRows;
+  let sitePromise = null;
+  let ucpPromise = null;
   try {
     vat = normalizeVat({ country, vatCountry, vatNumber: cleanVatN });
     if (!cleanQ && !cleanUrl && !vat) return badRequest('Supply a company name, public website or VAT number.');
+    if (cleanQ && !vat) {
+      if (!['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'].includes(cleanCountry)) {
+        return badRequest('Use FR, PL, CZ, NO, BR or GLOBAL for registry lookups.');
+      }
+      registryTarget(cleanCountry, cleanQ);
+    }
+    if (cleanUrl) {
+      sitePromise = auditEuSiteCompliance(cleanUrl, renderOwnHomepage);
+      ucpPromise = auditUcpAndAgenticCommerce(cleanUrl);
+      sitePromise.catch(() => {});
+      ucpPromise.catch(() => {});
+    }
     // The VAT service validates a number. It cannot establish the identity of a company by name.
     kybRows = cleanQ || vat ? await engineEuLatamKyb({
       query: cleanQ, country: cleanCountry, vatCountry, vatNumber: cleanVatN, limit: 8,
@@ -1510,8 +1530,8 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   if (needBodacc && ids.some(id => !id)) throw new KybSourceUnavailable(503, 'FR_REGISTRATION_ID');
   const [exactInsolvency, siteRes, ucpRes] = await Promise.all([
     needBodacc ? engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 }) : [],
-    cleanUrl ? auditEuSiteCompliance(cleanUrl, renderOwnHomepage) : null,
-    cleanUrl ? auditUcpAndAgenticCommerce(cleanUrl) : null,
+    sitePromise ?? null,
+    ucpPromise ?? null,
   ]);
   if (siteRes?.blocked_ssrf || ucpRes?.blocked_ssrf) {
     return badRequest('Target URL must be a public HTTP or HTTPS site.');

@@ -148,7 +148,7 @@ function validTariffRecord(row) {
 }
 
 /** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
-export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }, source) {
+export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }, source, assets) {
   if (typeof country !== 'string' || !hasText(keyword) || keyword.length>120 || /[\x00-\x1f\x7f]/.test(keyword))
     throw inputError('Enter a commodity code or a short search phrase.');
   keyword = keyword.trim();
@@ -180,7 +180,14 @@ export async function engineTariffLookup({ keyword = 'laptop', country = 'US', l
       description: c._source?.description || '', declarable: c._source.declarable,
     }));
   }
-  if (source === 'published') return lookupPublished(keyword,safeLimit);
+  if (source === 'published') {
+    try {
+      return await lookupPublished(keyword, safeLimit, assets);
+    } catch (err) {
+      if (err instanceof TypeError) throw err;
+      throw new TariffSourceUnavailable(err?.statusCode || 503, 'USITC');
+    }
+  }
   const r = await fetchJson('https://hts.usitc.gov/reststop/search?keyword='+encodeURIComponent(keyword), { requireFull200:true });
   if (!completeJson(r) || !Array.isArray(r.data) || !r.data.every(validTariffRecord)) {
     throw new TariffSourceUnavailable(r.status);
