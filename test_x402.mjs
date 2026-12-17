@@ -120,6 +120,9 @@ test('all 6 x402 endpoints enforce HTTP 402 even when GATEWAY_AUTH_MODE=open and
 test('discovery surfaces (/.well-known/x402, /.well-known/x402.json, /v1/x402/catalog, /benchmarks HTML/JSON/MD, /skill.md) return HTTP 200', async () => {
   const wk = await (await call('/.well-known/x402')).json();
   const wkJson = await (await call('/.well-known/x402.json')).json();
+  const mcpCard = await (await call('/.well-known/mcp/server-card.json')).json();
+  assert.equal(mcpCard.transport, 'streamable-http-jsonrpc');
+  assert(mcpCard.tool_count >= 41);
   assert.equal(wk.x402Version, 2);
   assert.equal(wkJson.endpoints.length, 6);
   assert.equal(wk.endpoints.length, 6);

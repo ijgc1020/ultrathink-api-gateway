@@ -188,7 +188,8 @@ ${actorGuide}
 
 ## Canonical Machine-Readable Discovery Endpoints
 - Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 41 tools) · \`POST ${origin}/mcp\`
-- MCP Discovery Manifest: ${origin}/.well-known/mcp.json
+- MCP Discovery Manifest & Server Card: ${origin}/.well-known/mcp.json · ${origin}/.well-known/mcp/server-card.json
+- Standalone npm CLI, Stdio MCP Bridge & TS SDK: \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)
 - Dual-Chain x402 v2 Agent Decision Desk Catalog (Base + Solana USDC): ${origin}/.well-known/x402
 - Demo measurements · ${origin}/benchmarks?format=json
 - Plug-and-Play Agent Skill: ${origin}/skill.md

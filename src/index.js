@@ -780,7 +780,7 @@ export default {
         ()=>JSON.stringify(publicSchemas.get(path)), 'application/schema+json', CC_HTML);
       if (path === '/.well-known/ucp') return cachedStatic(request, `wkucp:${origin}`, () => JSON.stringify(buildSelfUcpManifest(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') return cachedStatic(request, `wka2a:${origin}`, () => JSON.stringify(buildA2aAgentCard(origin, MCP_TOOL_DEFS.length)), 'application/json', CC_HTML, { link: linkHdr });
-      if (path === '/.well-known/mcp.json') return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, MCP_DISCOVERY_TOOLS)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/mcp.json' || path === '/.well-known/mcp/server-card.json') return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, MCP_DISCOVERY_TOOLS)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/robots.txt') return cachedStatic(request, `rob:${origin}`, () => ROBOTS_TXT(origin), 'text/plain', CC_ASSET);
       if (path === '/sitemap.xml') return cachedStatic(request, `sm:${origin}`, () => buildSitemapXml(origin, SITEMAP_EXTRA), 'application/xml', CC_HTML);
       if (path === '/feed.xml') return cachedStatic(request, `feed:${snapshot}:${origin}`, () => renderAtomFeedXml(origin), 'application/atom+xml', CC_HTML);
