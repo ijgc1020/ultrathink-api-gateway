@@ -89,13 +89,13 @@ Use `https://api.eurocompliancestudio.com/mcp` for Streamable HTTP. For a client
 }
 ```
 
-For stdio clients, use the [Claude Desktop bridge configuration](examples/claude-desktop-config.json). It launches the separate [Decision Desk CLI and SDK](https://github.com/ijgc1020/ultrathink-decision-desk) with `mcp --free`. Install Node.js with npm and Git first. The gateway package itself is private. The CLI commands below obtain the companion package from GitHub.
+For stdio clients, use the [Claude Desktop bridge configuration](examples/claude-desktop-config.json). It launches the separate [Decision Desk CLI and SDK](https://www.npmjs.com/package/ultrathink-decision-desk) ([source](https://github.com/ijgc1020/ultrathink-decision-desk)) with `mcp --free`. Install Node.js with npm first. The gateway package itself is private. The CLI commands below run the published companion package from npm.
 
 ```bash
-npx -y github:ijgc1020/ultrathink-decision-desk quote insider-trades NVDA --json
-npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json
-npx -y github:ijgc1020/ultrathink-decision-desk prediction bitcoin --free
-npx -y github:ijgc1020/ultrathink-decision-desk compliance Mistral FR --free
+npx -y ultrathink-decision-desk quote insider-trades NVDA --json
+npx -y ultrathink-decision-desk equity NVDA --free --json
+npx -y ultrathink-decision-desk prediction bitcoin --free
+npx -y ultrathink-decision-desk compliance Mistral FR --free
 ```
 
 To inspect the server directly, send a JSON-RPC request to the MCP URL.

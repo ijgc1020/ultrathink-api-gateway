@@ -66,8 +66,8 @@ export function buildX402Catalog(origin, env) {
       skill_md: `${o}/skill.md`,
       mcp_endpoint: `${o}/mcp`,
       openapi_json: `${o}/openapi.json`,
-      npm_cli: 'npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json',
-      unsigned_quote: 'npx -y github:ijgc1020/ultrathink-decision-desk quote insider-trades NVDA --json',
+      npm_cli: 'npx -y ultrathink-decision-desk equity NVDA --free --json',
+      unsigned_quote: 'npx -y ultrathink-decision-desk quote insider-trades NVDA --json',
       agent_skill_install: 'npx skills add ijgc1020/ultrathink-api-gateway',
       free_sandbox_equity: `${o}/v1/demo/equity-dd?ticker=NVDA`,
       free_sandbox_prediction: `${o}/v1/demo/prediction-edge?query=bitcoin`,
@@ -161,8 +161,8 @@ Use ${o} for public data and document checks. Review source dates, missing field
 
 ## SEC filing export and CLI setup
 ${SEC_EXPORT_GUIDE}
-- **Free preview:** \`npx -y github:ijgc1020/ultrathink-decision-desk equity NVDA --free --json\`
-- **Unsigned price check:** \`npx -y github:ijgc1020/ultrathink-decision-desk quote insider-trades NVDA --json\`
+- **Free preview:** \`npx -y ultrathink-decision-desk equity NVDA --free --json\`
+- **Unsigned price check:** \`npx -y ultrathink-decision-desk quote insider-trades NVDA --json\`
 - **Claude Code / Cursor / Codex / OpenClaw Skill:** \`npx skills add ijgc1020/ultrathink-api-gateway\`
 
 ${actorGuide}

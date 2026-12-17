@@ -346,7 +346,7 @@ footer{padding:20px 0 32px;border-top:1px solid #c8d1c9}footer a{overflow-wrap:a
 export function trialHtml(env,rows,method) {
   const spec = X402_ROUTE_MAP.get('/v1/x402/insider-trades');
   const pay = getPayToConfig(env);
-  const cli = 'npx -y github:ijgc1020/ultrathink-decision-desk';
+  const cli = 'npx -y ultrathink-decision-desk';
   const config = {cli,path:spec.path,amount:spec.amountAtomic,usdc:spec.priceUsd,terms:[
     {network:BASE_NETWORK,asset:BASE_USDC_ASSET,payTo:pay.base},
     {network:SOLANA_NETWORK,asset:SOLANA_USDC_ASSET,payTo:pay.solana},
