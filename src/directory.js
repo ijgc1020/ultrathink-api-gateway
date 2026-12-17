@@ -22,7 +22,8 @@ export function directoryPanels(route, ui, links) {
   </section>`;
   const api = `<section class="lookup"><h2>50 REST endpoints · 41 MCP tools</h2><p>Remote MCP endpoint</p>
     <div class="row"><code id="mcpEndpoint">https://api.eurocompliancestudio.com/mcp</code><button onclick="copyTxt(document.getElementById('mcpEndpoint').textContent)">Copy URL</button>
-    <a class="btn" href="https://github.com/ijgc1020/ultrathink-labs-hub" target="_blank" rel="noopener">Examples &amp; workflows ↗</a></div>
+    <a class="btn" href="https://github.com/ijgc1020/ultrathink-labs-hub" target="_blank" rel="noopener">Examples &amp; workflows ↗</a>
+    <a class="btn" href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway" target="_blank" rel="noopener">Glama MCP connector ↗</a></div>
     <div class="row">${links}</div></section>`;
   const panels = new Map([['/gpsr-recall-checker',recall],['/eu-vat-vies-checker',vat],['/us-hts-tariff-checker',tariff],['/mcp-tools-directory',api]]);
   const selected = panels.get(route) || recall;

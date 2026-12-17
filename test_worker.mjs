@@ -618,6 +618,8 @@ for (const slug of allHtmlPages) {
 }
 const zugHtml = await (await call('/zugferd-pdf-extractor')).text();
 assert(zugHtml.includes('net_total') && !zugHtml.includes('net_amount'), 'ZUGFeRD UI must use net_total, not broken net_amount');
+const mcpDirHtml = await (await call('/mcp-tools-directory')).text();
+assert(mcpDirHtml.includes('https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway'), 'MCP directory must link to Glama connector');
 
 // 11F. ETag + 304 Conditional Requests + Mock caches.default Edge Caching & Auth Safety
 for (const staticPath of ['/en', '/ucp-leaderboard', '/openapi.json', '/sitemap.xml', '/widget.js', '/eu-cbam-xml-builder', '/og/eu-cbam-xml-builder.svg']) {
