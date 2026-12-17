@@ -309,6 +309,37 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
   const body1 = await res1.json();
   assert.match(body1.receipt_sha256, /^[0-9a-f]{64}$/);
 
+  // Regression (WhatAgentsBuy Dec 17 2026): PayAI /verify returns EIP-55 checksummed EVM payer
+  // while /settle returns lowercase EVM payer — must settle cleanly with HTTP 200, while
+  // genuinely mismatched EVM payers and case-mismatched Solana base58 payers still fail closed (502).
+  const checksumPayer = '0xd2eDe8238fBC6aCe4c64627F9369d971935aD26C';
+  const lowerPayer = checksumPayer.toLowerCase();
+  const mockEip55CaseFetch = async (url) => url.endsWith('/verify')
+    ? new Response(JSON.stringify({ isValid: true, payer: checksumPayer }), { status: 200 })
+    : new Response(JSON.stringify({ success: true, transaction: '0x14fa76d73a8f69a6f4a49e88317dbe75097736690b828bcee2c11d8216c4a7e1', network: BASE_NETWORK, payer: lowerPayer }), { status: 200 });
+  const resEip55 = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockEip55CaseFetch });
+  assert.equal(resEip55.status, 200, 'EIP-55 checksummed verify payer vs lowercase settle payer must succeed');
+  const payRespEip55 = JSON.parse(fromBase64Utf8(resEip55.headers.get('payment-response')));
+  assert.equal(payRespEip55.success, true);
+
+  const mockMismatchPayerFetch = async (url) => url.endsWith('/verify')
+    ? new Response(JSON.stringify({ isValid: true, payer: checksumPayer }), { status: 200 })
+    : new Response(JSON.stringify({ success: true, transaction: '0x14fa76d73a8f69a6f4a49e88317dbe75097736690b828bcee2c11d8216c4a7e1', network: BASE_NETWORK, payer: '0x000000000000000000000000000000000000dead' }), { status: 200 });
+  const resMismatch = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockMismatchPayerFetch });
+  assert.equal(resMismatch.status, 502, 'Different EVM payer between verify and settle must fail closed with 502');
+  assert.equal((await resMismatch.json()).code, 'SETTLEMENT_UNKNOWN');
+
+  const solHeader = toBase64Utf8(JSON.stringify({
+    x402Version: 2,
+    accepted: { scheme: 'exact', network: SOLANA_NETWORK, asset: SOLANA_USDC_ASSET, amount: spec.amountAtomic, payTo: DEFAULT_PAY_TO_SOLANA },
+    payload: { transaction: 'A'.repeat(64) },
+  }));
+  const mockSolCaseMismatch = async (url) => url.endsWith('/verify')
+    ? new Response(JSON.stringify({ isValid: true, payer: DEFAULT_PAY_TO_SOLANA }), { status: 200 })
+    : new Response(JSON.stringify({ success: true, transaction: '5'.repeat(88), network: SOLANA_NETWORK, payer: DEFAULT_PAY_TO_SOLANA.toLowerCase() }), { status: 200 });
+  const resSolMismatch = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': solHeader } }), OPEN_ENV, ORIGIN, spec, async () => ({ ...spec.outputExample, ok_flag: true }), { fetchImpl: mockSolCaseMismatch });
+  assert.equal(resSolMismatch.status, 502, 'Solana base58 payer mismatch (case-sensitive) must remain 502');
+
   const errCalls = [];
   const mockErrFetch = async (url) => { errCalls.push(url); return new Response(JSON.stringify({ isValid: true, payer: '0x1111' }), { status: 200 }); };
   const res2 = await handleX402Request(new Request(`${ORIGIN}${spec.path}?ticker=NVDA`, { headers: { 'payment-signature': validHeader } }), OPEN_ENV, ORIGIN, spec, async () => { throw new Error('upstream down'); }, { fetchImpl: mockErrFetch });

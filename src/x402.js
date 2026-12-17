@@ -825,9 +825,9 @@ export async function handleX402Request(request, env, origin, spec, executor, op
       (receipt?.success === false && (receipt.transaction || receipt.txHash ||
         (receipt.status != null && !/^(200|400|402|rejected|declined|failed|error|invalid)$/i.test(String(receipt.status).trim())))) ||
       (receipt?.success === true && (!sRes.ok || !confirmedReply(receipt,/^(200|ok|settled|confirmed|success|complete|completed)$/i) || receipt.isValid === false ||
-        typeof tx !== 'string' || !tx.trim() || (receipt.txHash != null && receipt.txHash !== tx) ||
+        typeof tx !== 'string' || !tx.trim() || (receipt.txHash != null && !addressesEqual(matched.paymentRequirements.network, receipt.txHash, tx)) ||
         receipt.network !== matched.paymentRequirements.network ||
-        (receipt.payer && verifyPayer && receipt.payer !== verifyPayer)));
+        (receipt.payer && verifyPayer && !addressesEqual(matched.paymentRequirements.network, receipt.payer, verifyPayer))));
     if (ambiguous) {
       return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
         code: 'SETTLEMENT_UNKNOWN', error: 'Check the transaction with your payment provider before retrying.' },
