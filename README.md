@@ -1,5 +1,7 @@
 # Ultrathink API Gateway · 4.6.0
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1)
+
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
