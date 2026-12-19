@@ -607,12 +607,17 @@ test('Astra v4.1.0 regressions: executable ask/bid arbitrage math, AI topic filt
         'us-gaap': {
           Revenues: { units: { USD: [{ val: 100, start: '2025-01-01', end: '2025-12-31', form: '10-K', fp: 'FY', filed: '2026-02-01' }] } },
           OperatingIncomeLoss: { units: { USD: [{ val: 12, start: '2025-10-01', end: '2025-12-31', form: '10-K', fp: 'FY', filed: '2026-02-01' }] } },
+          CashAndCashEquivalentsAtCarryingValue: { units: { USD: [{ val: 55, end: '2026-10-02', form: '10-Q', fp: 'Q3', filed: '2026-10-25' }] } },
+          LongTermDebtNoncurrent: { units: { USD: [{ val: 30, end: '2026-10-02', form: '10-Q', fp: 'Q3', filed: '2026-10-25' }] } },
         },
       },
     });
     const mixed = await fetchSecXbrlFundamentals('0000000001', { form: '10-K', filingDate: '2026-02-01', reportDate: '2025-12-31' });
     assert.equal(mixed.revenue_latest_usd, 100);
     assert.equal(mixed.operating_margin_pct, null, 'Q4 3-month operating income must NEVER divide 12-month revenue');
+    assert.equal(mixed.period_end, '2025-12-31');
+    assert.equal(mixed.cash_period_end, '2026-10-02', 'Balance-sheet cash must carry its own point-in-time period_end');
+    assert.equal(mixed.debt_period_end, '2026-10-02', 'Balance-sheet debt must carry its own point-in-time period_end');
     assert.equal(mixed.xbrl_data_stale, false);
 
     const stale = await fetchSecXbrlFundamentals('0001046179', { form: '20-F', filingDate: '2026-04-15', reportDate: '2026-12-31' });

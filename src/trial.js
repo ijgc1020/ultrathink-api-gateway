@@ -385,7 +385,7 @@ export function trialHtml(env,rows,method) {
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>
 <tbody>${rows.map(r=>`<tr><td><a href="${r.ours.replace('/x402/','/demo/')}">${escHtml(r.vertical)}</a></td><td>${r.miss_ms} ms</td><td>${r.hit_median_ms} ms</td></tr>`).join('')}</tbody></table>
 <div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
-</main><footer><span>Ultrathink Agent Decision Desk</span><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></footer></div>
+</main><footer><span>Ultrathink Agent Decision Desk</span><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a> · <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></footer></div>
 <script type="application/json" id="config">${JSON.stringify(config).replaceAll('<','\\u003c')}</script>
 <script>${trialScript}</script></body></html>`;
 }

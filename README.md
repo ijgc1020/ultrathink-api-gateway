@@ -1,5 +1,7 @@
 # Ultrathink API Gateway · 4.6.0
 
+[![Checked by What Agents Buy](https://whatagentsbuy.com/badge/api.eurocompliancestudio.com.svg)](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) [![npm version](https://img.shields.io/npm/v/ultrathink-decision-desk.svg)](https://www.npmjs.com/package/ultrathink-decision-desk) [![Glama MCP server](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk/badges/score.svg)](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk)
+
 Anonymous REST and MCP readers can share a verified public example for up to 180 seconds. News examples use `NVIDIA` or `commerce` in the US English edition over seven days. Podcast examples use `SaaS founders` or `SaaS`. Inspect `feed.fetched_at` for the gateway observation time. Podcast contacts are from public feeds. Check permission before contacting anyone. Custom searches, credentials, `Cache-Control: no-store` and incomplete results bypass reuse.
 
 Inspect SEC filings, compare market depth, look up company records and review invoice drafts from a terminal or an MCP client. The gateway runs on Cloudflare Workers and also powers [EuroCompliance Studio](https://eurocompliancestudio.com).
