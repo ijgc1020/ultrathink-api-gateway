@@ -2,6 +2,7 @@ name = "ultrathink-api-gateway"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 keep_vars = true
+minify = true
 
 [assets]
 directory = "./assets"

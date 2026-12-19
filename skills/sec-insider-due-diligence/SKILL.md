@@ -4,7 +4,7 @@ description: Inspect annual SEC company facts, Form 4 transactions and recent 8-
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.6.0"
+  version: "4.7.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
@@ -34,7 +34,7 @@ To turn an original gateway SEC response or a successful Decision Desk JSON repl
 
 ## Read the result
 
-- In `fundamentals` check `status`, `period_end`, `latest_annual_report_date`, `xbrl_data_stale` and `xbrl_filing_lag_days`. If the annual facts lag the latest filing, label the numbers with their actual year and inspect the newer report before quoting current figures.
+- In `fundamentals` check `status`, `period_end`, `latest_annual_report_date`, `xbrl_data_stale` and `xbrl_filing_lag_days`. Balance-sheet fields carry their own point-in-time dates in `cash_period_end`, `debt_period_end` and `shares_period_end` because quarterly 10-Q figures can be newer than annual `period_end`. If the annual facts lag the latest filing, label the numbers with their actual year and inspect the newer report before quoting current figures.
 - Use `revenue_latest_usd` and `operating_margin_pct` only when present. A missing or misaligned annual period can leave the margin null.
 - Read `cluster_summary` alongside `insider_trades`. `insider_buy_sell_ratio` is the share of combined purchase and sale value accounted for by purchases. Distinguish purchases and sales from option exercises, awards and tax withholding.
 - Keep `form_type` and `filing_row` with the source link. Multiple owners can share a filing and an amendment can report a trade again. Inspect `filings_with_amendments` and `reporting_owner_names` before counting people or trades.

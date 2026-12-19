@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from './src/index.js';
-import { appReviewRows, FeedUnavailable } from './src/engines_core.js';
+import { appReviewRows, engineEnrichDomain, FeedUnavailable } from './src/engines_core.js';
 import { auditEuSiteCompliance, validateEinvoiceXml } from './src/engines_compliance.js';
+import { auditUcpAndAgenticCommerce } from './src/engines_ucp.js';
 import { runEdgeCached, clearL1EdgeCache, isCacheablePayload } from './src/edge_cache.js';
+import { extractEmailsSafe, stripTagBlockLinear } from './src/utils.js';
+import { TOOL_STATE } from './src/tool_state.js';
+import { runInNewContext } from 'node:vm';
 
 const call = (path, body) => worker.fetch(new Request('https://api.eurocompliancestudio.com' + path,
   body ? { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) } : {}), {}, {});
@@ -293,4 +297,94 @@ test('x402 discovery uses live XBRL names and both sides of the depth curve',asy
     assert(rows.every(r=>r.full_fill && r.contracts>0));
   }
   assert.equal(examples[2].kalshi_cross_venue.executable_arbitrage_detected,false);
+});
+
+test('extractEmailsSafe and engineEnrichDomain are O(n) ReDoS-safe on 80k unbroken input', async t => {
+  const evil = 'a'.repeat(80_000);
+  const t0 = performance.now();
+  const empty = extractEmailsSafe(evil);
+  const ms1 = performance.now() - t0;
+  assert.deepEqual(empty, []);
+  assert.ok(ms1 < 50, `extractEmailsSafe ReDoS regression: ${ms1.toFixed(1)}ms`);
+
+  assert.deepEqual(
+    extractEmailsSafe('Contact ops@example.com or ignore logo@2x.png and sales@sub.example.org!'),
+    ['ops@example.com', 'sales@sub.example.org'],
+  );
+
+  t.mock.method(globalThis, 'fetch', async () => new Response(`${evil} hello@example.com`, { headers: { 'content-type': 'text/html' } }));
+  const t1 = performance.now();
+  const [res] = await engineEnrichDomain({ domains: ['example.com'] });
+  const ms2 = performance.now() - t1;
+  assert.ok(ms2 < 50, `engineEnrichDomain ReDoS regression: ${ms2.toFixed(1)}ms`);
+  assert.deepEqual(res.emails, ['hello@example.com']);
+});
+
+test('stripTagBlockLinear and auditEuSiteCompliance are O(n) ReDoS-safe on 6000 unclosed script tags', async t => {
+  const evil = '<script>'.repeat(6000);
+  const t0 = performance.now();
+  stripTagBlockLinear(evil, ['script', 'style', 'template']);
+  const ms1 = performance.now() - t0;
+  assert.ok(ms1 < 50, `stripTagBlockLinear ReDoS regression: ${ms1.toFixed(1)}ms`);
+
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('dns')) return Response.json({ Status: 3 });
+    if (String(url) === 'https://redos-site.example/') return new Response(evil, { headers: { 'content-type': 'text/html' } });
+    return new Response('', { status: 404 });
+  });
+  const t1 = performance.now();
+  const report = await auditEuSiteCompliance('https://redos-site.example/');
+  const ms2 = performance.now() - t1;
+  assert.ok(ms2 < 50, `auditEuSiteCompliance ReDoS regression: ${ms2.toFixed(1)}ms`);
+  assert.equal(report.http_status, 200);
+});
+
+test('auxiliary redirects to private hosts trigger blocked_ssrf in both UCP and EU compliance audits', async t => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('agent-card.json') || u.endsWith('/impressum')) {
+      return new Response('', { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } });
+    }
+    if (u.includes('dns')) return Response.json({ Status: 3 });
+    return new Response('<!doctype html><html lang="en"><main><h1>Ok</h1></main></html>', { headers: { 'content-type': 'text/html' } });
+  });
+  const ucp = await auditUcpAndAgenticCommerce('https://aux-ssrf-ucp.example');
+  assert.equal(ucp.blocked_ssrf, true, 'a2aResp redirect to private host must trigger blocked_ssrf');
+  const eu = await auditEuSiteCompliance('https://aux-ssrf-eu.example');
+  assert.equal(eu.blocked_ssrf, true, 'impressum redirect to private host must trigger blocked_ssrf');
+});
+
+test('TOOL_STATE auto-wires .dropzone drop events to nested file input change handlers', () => {
+  let changedFiles = null;
+  const listeners = {};
+  const classes = new Set();
+  const fileInput = {
+    multiple: true,
+    files: null,
+    dispatchEvent(ev) { if (ev.type === 'change') changedFiles = this.files; },
+  };
+  const dropzone = {
+    classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+    querySelector: (sel) => (sel === 'input[type="file"]' ? fileInput : null),
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+  };
+  const main = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === '.dropzone' ? [dropzone] : []),
+    addEventListener() {},
+  };
+  runInNewContext(TOOL_STATE, {
+    document: { getElementById: () => main },
+    Event: class { constructor(type) { this.type = type; } },
+    DataTransfer: class {
+      constructor() { this._f = []; this.items = { add: (f) => this._f.push(f) }; }
+      get files() { return this._f; }
+    },
+    AbortController, setTimeout, clearTimeout,
+  });
+  for (const fn of listeners.dragover) fn({ preventDefault() {} });
+  assert.equal(classes.has('drag'), true);
+  for (const fn of listeners.drop) fn({ preventDefault() {}, dataTransfer: { files: [{ name: 'inv1.xml' }, { name: 'inv2.xml' }] } });
+  assert.equal(classes.has('drag'), false);
+  assert.deepEqual(changedFiles, [{ name: 'inv1.xml' }, { name: 'inv2.xml' }]);
 });

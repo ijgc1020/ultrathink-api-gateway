@@ -2,7 +2,8 @@ import { lookupPublished } from './hts.js';
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
 import { FeedUnavailable } from './engines_core.js';
-import { clampInt, fetchJson, fetchText, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
+import { clampInt, completeJson, completeRecord, fetchJson, fetchText, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
+export { completeJson, completeRecord };
 
 const TW_INDUSTRY_MAP = {
   半導體業: 'Semiconductor', 電腦及週邊設備業: 'Computers & Peripherals', 電子零組件業: 'Electronic Components',
@@ -282,15 +283,7 @@ function requirePayload(ok, source) {
 }
 
 // A 206 payload, explicit partial flag or error object is never complete evidence.
-export function completeRecord(value) {
-  return rowObject(value) && !value.error && !value.partial && !value.incomplete && !value.truncated
-    && value.success !== false && value.ok !== false && value.complete !== false
-    && (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0));
-}
-
-export function completeJson(response) {
-  return response?.ok && response.status === 200 && (Array.isArray(response.data) || completeRecord(response.data));
-}
+// completeRecord and completeJson are imported and re-exported from ./utils.js.
 
 function validResultSet(payload, total) {
   if (!completeRecord(payload) || !Array.isArray(payload.results)) return false;
@@ -635,7 +628,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
       const sinceIso = new Date(now - 180 * 86_400_000).toISOString().slice(0, 10);
       const untilIso = new Date(now).toISOString().slice(0, 10);
       const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
-      const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`);
+      const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`, { cfCacheTtl: 600 });
       // CPSC may return an error as an array element even with HTTP 200.
       if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
         !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||

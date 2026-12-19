@@ -22,32 +22,44 @@ const styles = `
 `;
 
 export function renderIntegrationsHtml(origin) {
+  const title = 'Ultrathink Data for SEC research, Chrome, Shopify, n8n and Apify';
+  const desc = 'Export SEC transactions, audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find setup instructions and support for Ultrathink Data.';
   return renderPage({
-    origin, canonical: `${origin}/integrations`,
-    title: 'Ultrathink Data for SEC research, Chrome, Shopify, n8n and Apify',
-    desc: 'Export SEC transactions, audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find setup instructions and support for Ultrathink Data.',
+    origin, canonical: `${origin}/integrations`, activeNav: 'integrations',
+    title, desc,
+    jsonLd: {
+      '@context': 'https://schema.org', '@type': 'CollectionPage',
+      name: title, description: desc, url: `${origin}/integrations`,
+      publisher: { '@type': 'Organization', name: 'Ultrathink Labs', url: origin },
+    },
     extraCss: styles,
     bodyHtml: `<article class="connect">
       <div class="label">EuroCompliance Studio / Integrations</div>
       <h1>Where do you want to run a check?</h1>
       <p class="lede">Review SEC transactions in a spreadsheet, check a storefront or schedule a recurring workflow.</p>
-      <nav aria-label="Integration guides"><a href="#sec">SEC filings</a><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
+      <nav aria-label="Integration guides"><a href="#sec">SEC filings</a><a href="#mcp">MCP &amp; CLI</a><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
       <section id="sec"><div class="label">Decision Desk</div><div>
         <h2>Export SEC transactions with filing links</h2>
         <p>Choose a ticker and select Preview to inspect up to five recent filings for free. When the sample contains transactions, select Download CSV. Each row links to its source. Review partial coverage and amendments before adding up trades.</p>
         <p><a class="install" href="${SEC_EXPORT_URL}">Open the free SEC preview</a></p>
         <details><summary>Convert a saved result offline</summary>
-          <p>Install <a href="https://github.com/ijgc1020/ultrathink-decision-desk">Decision Desk</a> 1.5 or later. Save the <a href="https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">NVDA JSON response</a> as <code>nvda.json</code> without reordering its fields.</p>
+          <p>Install <a href="https://www.npmjs.com/package/ultrathink-decision-desk">ultrathink-decision-desk</a> (<a href="https://github.com/ijgc1020/ultrathink-decision-desk">GitHub source</a>) 1.5 or later. Save the <a href="https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">NVDA JSON response</a> as <code>nvda.json</code> without reordering its fields.</p>
           <p>In a shell with input redirection, run <code>${escHtml(SEC_EXPORT_CMD)}</code> and check the exit status before importing the file.</p>
         </details>
       </div></section>
-      <section id="chrome"><div class="label">Chrome Web Store</div><div>
+      <section id="mcp"><div class="label">Remote MCP &amp; Verification</div><div>
+        <h2>Connect 41 read-only MCP tools</h2>
+        <p>Point Claude Desktop, Cursor, or any Streamable HTTP MCP client to <code>https://api.eurocompliancestudio.com/mcp</code>, or install the standalone npm CLI <code>ultrathink-decision-desk</code> for stdio MCP and headless scripts.</p>
+        <p><a class="install" href="/mcp-tools-directory">Browse all 41 MCP tools</a></p>
+        <a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a> · <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a> · <a href="/.well-known/mcp/server-card.json">SEP-1649 Server Card</a> · <a href="https://www.npmjs.com/package/ultrathink-decision-desk">npm CLI ↗</a>
+      </div></section>
+      <section id="chrome"><div class="label">Chrome Web Store · v1.3.0</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
-        <p>Open a public page and click the extension to check headings, metadata and crawler access. Copy a report to share with an editor, export JSON for a workflow or draft an llms.txt file from the page’s links.</p>
+        <p>Open a public page and click the v1.3.0 extension to check headings, metadata and crawler access. Copy a report to share with an editor, export JSON for a workflow or draft an llms.txt file from the page’s links.</p>
         <p>Run the page audit without an account or API key. You can also <a href="/compare">compare two sites in Studio</a> from your browser.</p>
         <a class="install" href="https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj">View in Chrome Web Store</a>
       </div></section>
-      <section id="shopify"><div class="label">Shopify</div><div>
+      <section id="shopify"><div class="label">Shopify App Store</div><div>
         <h2>GEO &amp; Recall Shield</h2>
         <p>Enter a public storefront URL to check up to 25 products against recent US and French recall notices. Review potential matches against the original notices before taking action.</p>
         <p>Try the sample report or scan your own store. The scan leaves your catalog unchanged.</p>

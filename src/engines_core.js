@@ -1,10 +1,11 @@
+import release from '../server.json' with { type: 'json' };
 import { purchaseFiling } from './sec_submission.js';
 import { decodeAtom, filingWindow } from './sec_window.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
-  clampInt, fetchJson, fetchText, isValidLlmsTxt, mapConcurrent,
-  parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
+  assertSafePublicHttpUrl, clampInt, completeJson, completeRecord, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
+  isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
 import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
 
@@ -26,13 +27,6 @@ const cleanDomain = (raw) => String(raw || '').replace(/^https?:\/\//i, '').spli
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
 const incompletePage = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated') === 'challenge';
 const invalidInput = message => Object.assign(new Error(message), { statusCode: 400 });
-function completeRecord(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) &&
-    !value.error && !value.partial && !value.incomplete && !value.truncated &&
-    value.success !== false && value.ok !== false && value.complete !== false &&
-    (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0));
-}
-const completeJson = r => r.status === 200 && r.ok && (Array.isArray(r.data) || completeRecord(r.data));
 
 // These APIs sometimes omit the total. When supplied it must agree with the first page.
 const validPage = (rows, total) => Array.isArray(rows) && (total === undefined ||
@@ -128,6 +122,17 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
   return mapConcurrent(list, 5, async (raw) => {
     const t0 = Date.now();
     const local = renderLocal?.(raw);
+    let initialOrigin = '';
+    if (!local && checkAux) {
+      try { initialOrigin = assertSafePublicHttpUrl(raw).origin; } catch { /* SSRF/invalid handled by page fetch */ }
+    }
+    const fetchAuxFiles = (o) => Promise.all([
+      safeFetchText(`${o}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
+      safeFetchText(`${o}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
+      safeFetchText(`${o}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 }),
+    ]);
+    const auxPromise = initialOrigin ? fetchAuxFiles(initialOrigin) : null;
+    if (auxPromise) auxPromise.catch(() => {});
     const page = local?.page || await safeFetchText(raw, { maxBytes: 512_000 });
     const ttfb = Date.now() - t0;
     if (page.blocked_ssrf) {
@@ -152,11 +157,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     let hasRobots = null, hasSitemap = null, hasLlms = null, blockedAiBots = [];
     const unavailable = [];
     if (checkAux) {
-      const [rob, llms, sm] = local?.files || await Promise.all([
-        safeFetchText(`${origin}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
-        safeFetchText(`${origin}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
-        safeFetchText(`${origin}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 }),
-      ]);
+      const [rob, llms, sm] = local?.files || await (origin === initialOrigin && auxPromise ? auxPromise : fetchAuxFiles(origin));
       // Only a completed check can establish absence. A denial is different from a missing file.
       const observed = (res, file, valid) => {
         if (!incompletePage(res)) {
@@ -272,7 +273,7 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
       };
     }
     const html = r.text;
-    const emails = [...new Set((html.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || []).filter((e) => !/\.(png|jpg|svg|webp|css|js)$/i.test(e)))].slice(0, 10);
+    const emails = extractEmailsSafe(html, 10);
     return {
       domain: dom, url: r.url, status: r.ok ? 'ok' : `http_${r.status}`, dns_resolves: r.status > 0,
       emails, email_count: emails.length,
@@ -355,7 +356,7 @@ export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }
       const redirected = rss.url!==feedUrl && (!rss.url?.startsWith('https://') || /[?#]/.test(rss.url));
       const length = rss.headers?.get('content-length');
       const short = length!=null && !rss.capped && !rss.headers.has('content-encoding') &&
-        Number(length)!==new TextEncoder().encode(rss.text).length;
+        Number(length)!==encodeUtf8(rss.text).length;
       if (rss.ok && rss.status===200 && !short && !redirected && !rss.headers.has('content-range') &&
           rss.headers.get('cf-mitigated')!=='challenge' &&
           !/^text\/html\b/i.test(rss.headers.get('content-type')||'')) {
@@ -500,7 +501,7 @@ async function readEdgar(url, maxBytes, signal, decode = null) {
   // HTTP 200 is not evidence of a complete submission. Cache the validated
   // public observation only, never raw documents or access denials.
   const response = await fetchText(url, { maxBytes, decode, retries: 0, requireFull200:true, redirect:'manual',
-    headers:{'user-agent':'UltrathinkLabs/4.0 (contact@eurocompliancestudio.com)'} });
+    headers:{'user-agent':`UltrathinkLabs/${release.version} (contact@eurocompliancestudio.com)`} });
   if (!response.ok) throw new FeedUnavailable('SEC', response.status);
   return response.text;
 }

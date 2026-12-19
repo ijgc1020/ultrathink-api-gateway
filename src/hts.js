@@ -9,12 +9,14 @@ const reference = { edition, published, url, sha256, archive:archiveURL, catalog
 const HOUR = 3600000;
 let observed;
 let cachedIndex = null;
-let loadingIndex = null;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
     const res = await assets.fetch(new Request('https://assets.invalid/_internal/hts.json'));
-    if (!res.ok) throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+    }
     return res.json();
   }
   if (typeof process !== 'undefined' && process.versions?.node) {
@@ -28,27 +30,27 @@ async function readIndexPayload(assets) {
 
 async function loadIndex(assets) {
   if (cachedIndex) return cachedIndex;
-  if (!loadingIndex) {
-    loadingIndex = readIndexPayload(assets).then(data => {
-      if (!data?.chapters || typeof data.pool !== 'string') {
-        throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
-      }
-      cachedIndex = {
-        chapters: data.chapters,
-        chapterKeys: Object.keys(data.chapters).sort(),
-        pool: data.pool,
-      };
-      return cachedIndex;
-    }).finally(() => {
-      loadingIndex = null;
-    });
+  const data = await readIndexPayload(assets);
+  if (!data?.chapters || typeof data.pool !== 'string') {
+    throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
   }
-  return loadingIndex;
+  const chapterKeys = Object.keys(data.chapters).sort();
+  const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, data.chapters[k].replaceAll('\u0130', 'i').toLowerCase()]));
+  cachedIndex = {
+    chapters: data.chapters,
+    chaptersLower,
+    chapterKeys,
+    pool: data.pool,
+  };
+  return cachedIndex;
 }
 
 export function clearHtsIndexCache() {
   cachedIndex = null;
-  loadingIndex = null;
+}
+
+export function clearHtsScheduleCache() {
+  observed = undefined;
 }
 
 export function catalogStatus(html,now) {
@@ -79,16 +81,20 @@ export function catalogStatus(html,now) {
 // The published schedule is a dated reference. A missing, stale, or newer
 // catalog disables automatic estimates. No search or shipment data is sent.
 async function schedule() {
-  if (observed?.until > Date.now()) return observed.info;
+  const now = Date.now();
+  if (observed && now >= observed.at && observed.until > now) return observed.info;
   const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
     retries:0, requireFull200:true, redirect:'manual'});
-  const latest = res.ok && catalogStatus(res.text,Date.now());
+  const doneAt = Date.now();
+  const latest = res.ok && catalogStatus(res.text,doneAt);
   const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
-  const info = {...reference, status, ...latest, checked_at:new Date().toISOString()};
+  const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
   if (latest) {
     const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
     const rollover = Date.UTC(Number(edition.slice(0,4))+1,0,1);
-    observed = { info, until:Math.min(Date.now()+HOUR, expires, rollover) };
+    observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
+  } else {
+    observed = { info, at:doneAt, until:doneAt+60_000 };
   }
   return info;
 }
@@ -97,7 +103,8 @@ function pooled(pool, offset) {
   return pool.slice(offset,pool.indexOf('\n',offset));
 }
 function unpack(pool, chunk, start, schedule, suggestion) {
-  const [digits,description,fields] = chunk.slice(start,chunk.indexOf('\n',start)).split('\t');
+  const end = chunk.indexOf('\n',start);
+  const [digits,description,fields] = (end < 0 ? chunk.slice(start) : chunk.slice(start,end)).split('\t');
   const [rate,units,parents,inherited] = JSON.parse(fields);
   const [general,special,other,footnotes,additional,quota] = JSON.parse(pooled(pool, rate));
   const code = digits.replace(/(\d{4})(\d{2})?(\d{2})?(\d{2})?/, (_, ...parts) => parts.slice(0,4).filter(Boolean).join('.'));
@@ -110,7 +117,7 @@ function unpack(pool, chunk, start, schedule, suggestion) {
 
 export async function lookupPublished(keyword,limit,assets) {
   if (!keyword?.trim() || /[\x00-\x1f\x7f]/.test(keyword)) throw new TypeError('Invalid search term');
-  const [{ chapters, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
+  const [{ chapters, chaptersLower, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
   const rows = [];
   rows.schedule = {...info};
   const suggestion = /^laptops?$/i.test(keyword);
@@ -126,19 +133,23 @@ export async function lookupPublished(keyword,limit,assets) {
   }
   // Only descriptions are searchable. Never match a rate, a reference in a
   // footnote or a number internal to the packed data.
-  const term = new RegExp(keyword.replace(/[.*+?^$()|[\]\\]/g,'\\$&'),'ig');
+  const needle = keyword.replaceAll('\u0130', 'i').toLowerCase();
   for (const chapter of chapterKeys) {
     const chunk = chapters[chapter];
-    let hit;
-    term.lastIndex = 0;
-    while ((hit=term.exec(chunk))) {
-      const start = chunk.lastIndexOf('\n',hit.index)+1;
-      const desc = chunk.indexOf('\t',start)+1;
-      if (hit.index>=desc && hit.index+hit[0].length<=chunk.indexOf('\t',desc)) {
-        rows.push(unpack(pool,chunk,start,info,false));
-        if (rows.length===limit) return rows;
+    const low = chaptersLower[chapter];
+    let pos = 0;
+    while ((pos = low.indexOf(needle, pos)) >= 0) {
+      const start = low.lastIndexOf('\n', pos) + 1;
+      const desc = low.indexOf('\t', start) + 1;
+      if (desc > 0 && pos < desc) { pos = desc; continue; }
+      const descEnd = desc > 0 ? low.indexOf('\t', desc) : -1;
+      if (desc > 0 && descEnd > desc && pos >= desc && pos + needle.length <= descEnd) {
+        rows.push(unpack(pool, chunk, start, info, false));
+        if (rows.length === limit) return rows;
       }
-      term.lastIndex = chunk.indexOf('\n',start);
+      const nl = low.indexOf('\n', start);
+      if (nl < 0) break;
+      pos = nl + 1;
     }
   }
   return rows;

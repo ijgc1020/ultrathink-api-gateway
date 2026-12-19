@@ -1,3 +1,4 @@
+import release from '../server.json' with { type: 'json' };
 import { ownershipFiling, units, dollars } from './sec_transactions.js';
 /**
  * Ultrathink Agent Decision Desk data engines.
@@ -5,12 +6,12 @@ import { ownershipFiling, units, dollars } from './sec_transactions.js';
  * Company checks require registry coverage and exact French notice identifiers.
  */
 
-import { auditEuSiteCompliance } from './engines_compliance.js';
+import { auditEuSiteCompliance, createSharedSiteProbes } from './engines_compliance.js';
 import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat, registryTarget } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
-import { clampInt, fetchJson, fetchText, mapConcurrent, round, safeFetchText } from './utils.js';
+import { assertSafePublicHttpUrl, clampInt, extractEmailsSafe, fetchJson, fetchText, isTagBoundaryChar, mapConcurrent, round, safeFetchText } from './utils.js';
 
-const SEC_UA = 'UltrathinkLabs/4.0 (contact@eurocompliancestudio.com)';
+const SEC_UA = `UltrathinkLabs/${release.version} (contact@eurocompliancestudio.com)`;
 const TICKER_CACHE_TTL_MS = 3_600_000;
 const KALSHI_CACHE_TTL_MS = 12_000;
 const MAX_FORM4_FILINGS = 10;
@@ -92,7 +93,9 @@ const PROMPT_INJECTION_PATTERNS = [
 ];
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
-let kalshiCache = { expires: 0, markets: [] };
+let loadingTickerMap = null;
+let kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
+let loadingKalshi = null;
 
 function badRequest(error) {
   return { __httpError: true, status: 400, error };
@@ -131,6 +134,37 @@ function tickerLookup(byTicker, symbol) {
   return entry;
 }
 
+async function fetchSecTickerDirectory() {
+  const r = await fetchJson('https://www.sec.gov/files/company_tickers.json', {
+    headers: { 'user-agent': SEC_UA },
+    timeoutMs: 9000,
+    maxBytes: 2_500_000,
+    requireFull200: true,
+    cfCacheTtl: 3600,
+  });
+  if (!completeJson(r) || !completeSecRecord(r.data)) unavailableTickerMap();
+  const byTicker = new Map();
+  let complete = true;
+  for (const row of Object.values(r.data)) {
+    const cik = secCik(row?.cik_str);
+    const ticker = typeof row?.ticker === 'string' ? row.ticker.trim().toUpperCase() : '';
+    if (!completeSecRecord(row) || !cik || !ticker) {
+      complete = false;
+      continue;
+    }
+    if (byTicker.has(ticker) && byTicker.get(ticker)?.cik !== cik) {
+      complete = false;
+      byTicker.set(ticker, null);
+      continue;
+    }
+    byTicker.set(ticker, { cik, ticker, title: typeof row.title === 'string' ? row.title : '' });
+  }
+  if (complete && byTicker.size) {
+    tickerMapCache = { expires: Date.now() + TICKER_CACHE_TTL_MS, byTicker };
+  }
+  return { byTicker, complete };
+}
+
 async function resolveSecTicker(rawInput) {
   const clean = normalizeTickerInput(rawInput);
   if (!clean) return null;
@@ -140,35 +174,14 @@ async function resolveSecTicker(rawInput) {
   }
   const now = Date.now();
   if (now > tickerMapCache.expires || tickerMapCache.byTicker.size === 0) {
-    const r = await fetchJson('https://www.sec.gov/files/company_tickers.json', {
-      headers: { 'user-agent': SEC_UA },
-      timeoutMs: 9000,
-      maxBytes: 2_500_000,
-      requireFull200: true,
-      cfCacheTtl: 3600,
-    });
-    if (!completeJson(r) || !completeSecRecord(r.data)) unavailableTickerMap();
-    const byTicker = new Map();
-    let complete = true;
-    for (const row of Object.values(r.data)) {
-      const cik = secCik(row?.cik_str);
-      const ticker = typeof row?.ticker === 'string' ? row.ticker.trim().toUpperCase() : '';
-      if (!completeSecRecord(row) || !cik || !ticker) {
-        complete = false;
-        continue;
-      }
-      if (byTicker.has(ticker) && byTicker.get(ticker)?.cik !== cik) {
-        complete = false;
-        byTicker.set(ticker, null);
-        continue;
-      }
-      byTicker.set(ticker, { cik, ticker, title: typeof row.title === 'string' ? row.title : '' });
+    if (!loadingTickerMap) {
+      loadingTickerMap = fetchSecTickerDirectory().finally(() => { loadingTickerMap = null; });
     }
+    const { byTicker, complete } = await loadingTickerMap;
     // Do not cache a damaged directory or interpret its omissions as invalid symbols.
     if (!complete || !byTicker.size) {
       return tickerLookup(byTicker, clean) ?? unavailableTickerMap();
     }
-    tickerMapCache = { expires: now + TICKER_CACHE_TTL_MS, byTicker };
   }
   return tickerLookup(tickerMapCache.byTicker, clean) ?? null;
 }
@@ -226,9 +239,16 @@ function reportedNumber(value) {
   return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : null;
 }
 
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 function secDate(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
-    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  if (typeof value !== 'string' || value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) return false;
+  let y = 0, m = 0, d = 0;
+  for (let i = 0; i < 4; i++) { const c = value.charCodeAt(i) - 48; if (c < 0 || c > 9) return false; y = y * 10 + c; }
+  for (let i = 5; i < 7; i++) { const c = value.charCodeAt(i) - 48; if (c < 0 || c > 9) return false; m = m * 10 + c; }
+  for (let i = 8; i < 10; i++) { const c = value.charCodeAt(i) - 48; if (c < 0 || c > 9) return false; d = d * 10 + c; }
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxDay = m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : DAYS_IN_MONTH[m];
+  return d <= maxDay;
 }
 
 function collectFactEntries(factMaps, tagNames, unit) {
@@ -298,7 +318,7 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
   return { latest: latest.val, prev: null, start: latest.start || null, end: latest.end, form: latest.form };
 }
 
-function fetchSecCompanyFacts(cik) {
+function fetchSecCompanyFacts(cik, signal = null) {
   return fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 7000,
@@ -306,6 +326,7 @@ function fetchSecCompanyFacts(cik) {
     retries: 0,
     requireFull200: true,
     cfCacheTtl: 21600,
+    signal,
   }).catch(() => ({ ok: false, data: null }));
 }
 
@@ -314,9 +335,14 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, p
   function unavailable() {
     return {
       status: 'unavailable',
+      accounting_standard: null,
       revenue_latest_usd: null,
+      revenue_period_start: null,
+      revenue_period_end: null,
       revenue_yoy_pct: null,
       net_income_latest_usd: null,
+      operating_income_period_start: null,
+      operating_income_period_end: null,
       operating_margin_pct: null,
       cash_and_equivalents_usd: null,
       cash_period_end: null,
@@ -458,15 +484,24 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     requireFull200:true,
     cfCacheTtl: 300,
   });
-  const factsFetch = fetchSecCompanyFacts(resolved.cik);
-  const subRes = await subPromise;
+  const factsCtrl = new AbortController();
+  const factsFetch = fetchSecCompanyFacts(resolved.cik, factsCtrl.signal);
+  let subRes;
+  try {
+    subRes = await subPromise;
+  } catch (err) {
+    factsCtrl.abort();
+    throw err;
+  }
   if (subRes.status === 404) {
+    factsCtrl.abort();
     return badRequest(`SEC EDGAR has no registrant record for CIK ${resolved.cik}.`);
   }
   if (!completeJson(subRes) || !completeSecRecord(subRes.data) || !completeSecRecord(subRes.data?.filings) ||
       !completeSecRecord(subRes.data.filings.recent) ||
       !Array.isArray(subRes.data.filings.recent.form) ||
       subRes.data.filings.recent.form.some(f=>typeof f!=='string' || !f.trim())) {
+    factsCtrl.abort();
     const err = new Error(`SEC EDGAR submissions unavailable for CIK ${resolved.cik} (HTTP ${subRes.status || 0}).`);
     err.statusCode = 503;
     throw err;
@@ -474,6 +509,7 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
 
   const sub = subRes.data;
   if (sub.cik!=null && secCik(sub.cik)!==resolved.cik) {
+    factsCtrl.abort();
     throw Object.assign(new Error('SEC submission identity unavailable.'),{statusCode:503});
   }
   const company = {
@@ -853,7 +889,8 @@ function normalizedTitle(s) {
 }
 
 export function clearKalshiCache() {
-  kalshiCache = { expires: 0, markets: [] };
+  kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
+  loadingKalshi = null;
 }
 
 function parseKalshiPrice(dollars, cents) {
@@ -871,39 +908,65 @@ function expiryTime(value) {
   return Number.isFinite(time) && new Date(day).toISOString().startsWith(day) ? time : NaN;
 }
 
+async function fetchKalshiMarkets() {
+  const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
+  if (!completeJson(r) || !Array.isArray(r.data?.events)) return null;
+  const flat = [];
+  const byTitle = new Map();
+  for (const ev of r.data.events) {
+    if (!completeRecord(ev)) return null;
+    if (String(ev.event_ticker || '').startsWith('KXMVE')) continue;
+    if (!Array.isArray(ev.markets)) return null;
+    for (const m of ev.markets) {
+      if (!completeRecord(m) || typeof m.ticker !== 'string' || !m.ticker.trim()) return null;
+      if (m.ticker.startsWith('KXMVE')) continue;
+      flat.push(m);
+      if (m.status && !['open', 'active'].includes(m.status)) continue;
+      if (m.market_type && m.market_type !== 'binary') continue;
+      const mTitle = normalizedTitle(m.title);
+      if (!mTitle) continue;
+      const closeMs = expiryTime(m.close_time);
+      if (!Number.isFinite(closeMs)) continue;
+      if (m.subtitle && normalizedTitle(m.subtitle) !== mTitle) continue;
+      if (m.yes_sub_title && !['yes', mTitle].includes(normalizedTitle(m.yes_sub_title))) continue;
+      if (m.no_sub_title && normalizedTitle(m.no_sub_title) !== 'no') continue;
+      let bucket = byTitle.get(mTitle);
+      if (!bucket) { bucket = []; byTitle.set(mTitle, bucket); }
+      bucket.push({ m, closeMs });
+    }
+  }
+  const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, markets: flat, byTitle };
+  kalshiCache = entry;
+  return entry;
+}
+
 async function matchKalshiMarket(question, polyYesMid, endMs) {
   const empty = {
     status: 'ok', matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null,
     yes_ask_size: null, yes_bid_size: null, prob_diff_bps: null, spread_vs_polymarket_bps: null, similarity_score: 0,
   };
   const now = Date.now();
-  if (now >= kalshiCache.expires || !kalshiCache.markets.length) {
-    const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
-    if (!completeJson(r) || !Array.isArray(r.data?.events)) return { ...empty, status: 'unavailable' };
-    const flat = [];
-    for (const ev of r.data.events) {
-      if (!completeRecord(ev)) return { ...empty, status: 'unavailable' };
-      if (String(ev.event_ticker || '').startsWith('KXMVE')) continue;
-      if (!Array.isArray(ev.markets)) return { ...empty, status: 'unavailable' };
-      for (const m of ev.markets) {
-        if (!completeRecord(m) || typeof m.ticker !== 'string' || !m.ticker.trim()) return { ...empty, status: 'unavailable' };
-        if (!m.ticker.startsWith('KXMVE')) flat.push(m);
-      }
+  let cache = kalshiCache;
+  if (now >= cache.expires || !cache.markets.length) {
+    if (!loadingKalshi) {
+      loadingKalshi = fetchKalshiMarkets().finally(() => { loadingKalshi = null; });
     }
-    kalshiCache = { expires: now + KALSHI_CACHE_TTL_MS, markets: flat };
+    cache = await loadingKalshi;
+    if (!cache) return { ...empty, status: 'unavailable' };
   }
   const title = normalizedTitle(question);
   if (!title || !Number.isFinite(endMs) || endMs <= now) return empty;
-  const matches = kalshiCache.markets.filter(m => {
-    if (normalizedTitle(m.title) !== title || (m.status && !['open', 'active'].includes(m.status))) return false;
-    if (m.market_type && m.market_type !== 'binary') return false;
-    if (expiryTime(m.close_time) !== endMs) return false;
-    if (m.subtitle && normalizedTitle(m.subtitle) !== title) return false;
-    if (m.yes_sub_title && !['yes', title].includes(normalizedTitle(m.yes_sub_title))) return false;
-    return !m.no_sub_title || normalizedTitle(m.no_sub_title) === 'no';
-  });
-  if (matches.length !== 1) return empty;
-  const best = matches[0];
+  const bucket = cache.byTitle.get(title);
+  if (!bucket) return empty;
+  let best = null;
+  let count = 0;
+  for (let i = 0; i < bucket.length; i++) {
+    if (bucket[i].closeMs === endMs) {
+      best = bucket[i].m;
+      if (++count > 1) return empty;
+    }
+  }
+  if (count !== 1) return empty;
   const ask = parseKalshiPrice(best.yes_ask_dollars, best.yes_ask);
   const bid = parseKalshiPrice(best.yes_bid_dollars, best.yes_bid);
   const diff = ask && bid && ask > bid && polyYesMid > 0 && polyYesMid < 1
@@ -1503,11 +1566,16 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   const cleanVatN = String(vatNumber || '').trim();
   let vat;
   let kybRows;
+  let siteCtrl = null;
   let sitePromise = null;
   let ucpPromise = null;
   try {
     vat = normalizeVat({ country, vatCountry, vatNumber: cleanVatN });
     if (!cleanQ && !cleanUrl && !vat) return badRequest('Supply a company name, public website or VAT number.');
+    if (cleanUrl) {
+      try { assertSafePublicHttpUrl(cleanUrl); }
+      catch { return badRequest('Target URL must be a public HTTP or HTTPS site.'); }
+    }
     if (cleanQ && !vat) {
       if (!['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'].includes(cleanCountry)) {
         return badRequest('Use FR, PL, CZ, NO, BR or GLOBAL for registry lookups.');
@@ -1515,8 +1583,10 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
       registryTarget(cleanCountry, cleanQ);
     }
     if (cleanUrl) {
-      sitePromise = auditEuSiteCompliance(cleanUrl, renderOwnHomepage);
-      ucpPromise = auditUcpAndAgenticCommerce(cleanUrl);
+      siteCtrl = new AbortController();
+      const shared = renderOwnHomepage?.(cleanUrl) ? null : createSharedSiteProbes(cleanUrl, siteCtrl.signal);
+      sitePromise = auditEuSiteCompliance(cleanUrl, renderOwnHomepage, shared, siteCtrl.signal);
+      ucpPromise = auditUcpAndAgenticCommerce(cleanUrl, shared, siteCtrl.signal);
       sitePromise.catch(() => {});
       ucpPromise.catch(() => {});
     }
@@ -1525,20 +1595,33 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
       query: cleanQ, country: cleanCountry, vatCountry, vatNumber: cleanVatN, limit: 8,
     }) : [];
   } catch (err) {
+    siteCtrl?.abort();
     if (err instanceof KybInvalidInput) return badRequest(err.message);
     throw err;
   }
-  if (vat && kybRows[0]?.valid !== true) return badRequest('VIES did not validate this VAT number. Check the issuing country and number.');
+  if (vat && kybRows[0]?.valid !== true) {
+    siteCtrl?.abort();
+    return badRequest('VIES did not validate this VAT number. Check the issuing country and number.');
+  }
 
   const needKyb = Boolean(cleanQ || vat);
   const needBodacc = !vat && cleanCountry === 'FR' && kybRows.length > 0;
   const ids = kybRows.map(r => r.siren);
-  if (needBodacc && ids.some(id => !id)) throw new KybSourceUnavailable(503, 'FR_REGISTRATION_ID');
-  const [exactInsolvency, siteRes, ucpRes] = await Promise.all([
-    needBodacc ? engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 }) : [],
-    sitePromise ?? null,
-    ucpPromise ?? null,
-  ]);
+  if (needBodacc && ids.some(id => !id)) {
+    siteCtrl?.abort();
+    throw new KybSourceUnavailable(503, 'FR_REGISTRATION_ID');
+  }
+  let exactInsolvency, siteRes, ucpRes;
+  try {
+    [exactInsolvency, siteRes, ucpRes] = await Promise.all([
+      needBodacc ? engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 }) : [],
+      sitePromise ?? null,
+      ucpPromise ?? null,
+    ]);
+  } catch (err) {
+    siteCtrl?.abort();
+    throw err;
+  }
   if (siteRes?.blocked_ssrf || ucpRes?.blocked_ssrf) {
     return badRequest('Target URL must be a public HTTP or HTTPS site.');
   }
@@ -1644,86 +1727,82 @@ function decodeHtmlEntities(str) {
     });
 }
 
-/** O(n) non-backtracking HTML comment/tag stripper with strict tag-boundary & spaced closing tag handling. */
-function isTagBoundaryChar(ch) {
-  return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
-}
+/** O(n) non-backtracking HTML comment/tag helpers are shared from ./utils.js. */
 
-function stripCommentLinear(html) {
-  let out = '';
-  let pos = 0;
-  while (pos < html.length) {
-    const start = html.indexOf('<!--', pos);
-    if (start === -1) { out += html.slice(pos); break; }
-    out += html.slice(pos, start);
-    const end = html.indexOf('-->', start + 4);
-    if (end === -1) break;
-    out += ' ';
-    pos = end + 3;
-  }
-  return out;
-}
+const SKIP_BLOCK_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
+const BLOCK_NEWLINE_TAGS = new Set(['p', 'div', 'section', 'article', 'br', 'tr', '/h1', '/h2', '/h3']);
+const ATTR_RE_MAP = Object.assign(Object.create(null), {
+  name: /\bname\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+  property: /\bproperty\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+  content: /\bcontent\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+  rel: /\brel\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+  href: /\bhref\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+});
 
-function stripTagBlockLinear(html, tag) {
-  const low = html.toLowerCase();
-  const openNeedle = `<${tag}`;
-  const closeNeedle = `</${tag}`;
-  let out = '';
-  let pos = 0;
-  while (pos < html.length) {
-    const start = low.indexOf(openNeedle, pos);
-    if (start === -1) { out += html.slice(pos); break; }
-    const nextCh = low[start + openNeedle.length];
-    if (!isTagBoundaryChar(nextCh)) {
-      out += html.slice(pos, start + openNeedle.length);
-      pos = start + openNeedle.length;
-      continue;
-    }
-    out += html.slice(pos, start);
-    const openEnd = html.indexOf('>', start + openNeedle.length);
-    if (openEnd === -1) break;
-    // Handle self-closing tags like <svg/> cleanly
-    if (html[openEnd - 1] === '/') { pos = openEnd + 1; continue; }
-    let searchClose = openEnd + 1;
-    let closedAt = -1;
-    while (searchClose < html.length) {
-      const cIdx = low.indexOf(closeNeedle, searchClose);
-      if (cIdx === -1) break;
-      const cNext = low[cIdx + closeNeedle.length];
-      if (!isTagBoundaryChar(cNext)) { searchClose = cIdx + closeNeedle.length; continue; }
-      const cEnd = html.indexOf('>', cIdx + closeNeedle.length);
-      closedAt = cEnd === -1 ? html.length : cEnd + 1;
-      break;
-    }
-    if (closedAt === -1) break;
-    out += ' ';
-    pos = closedAt;
-  }
-  return out;
-}
+const lowerSameLen = (s) => s.replaceAll('\u0130', 'i').toLowerCase();
 
-export function htmlToCleanMarkdown(html, maxChars = 12000) {
-  let s = stripCommentLinear(String(html || ''));
-  for (const tag of ['script', 'style', 'noscript', 'svg', 'iframe', 'template']) {
-    s = stripTagBlockLinear(s, tag);
-  }
-  // Linear single-pass tag tokenizer — strictly O(n), zero backtracking
+export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
+  const s = String(html || '');
+  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
+  const len = s.length;
+  const limit = maxChars * 2;
   let out = '';
   let i = 0;
-  const len = s.length;
-  while (i < len && out.length < maxChars * 2) {
+  while (i < len && out.length < limit) {
     const lt = s.indexOf('<', i);
     if (lt === -1) { out += s.slice(i); break; }
     if (lt > i) out += s.slice(i, lt);
+    if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
+      const end = s.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      out += ' ';
+      i = end + 3;
+      continue;
+    }
     const gt = s.indexOf('>', lt + 1);
     if (gt === -1) break;
-    const tagRaw = s.slice(lt + 1, gt).trim().toLowerCase();
-    const tagName = tagRaw.split(/[\s/]/, 1)[0];
+    const nextLt = s.indexOf('<', lt + 1);
+    if (nextLt !== -1 && nextLt < gt) {
+      out += s.slice(lt, nextLt);
+      i = nextLt;
+      continue;
+    }
+    let p = lt + 1;
+    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    let endName = p;
+    if (endName < gt && low.charCodeAt(endName) === 47) endName++;
+    while (endName < gt) {
+      const c = low.charCodeAt(endName);
+      if (c <= 32 || c === 47) break;
+      endName++;
+    }
+    const tagName = low.slice(p, endName);
+    if (SKIP_BLOCK_TAGS.has(tagName)) {
+      if (s.charCodeAt(gt - 1) === 47) { i = gt + 1; continue; }
+      const closeNeedle = `</${tagName}`;
+      let searchClose = gt + 1;
+      let closedAt = -1;
+      while (searchClose < len) {
+        const cIdx = low.indexOf(closeNeedle, searchClose);
+        if (cIdx === -1) break;
+        if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
+          searchClose = cIdx + closeNeedle.length;
+          continue;
+        }
+        const cEnd = s.indexOf('>', cIdx + closeNeedle.length);
+        closedAt = cEnd === -1 ? len : cEnd + 1;
+        break;
+      }
+      if (closedAt === -1) break;
+      out += ' ';
+      i = closedAt;
+      continue;
+    }
     if (tagName === 'h1') out += '\n# ';
     else if (tagName === 'h2') out += '\n## ';
     else if (tagName === 'h3') out += '\n### ';
     else if (tagName === 'li') out += '\n- ';
-    else if (tagName === 'p' || tagName === 'div' || tagName === 'section' || tagName === 'article' || tagName === 'br' || tagName === 'tr' || tagName === '/h1' || tagName === '/h2' || tagName === '/h3') out += '\n';
+    else if (BLOCK_NEWLINE_TAGS.has(tagName)) out += '\n';
     else out += ' ';
     i = gt + 1;
   }
@@ -1732,9 +1811,9 @@ export function htmlToCleanMarkdown(html, maxChars = 12000) {
 }
 
 /** O(n) linear detector for hidden CSS prompt-injection traps (zero backtracking on 50k style attrs). */
-function detectHiddenCssInjectionLinear(html) {
+function detectHiddenCssInjectionLinear(html, preLower = null) {
   const s = String(html || '');
-  const low = s.toLowerCase();
+  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
   const markers = ['display:none', 'display: none', 'opacity:0', 'opacity: 0', 'font-size:0', 'font-size: 0'];
   const payloadRe = /(?:ignore\s+previous|system\s+prompt|override\s+instructions|developer\s+instructions)/i;
   for (const mk of markers) {
@@ -1756,15 +1835,17 @@ function detectHiddenCssInjectionLinear(html) {
   return null;
 }
 
-export function scanPromptInjection(html, markdown) {
+export function scanPromptInjection(html, markdown, preLower = null) {
   const matches = [];
-  const boundedHtml = String(html || '').slice(0, 250_000);
+  const rawHtml = String(html || '');
+  const boundedHtml = rawHtml.slice(0, 250_000);
+  const boundedLow = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 250_000) : null;
   const boundedMd = String(markdown || '').slice(0, 250_000);
   for (const p of PROMPT_INJECTION_PATTERNS) {
     const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
     if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
   }
-  const hiddenHit = detectHiddenCssInjectionLinear(boundedHtml);
+  const hiddenHit = detectHiddenCssInjectionLinear(boundedHtml, boundedLow);
   if (hiddenHit) matches.push(hiddenHit);
   const risk = matches.some((m) => m.severity === 'HIGH')
     ? 'HIGH'
@@ -1776,10 +1857,10 @@ export function scanPromptInjection(html, markdown) {
 
 /** O(n) linear extractors for <title>, <meta name="description">, <link rel="canonical">, and <a href=> count. */
 function extractAttrLinear(tagStr, attrName) {
-  const low = tagStr.toLowerCase();
-  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]{0,600})"|'([^']{0,600})')`, 'i');
+  const re = ATTR_RE_MAP[attrName] || new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]{0,600})"|'([^']{0,600})')`, 'i');
   const m = tagStr.match(re);
   if (m) return (m[1] ?? m[2] ?? '').trim();
+  const low = tagStr.toLowerCase();
   const idx = low.indexOf(`${attrName}=`);
   if (idx === -1) return '';
   return tagStr.slice(idx + attrName.length + 1).split(/[\s>]/, 1)[0].replace(/^["']|["']$/g, '').trim();
@@ -1842,8 +1923,9 @@ function extractHeadingsLinear(markdown) {
   return out;
 }
 
-function countLinksLinear(html) {
-  const low = String(html || '').toLowerCase();
+function countLinksLinear(html, preLower = null) {
+  const s = String(html || '');
+  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
   let count = 0;
   let pos = 0;
   while (pos < low.length) {
@@ -1892,7 +1974,7 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
   const { title, metaDesc, canonical, openGraph } = extractHeadMetadataLinear(html, res.url);
 
   const jsonLd = [];
-  const lowHtml = html.toLowerCase();
+  const lowHtml = lowerSameLen(html);
   let ldPos = 0;
   while (jsonLd.length < 6) {
     const idx = lowHtml.indexOf('application/ld+json', ldPos);
@@ -1904,14 +1986,8 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
     ldPos = bodyEnd + 9;
   }
 
-  const emails = [];
-  // Bound both parts and begin at a delimiter to avoid rescanning long, unbroken strings.
-  const emailPattern = /(?:^|[^a-zA-Z0-9._%+-])([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,12})\b/g;
-  for (const [, email] of html.slice(0, 250_000).matchAll(emailPattern)) {
-    if (!/\.(?:png|jpg|jpeg|svg|webp|gif|css|js)$/i.test(email) && !emails.includes(email)) emails.push(email);
-    if (emails.length === 15) break;
-  }
-  const linksCount = countLinksLinear(html);
+  const emails = extractEmailsSafe(html, 15);
+  const linksCount = countLinksLinear(html, lowHtml);
 
   const tech = [];
   if (lowHtml.includes('cdn.shopify.com') || lowHtml.includes('shopify.theme')) tech.push('Shopify');
@@ -1923,12 +1999,12 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
 
   const plain = ['text/plain', 'text/markdown', 'text/x-markdown'].includes(mime)
     && !/^\s*<(?:!doctype\s+html|html|head|body|article|main|p|h1)\b/i.test(html);
-  const markdown = plain ? html.trim().slice(0, safeMax) : htmlToCleanMarkdown(html, safeMax);
+  const markdown = plain ? html.trim().slice(0, safeMax) : htmlToCleanMarkdown(html, safeMax, lowHtml);
   if (!markdown.trim()) throw Object.assign(new Error('No readable text found at the target URL.'), { statusCode: 503 });
   const wordCount = markdown ? markdown.split(/\s+/).filter(Boolean).length : 0;
   const estimatedTokens = Math.ceil(markdown.length / 4);
   const headings = extractHeadingsLinear(markdown);
-  const inj = scanPromptInjection(html, markdown);
+  const inj = scanPromptInjection(html, markdown, lowHtml);
 
   return {
     provider: 'ultrathink-labs',

@@ -1,7 +1,8 @@
-/** Shared HTTP, SSRF-safe streaming fetch, security headers, ETag/304, auth, concurrency & parsing helpers (v3.1). */
+import release from '../server.json' with { type: 'json' };
+/** Shared HTTP, SSRF-safe streaming fetch, security headers, ETag/304, auth, concurrency & parsing helpers. */
 
 export const USER_AGENT =
-  'Ultrathink Labs/3.2 (+https://eurocompliancestudio.com/integrations#help)';
+  `Ultrathink Labs/${release.version} (+https://eurocompliancestudio.com/integrations#help)`;
 
 export const AI_BOTS = ['gptbot', 'claudebot', 'anthropic-ai', 'perplexitybot', 'oai-searchbot', 'google-extended'];
 export const DEFAULT_PRO_CHECKOUT_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing';
@@ -35,6 +36,7 @@ export function completePublicHit(response) {
   return /\bpublic\b/i.test(policy) && !/\b(private|no-store|no-cache)\b/i.test(policy);
 }
 export const encodeUtf8 = (s) => ENC.encode(s);
+export const decodeUtf8 = (bytes) => DEC.decode(bytes);
 
 let cachedKeySrc = null;
 let cachedKeySet = new Set();
@@ -55,8 +57,101 @@ export const parseCsv = (v, fb = '') => String(v || fb).split(',').map((s) => s.
 export const toStringArray = (v, fb = []) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : typeof v === 'string' && v.trim() ? parseCsv(v, '') : fb);
 export const sanitizeOdsql = (v) => String(v ?? '').replace(/["\\\r\n\t;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 export const sanitizeToken = (v, fb = '', maxLen = 16) => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, maxLen) || fb;
-export const csvSafeCell = (v, maxLen = 64) => { let c = String(v ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, maxLen); if (/^[=+\-@\t]/.test(c)) c = `'${c}`; return `"${c.replace(/"/g, '""')}"`; };
+export const csvSafeCell = (v, maxLen = 64) => {
+  let c = String(v ?? '').replace(/\p{Cc}/gu, ' ').trim();
+  if (maxLen != null) c = c.slice(0, maxLen);
+  if (/^[\s\p{Cf}]*[=+\-@]/u.test(c.normalize('NFKC'))) c = `'${c}`;
+  return `"${c.replace(/"/g, '""')}"`;
+};
 export const isValidLlmsTxt = (r) => Boolean(r?.ok && r.text.trim().length > 20 && !/<html/i.test(r.text.slice(0, 200)));
+export const plainFile = (r) => !/^text\/html\b/i.test(r.headers?.get('content-type') || '')
+  && !/^\s*[\[{]/.test(r.text) && !/<(?:!doctype|html|head|body)\b|[\u0000\ufffd]/i.test(r.text);
+export const completeRecord = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value)
+  && !value.error && !value.partial && !value.incomplete && !value.truncated
+  && value.success !== false && value.ok !== false && value.complete !== false
+  && (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0)));
+export const completeJson = (r) => Boolean(r?.ok && r.status === 200 && (Array.isArray(r.data) || completeRecord(r.data)));
+const SAFE_EMAIL_RE = /(?:^|[^a-zA-Z0-9._%+-])([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,12})\b/g;
+export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
+  const out = [];
+  for (const [, email] of String(html || '').slice(0, maxScan).matchAll(SAFE_EMAIL_RE)) {
+    if (!/\.(?:png|jpg|jpeg|svg|webp|gif|css|js)$/i.test(email) && !out.includes(email)) out.push(email);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+export function isTagBoundaryChar(ch) {
+  return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+export function stripCommentLinear(html) {
+  const s = String(html || '');
+  let out = '';
+  let pos = 0;
+  while (pos < s.length) {
+    const start = s.indexOf('<!--', pos);
+    if (start === -1) { out += s.slice(pos); break; }
+    out += s.slice(pos, start);
+    const end = s.indexOf('-->', start + 4);
+    if (end === -1) break;
+    out += ' ';
+    pos = end + 3;
+  }
+  return out;
+}
+export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'template']) {
+  const s = String(html || '');
+  const tags = tagNames instanceof Set ? tagNames : new Set(tagNames);
+  const low = s.replaceAll('\u0130', 'i').toLowerCase();
+  const len = s.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const lt = s.indexOf('<', i);
+    if (lt === -1) { out += s.slice(i); break; }
+    if (lt > i) out += s.slice(i, lt);
+    const gt = s.indexOf('>', lt + 1);
+    if (gt === -1) { out += s.slice(lt); break; }
+    const nextLt = s.indexOf('<', lt + 1);
+    if (nextLt !== -1 && nextLt < gt) {
+      out += s.slice(lt, nextLt);
+      i = nextLt;
+      continue;
+    }
+    let p = lt + 1;
+    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    let endName = p;
+    while (endName < gt) {
+      const c = low.charCodeAt(endName);
+      if (c <= 32 || c === 47) break;
+      endName++;
+    }
+    const tagName = low.slice(p, endName);
+    if (tags.has(tagName) && isTagBoundaryChar(low[endName])) {
+      if (s.charCodeAt(gt - 1) === 47) { out += ' '; i = gt + 1; continue; }
+      const closeNeedle = `</${tagName}`;
+      let searchClose = gt + 1;
+      let closedAt = -1;
+      while (searchClose < len) {
+        const cIdx = low.indexOf(closeNeedle, searchClose);
+        if (cIdx === -1) break;
+        if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
+          searchClose = cIdx + closeNeedle.length;
+          continue;
+        }
+        const cEnd = s.indexOf('>', cIdx + closeNeedle.length);
+        closedAt = cEnd === -1 ? len : cEnd + 1;
+        break;
+      }
+      out += ' ';
+      if (closedAt === -1) break;
+      i = closedAt;
+      continue;
+    }
+    out += s.slice(lt, gt + 1);
+    i = gt + 1;
+  }
+  return out;
+}
 export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 export const memoSet = (map, k, v, max = 256) => { if (map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
 
@@ -233,8 +328,11 @@ export async function readBoundedText(request, maxBytes = 1_048_576, checkLength
   return readStream(request.body, maxBytes, true, expected, null, decode);
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null } = {}) {
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null, signal = null } = {}) {
   const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort();
+  else signal?.addEventListener?.('abort', onAbort, { once: true });
   const timer = setTimeout(() => ctrl.abort(), Math.max(250, timeoutMs));
   try {
     const init = { method, headers: { 'user-agent': USER_AGENT, ...headers }, body, signal: ctrl.signal, redirect };
@@ -261,6 +359,7 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
     return { ok: false, status: 0, url, text: '', headers: null, error: String(err), ...(ctrl.signal.aborted ? {timedOut:true} : {}) };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onAbort);
   }
 }
 

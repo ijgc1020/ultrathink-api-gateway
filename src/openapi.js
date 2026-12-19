@@ -238,6 +238,7 @@ const schemas = {
       status:text, period_end:{type:['string','null']}, latest_annual_report_date:{type:['string','null']},
       xbrl_data_stale:{type:['boolean','null']}, xbrl_filing_lag_days:nullableNumber,
       revenue_latest_usd:nullableNumber, operating_margin_pct:nullableNumber,
+      cash_period_end:{type:['string','null']}, debt_period_end:{type:['string','null']}, shares_period_end:{type:['string','null']},
     }),
     cluster_summary:record({
       filings_parsed:count, filings_unavailable:count, scope:text, filing_limit:{...integer,minimum:1,maximum:10},

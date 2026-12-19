@@ -1,30 +1,17 @@
-export function directoryPanels(route, ui, links) {
-  const recall = `<section class="lookup">
-    <h2>RappelConso · France</h2>
-    <div class="row"><label for="recallCode">GTIN / EAN</label>
-      <input id="recallCode" type="text" inputmode="numeric" pattern="[0-9]{8}|[0-9]{12,14}" placeholder="8, 12, 13 or 14 digits" maxlength="14" required/>
-      <button class="pri" id="recallRun">${ui.run}</button></div>
-    <div id="recallOut" class="mut" aria-live="polite">Exact barcode matches in France’s RappelConso feed. Other countries and unlisted lots are outside this search.</div>
-  </section>`;
-  const tariff = `<section class="lookup">
-    <h2>Tariff lookup</h2>
-    <div class="row"><select aria-label="Tariff schedule" id="schedule"><option value="US">US · HTS</option><option value="UK">UK · HMRC</option></select>
-      <input id="tariff" aria-label="Product or tariff code" type="text" placeholder="Product or tariff code" maxlength="100" required/>
-      <button class="pri" id="tariffRun">Search</button></div>
-    <div id="tariffOut" class="tariff-results" aria-live="polite">Search by product or code. Verify the final classification with the source authority.</div>
-    <p><a href="/us-import-duty-calculator">Estimate base duty with a 10-digit code</a></p>
-  </section>`;
-  const vat = `<section class="lookup">
-    <h2>EU VAT number · VIES</h2>
-    <div class="row"><input id="vat" type="text" aria-label="VAT number including country prefix" pattern="[A-Za-z]{2}[0-9A-Za-z ]{2,20}" maxlength="22" placeholder="VAT number with country prefix" required/>
-      <button class="pri" id="vatRun">Look up number</button></div>
-    <div id="vatOut" class="mut" aria-live="polite">Include the two-letter country prefix. The number is sent to the public VIES service.</div>
-  </section>`;
-  const api = `<section class="lookup"><h2>50 REST endpoints · 41 MCP tools</h2><p>Remote MCP endpoint</p>
-    <div class="row"><code id="mcpEndpoint">https://api.eurocompliancestudio.com/mcp</code><button onclick="copyTxt(document.getElementById('mcpEndpoint').textContent)">Copy URL</button>
-    <a class="btn" href="https://github.com/ijgc1020/ultrathink-labs-hub" target="_blank" rel="noopener">Examples &amp; workflows ↗</a>
-    <a class="btn" href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway" target="_blank" rel="noopener">Glama MCP connector ↗</a></div>
-    <div class="row">${links}</div></section>`;
+import { escHtml } from './utils.js';
+
+const CURSOR_MCP_CFG = '{"mcpServers":{"ultrathink-decision-desk":{"url":"https://api.eurocompliancestudio.com/mcp"}}}';
+const CLAUDE_MCP_CFG = '{"mcpServers":{"ultrathink-decision-desk":{"command":"npx","args":["-y","ultrathink-decision-desk","mcp","--free"]}}}';
+
+export function directoryPanels(route, ui, links, mcpTools = []) {
+  const recall = `<section class="lookup"><h2>RappelConso · France</h2><div class="row"><label for="recallCode">GTIN / EAN</label><input id="recallCode" type="text" inputmode="numeric" pattern="[0-9]{8}|[0-9]{12,14}" placeholder="8, 12, 13 or 14 digits" maxlength="14" required/><button class="pri" id="recallRun">${ui.run}</button></div><div id="recallOut" class="mut" aria-live="polite">Exact barcode matches in France’s RappelConso feed. Other countries and unlisted lots are outside this search.</div></section>`;
+  const tariff = `<section class="lookup"><h2>Tariff lookup</h2><div class="row"><select aria-label="Tariff schedule" id="schedule"><option value="US">US · HTS</option><option value="UK">UK · HMRC</option></select><input id="tariff" aria-label="Product or tariff code" type="text" placeholder="Product or tariff code" maxlength="100" required/><button class="pri" id="tariffRun">Search</button></div><div id="tariffOut" class="tariff-results" aria-live="polite">Search by product or code. Verify the final classification with the source authority.</div><p><a href="/us-import-duty-calculator">Estimate base duty with a 10-digit code</a></p></section>`;
+  const vat = `<section class="lookup"><h2>EU VAT number · VIES</h2><div class="row"><input id="vat" type="text" aria-label="VAT number including country prefix" pattern="[A-Za-z]{2}[0-9A-Za-z ]{2,20}" maxlength="22" placeholder="VAT number with country prefix" required/><button class="pri" id="vatRun">Look up number</button></div><div id="vatOut" class="mut" aria-live="polite">Include the two-letter country prefix. The number is sent to the public VIES service.</div></section>`;
+  const toolsList = mcpTools.length
+    ? `<details class="mcp-cat" open><summary>Browse all ${mcpTools.length} read-only MCP tools</summary><div class="row" style="margin:10px 0"><input id="mcpFilter" type="search" placeholder="Filter MCP tools by name or task…" oninput="filterMcpTools(this.value)" aria-label="Filter MCP tools" aria-controls="mcpList" style="flex:1;min-width:200px"/><span id="mcpCount" class="mut" role="status">Showing ${mcpTools.length} of ${mcpTools.length} tools</span></div><ul id="mcpList" class="mcp-list">${mcpTools.map((t) => `<li><div class="mcp-hd"><code>${escHtml(t.name)}</code><span class="cmd-tag">read-only</span></div><span class="mut">${escHtml(t.description)}</span></li>`).join('')}</ul></details>`
+    : `<p style="margin:10px 0 0"><a href="/mcp-tools-directory">Browse all 41 MCP tools &amp; client configs →</a></p>`;
+  const clientCfgs = `<details class="mcp-cfg"><summary>Claude Desktop &amp; Cursor JSON config</summary><div class="mcp-cfg-grid"><div><strong>Cursor / Streamable HTTP</strong><pre>${escHtml(CURSOR_MCP_CFG)}</pre><button type="button" class="sm" onclick="copyTxt(this.previousElementSibling.textContent,'Copied Cursor MCP config')">Copy Cursor JSON</button></div><div><strong>Claude Desktop / Stdio Bridge</strong><pre>${escHtml(CLAUDE_MCP_CFG)}</pre><button type="button" class="sm" onclick="copyTxt(this.previousElementSibling.textContent,'Copied Claude Desktop config')">Copy Claude JSON</button></div></div></details>`;
+  const api = `<section class="lookup"><h2>50 REST endpoints · 41 MCP tools</h2><p>Remote MCP endpoint</p><div class="row"><code id="mcpEndpoint">https://api.eurocompliancestudio.com/mcp</code><button onclick="copyTxt(document.getElementById('mcpEndpoint').textContent)">Copy URL</button><a class="btn" href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge" target="_blank" rel="noopener">What Agents Buy (Grade A) ↗</a><a class="btn" href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway" target="_blank" rel="noopener">Glama MCP connector ↗</a><a class="btn" href="https://github.com/ijgc1020/ultrathink-labs-hub" target="_blank" rel="noopener">Examples &amp; workflows ↗</a></div>${clientCfgs}${toolsList}<div class="row">${links}</div></section>`;
   const panels = new Map([['/gpsr-recall-checker',recall],['/eu-vat-vies-checker',vat],['/us-hts-tariff-checker',tariff],['/mcp-tools-directory',api]]);
   const selected = panels.get(route) || recall;
   return [selected,...[...panels.values()].filter(panel => panel!==selected)].join('');
@@ -127,4 +114,11 @@ $('llmsDownload').onclick = () => {
   }
   dlBlob(lines.join('\n')+'\n','text/plain','llms.txt');
 };
+function filterMcpTools(q){
+  const t=String(q||'').trim().toLowerCase(), items=document.querySelectorAll('#mcpList li');
+  let vis=0;
+  for(const li of items){const ok=!t||li.textContent.toLowerCase().includes(t);li.hidden=!ok;if(ok)vis++;}
+  const c=document.querySelector('#mcpCount');
+  if(c)c.textContent='Showing '+vis+' of '+items.length+' tools';
+}
 `;

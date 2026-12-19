@@ -8,7 +8,7 @@ import { decisionInput, decisionKey } from './decision_input.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { hasProEntitlement, jsonResponse, readBoundedText } from './utils.js';
+import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
 
 export const X402_VERSION = 2;
@@ -35,6 +35,7 @@ export const FACILITATORS = [
 ];
 
 const MAX_PAYMENT_HEADER_BYTES = 32_768;
+const FACILITATOR_VERIFY_TIMEOUT_MS = 5_000;
 const FACILITATOR_TIMEOUT_MS = 12_000;
 const MAX_TIMEOUT_SECONDS = 300;
 const PAYMENT_HEADERS_ALLOW = 'PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
@@ -105,6 +106,7 @@ export const X402_ENDPOINTS = [
       fundamentals:{
         status:"ok", period_end:"2026-01-25",
         revenue_latest_usd:215938000000, operating_margin_pct:60.38,
+        cash_period_end:"2026-01-25", debt_period_end:"2026-01-25", shares_period_end:"2026-01-25",
       },
       ...filingExample({
         ticker:"NVDA", name:"GAWEL SCOTT",
@@ -123,7 +125,7 @@ export const X402_ENDPOINTS = [
       federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
       bull_flags: [],
       risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
+      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_xbrl_companyfacts', 'usaspending_awards'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
@@ -156,6 +158,7 @@ export const X402_ENDPOINTS = [
       fundamentals:{
         status:"ok", period_end:"2026-09-26",
         revenue_latest_usd:478834000000, operating_margin_pct:33.01,
+        cash_period_end:"2026-09-26", debt_period_end:"2026-09-26", shares_period_end:"2026-09-26",
       },
       ...filingExample({
         ticker:"AAPL", name:"Newstead Jennifer",
@@ -174,7 +177,7 @@ export const X402_ENDPOINTS = [
       federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
       bull_flags: [],
       risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_companyfacts', 'usaspending_awards'],
+      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_xbrl_companyfacts', 'usaspending_awards'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
@@ -210,7 +213,7 @@ export const X402_ENDPOINTS = [
         comparison_status:'NO_COMPARABLE_MARKET', matched:false, ticker:null, title:null, yes_ask:null, yes_bid:null,
         indicative_net_edge_bps:null, executable_net_edge_bps:null, executable_arbitrage_detected:false, comparisons:[] },
       risk_flags: [],
-      sources_checked: ['polymarket_gamma', 'polymarket_clob_book', 'kalshi_trade_api_v2'],
+      sources_checked: ['polymarket_gamma', 'polymarket_clob_book', 'kalshi_events_v2'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
       fields_guaranteed: true,
@@ -244,7 +247,7 @@ export const X402_ENDPOINTS = [
       liquidity: { total_liquidity_usd: 50000000, volume_24h_usd: 250000000, pair_count: 25, primary_dex: 'orca', oldest_pair_age_hours: 8760, txns_24h_buys: 50000, txns_24h_sells: 48000 },
       hard_vetoes: [],
       warnings: [],
-      positive_signals: ['DEEP_LIQUIDITY', 'NO_MINT_OR_FREEZE_AUTHORITY'],
+      positive_signals: ['DEEP_LIQUIDITY', 'NO_ACTIVE_MINT_OR_FREEZE_AUTHORITY'],
       sources_checked: ['goplus_security', 'dexscreener', 'rugcheck'],
       receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
       schema_version: '1.0.0',
@@ -350,7 +353,7 @@ export function getFacilitatorList(env) {
 }
 
 export function toBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
+  const bytes = encodeUtf8(str);
   let bin = '';
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
@@ -363,14 +366,14 @@ export function fromBase64Utf8(b64) {
     const bin = atob(clean);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    return decodeUtf8(bytes);
   } catch {
     return null;
   }
 }
 
 export async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+  const digest = await crypto.subtle.digest('SHA-256', encodeUtf8(String(text)));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -520,9 +523,9 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
 }
 
 function addressesEqual(network, a, b) {
-  if (!a || !b) return false;
-  if (network === BASE_NETWORK) return String(a).toLowerCase() === String(b).toLowerCase();
-  return String(a) === String(b);
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  if (network === BASE_NETWORK) return a.toLowerCase() === b.toLowerCase();
+  return a === b;
 }
 
 function isCanonicalUintString(v) {
@@ -657,13 +660,14 @@ function confirmedReply(data, statusPattern) {
 async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetch) {
   let lastErr = 'facilitator_unavailable';
   const payloadStr = JSON.stringify(bodyObj);
+  const timeoutMs = endpoint === '/verify' ? FACILITATOR_VERIFY_TIMEOUT_MS : FACILITATOR_TIMEOUT_MS;
   for (const fac of facilitators) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FACILITATOR_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetchImpl(`${fac.baseUrl}${endpoint}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'UltrathinkLabs-x402/4.2' },
+        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': `UltrathinkLabs-x402/${release.version}` },
         body: payloadStr,
         redirect: 'manual',
         signal: controller.signal,

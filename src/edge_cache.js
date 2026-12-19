@@ -46,7 +46,7 @@ function safeClone(val) {
   }
 }
 
-function l1Set(key, data, ttlMs) {
+function l1Set(hashedKey, rawKey, data, ttlMs) {
   const now = Date.now();
   if (L1_CACHE.size >= L1_MAX_ENTRIES) {
     for (const [k, v] of L1_CACHE) {
@@ -58,7 +58,7 @@ function l1Set(key, data, ttlMs) {
     if (oldest === undefined) break;
     L1_CACHE.delete(oldest);
   }
-  L1_CACHE.set(key, { expires: now + ttlMs, data: safeClone(data) });
+  L1_CACHE.set(hashedKey, { key: rawKey, expires: now + ttlMs, data: safeClone(data) });
 }
 
 function hashCacheKey(raw) {
@@ -113,13 +113,13 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   const hashedKey = hashCacheKey(cacheKey);
   const now = Date.now();
   const l1 = L1_CACHE.get(hashedKey);
-  if (l1 && l1.expires > now) {
+  if (l1 && l1.key === cacheKey && l1.expires > now) {
     // True LRU: promote recently read entry to most-recent insertion position
     L1_CACHE.delete(hashedKey);
     L1_CACHE.set(hashedKey, l1);
     return { data: safeClone(l1.data), cacheStatus: 'L1_HIT', computeMs: Date.now() - t0 };
   }
-  if (l1) L1_CACHE.delete(hashedKey);
+  if (l1 && l1.expires <= now) L1_CACHE.delete(hashedKey);
 
   // Only identical, cacheable computations are eligible. Verification and
   // settlement still run independently in the caller for every paid request.
@@ -128,8 +128,8 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
     const shared = await pending.promise;
     return { data: safeClone(shared.data), cacheStatus: 'COALESCED', computeMs: Date.now() - t0 };
   }
-  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional);
-  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional) };
+  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, cacheKey, safeTtl, computeFn, ctx, t0, acceptRegional);
+  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, cacheKey, safeTtl, computeFn, ctx, t0, acceptRegional) };
   IN_FLIGHT.set(hashedKey, task);
   try {
     return await task.promise;
@@ -138,7 +138,7 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   }
 }
 
-async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional) {
+async function loadFresh(hashedKey, rawKey, safeTtl, computeFn, ctx, t0, acceptRegional) {
   const edgeCache = regionalCache();
   let cacheReq = null;
   if (edgeCache) {
@@ -150,7 +150,7 @@ async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional)
         const parsed = await hit.json();
         const remaining = expires - Date.now();
         if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed))) {
-          l1Set(hashedKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000));
+          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000));
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
         }
       }
@@ -163,7 +163,7 @@ async function loadFresh(hashedKey, safeTtl, computeFn, ctx, t0, acceptRegional)
   const computeMs = Date.now() - t0;
 
   if (isCacheablePayload(data)) {
-    l1Set(hashedKey, data, Math.min(safeTtl, 60) * 1000);
+    l1Set(hashedKey, rawKey, data, Math.min(safeTtl, 60) * 1000);
     if (edgeCache && cacheReq) {
       try {
         const resp = new Response(JSON.stringify(data), {

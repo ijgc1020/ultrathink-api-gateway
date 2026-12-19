@@ -135,3 +135,10 @@ test('Copy controls track issuer, expose manual selection on denial, and clear s
   await pending;
   for(const b of copy) assert.equal(b.previousElementSibling.textContent,'');
 });
+
+test('Trial page ships clean footer links container, favicon, OG/Twitter/JSON-LD, high-contrast tokens and dark mode',()=>{
+  assert.match(html,/<footer><span>Ultrathink Agent Decision Desk<\/span><div class="links"><a href="https:\/\/whatagentsbuy\.com\/s\/api\.eurocompliancestudio\.com\?utm_source=badge">What Agents Buy \(Grade A\) ↗<\/a><a href="https:\/\/glama\.ai\/mcp\/connectors\/io\.github\.ijgc1020\/ultrathink-api-gateway">Glama MCP connector ↗<\/a><\/div><\/footer>/);
+  for (const token of ['rel="icon" type="image/svg+xml"', 'property="og:title"', 'name="twitter:card"', 'type="application/ld+json"', 'id="ut-theme-init"', 'html[data-theme="dark"]', '#597268', '#f5d36c']) {
+    assert.ok(html.includes(token), 'Missing token on /benchmarks: ' + token);
+  }
+});

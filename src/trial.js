@@ -1,5 +1,6 @@
 import { secTableScript } from './sec_table.js';
-import { escHtml } from './utils.js';
+import { FAVICON_URI, THEME_INIT_JS } from './ssr_kit.js';
+import { escHtml, safeJsonLd } from './utils.js';
 import { BASE_NETWORK, BASE_USDC_ASSET, SOLANA_NETWORK, SOLANA_USDC_ASSET, getPayToConfig, X402_ROUTE_MAP } from './x402.js';
 
 export const SEC_TRIAL_URL = 'https://eurocompliancestudio.com/benchmarks';
@@ -281,10 +282,10 @@ header,footer,.row,.title{justify-content:space-between}header{min-height:84px;p
 a{color:#075b50;text-underline-offset:.23em}a:hover{text-decoration-thickness:2px}
 nav a,footer a,.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
 nav a+a{margin-left:18px}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
-button{border:1px solid #879c93;padding:10px 17px;border-radius:9px;background:transparent;color:inherit;transition:background .16s,transform .16s}
+button{border:1px solid #597268;padding:10px 17px;border-radius:9px;background:transparent;color:inherit;transition:background .16s,transform .16s}
 button:hover{background:#e0e7dc}button:active{transform:translateY(1px)}button:disabled{cursor:progress;opacity:.75}
 button[aria-pressed=true],.primary{background:#103c36;color:#fff;border-color:#103c36}.primary:hover{background:#1b5148}
-:focus-visible{outline:3px solid #cb5600;outline-offset:4px}.skip{position:absolute;left:-200vw}.skip:focus{left:10px;top:10px;background:white;padding:8px}
+:focus-visible{outline:3px solid #cb5600;outline-offset:4px}.sheet :focus-visible{outline-color:#f5d36c}.skip{position:absolute;left:-200vw}.skip:focus{left:10px;top:10px;background:white;color:#132d2a;padding:8px}
 main{padding-block:clamp(38px,6vw,74px) 48px}h1,h2,h3,p{margin:0}h1,h2{letter-spacing:-.045em;line-height:1.07;text-wrap:balance}
 h1{font-size:clamp(38px,5.7vw,68px);max-width:15ch;margin-block:16px 22px;font-weight:630}
 h2{font-size:clamp(26px,3vw,36px);font-weight:640}h3{font-size:17px}
@@ -341,21 +342,61 @@ footer{padding:20px 0 32px;border-top:1px solid #c8d1c9}footer a{overflow-wrap:a
 @media(max-width:480px){nav a+a{margin-left:12px}header{gap:0 12px}.brand{font-size:18px}.tabs button{flex:1 0 29%}th{font-size:11px}td{font-size:14px}td,th{padding:10px 3px}.links{gap:4px 16px}section+section{margin-top:30px;padding-top:26px}}
 @media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+html[data-theme="dark"]{color-scheme:dark}
+html[data-theme="dark"] body{background:#0e1917;color:#eaf2ee}
+html[data-theme="dark"] header,html[data-theme="dark"] footer,html[data-theme="dark"] section+section{border-color:#26403a}
+html[data-theme="dark"] a,html[data-theme="dark"] .copy-state{color:#9ae6b4}
+html[data-theme="dark"] .lead,html[data-theme="dark"] .note,html[data-theme="dark"] #ledger td span,html[data-theme="dark"] #ledger td::before{color:#b7ccc4}
+html[data-theme="dark"] button{border-color:#7ba093;color:#eaf2ee}
+html[data-theme="dark"] button:hover{background:#1b322d}
+html[data-theme="dark"] button[aria-pressed=true],html[data-theme="dark"] .primary{background:#c7f49f;color:#0c2622;border-color:#c7f49f}
+html[data-theme="dark"] .primary:hover{background:#dcf9c0}
+html[data-theme="dark"] :focus-visible{outline-color:#f5d36c}
+html[data-theme="dark"] .skip:focus{background:#103c36;color:#f1f8ef}
+html[data-theme="dark"] .sheet{background:#0b2b26;border:1px solid #2b544c}
+html[data-theme="dark"] .figures div{background:#0b2b26}
+html[data-theme="dark"] code{background:#162623;color:#e2f0ea;border:1px solid #26403a}
+html[data-theme="dark"] td,html[data-theme="dark"] th{border-color:#26403a}
+html[data-theme="dark"] #price:not(:empty){background:#132e27;border-color:#4ade80}
+html[data-theme="dark"] #price.failed{background:#34220f;border-color:#f59e0b}
+html[data-theme="dark"] #ledger{background:#132421;border-color:#294640}
+html[data-theme="dark"] #ledger details,html[data-theme="dark"] #ledger tbody tr{border-color:#294640}
+html[data-theme="dark"] #ledger summary{color:#c7f49f}
+html[data-theme="dark"] #ledger tbody tr:hover{background:#1a302c}
 `;
 
 export function trialHtml(env,rows,method) {
   const spec = X402_ROUTE_MAP.get('/v1/x402/insider-trades');
   const pay = getPayToConfig(env);
   const cli = 'npx -y ultrathink-decision-desk';
+  const pageTitle = 'SEC filing preview and API benchmarks | Ultrathink Agent Decision Desk';
+  const pageDesc = 'Inspect SEC ownership filings, download source-linked CSV rows and check an unsigned x402 quote. Includes free examples and measured API response times.';
+  const ogImg = 'https://eurocompliancestudio.com/og/home.svg';
   const config = {cli,path:spec.path,amount:spec.amountAtomic,usdc:spec.priceUsd,terms:[
     {network:BASE_NETWORK,asset:BASE_USDC_ASSET,payTo:pay.base},
     {network:SOLANA_NETWORK,asset:SOLANA_USDC_ASSET,payTo:pay.solana},
   ]};
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: 'Ultrathink Agent Decision Desk — SEC Filing Preview & API Benchmarks',
+    url: SEC_TRIAL_URL,
+    applicationCategory: 'FinanceApplication',
+    operatingSystem: 'Web',
+    description: pageDesc,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    publisher: { '@type': 'Organization', name: 'Ultrathink Labs', url: 'https://eurocompliancestudio.com' },
+  };
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SEC filing preview and API benchmarks | Ultrathink Agent Decision Desk</title>
-<meta name="description" content="Inspect SEC ownership filings, download source-linked CSV rows and check an unsigned x402 quote. Includes free examples and measured API response times.">
-<link rel="canonical" href="${SEC_TRIAL_URL}"><style>${style}</style></head>
+<meta name="theme-color" content="#f5f5ee" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e1917" media="(prefers-color-scheme: dark)">
+<title>${pageTitle}</title>
+<meta name="description" content="${pageDesc}">
+<link rel="canonical" href="${SEC_TRIAL_URL}"><link rel="icon" type="image/svg+xml" href="${FAVICON_URI}">
+<meta property="og:type" content="website"><meta property="og:title" content="${pageTitle}"><meta property="og:description" content="${pageDesc}"><meta property="og:url" content="${SEC_TRIAL_URL}"><meta property="og:image" content="${ogImg}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${pageTitle}"><meta name="twitter:description" content="${pageDesc}"><meta name="twitter:image" content="${ogImg}">
+<script type="application/ld+json">${safeJsonLd(jsonLd)}</script>
+<script id="ut-theme-init">${THEME_INIT_JS}</script><style>${style}</style></head>
 <body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
 <header><a href="https://eurocompliancestudio.com/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
 <nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav></header>
@@ -385,7 +426,7 @@ export function trialHtml(env,rows,method) {
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>
 <tbody>${rows.map(r=>`<tr><td><a href="${r.ours.replace('/x402/','/demo/')}">${escHtml(r.vertical)}</a></td><td>${r.miss_ms} ms</td><td>${r.hit_median_ms} ms</td></tr>`).join('')}</tbody></table>
 <div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
-</main><footer><span>Ultrathink Agent Decision Desk</span><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a> · <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></footer></div>
+</main><footer><span>Ultrathink Agent Decision Desk</span><div class="links"><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></div></footer></div>
 <script type="application/json" id="config">${JSON.stringify(config).replaceAll('<','\\u003c')}</script>
 <script>${trialScript}</script></body></html>`;
 }

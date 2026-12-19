@@ -111,7 +111,7 @@ function downloadUcpJson(){if(!lastUcp?.generated_ucp_manifest){utToast('Complet
 
 ${STUDIO_CONTROLS}\n${LOOKUP_CLIENT}`;
 
-export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') {
+export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '', mcpTools = []) {
   const c = I18N[langKey] || I18N.en;
   const pseo = PSEO_PAGES[reqPath] || null;
   const pageTitle = pseo?.title || c.title;
@@ -137,36 +137,31 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '') 
   ];
 
   const heroLangs = `<div class="langs hero-langs no-print" role="navigation" aria-label="Language mobile">${['en', 'de', 'fr', 'es'].map((l) => `<a href="/${l}" class="${c.lang === l ? 'act' : ''}">${l.toUpperCase()}</a>`).join('')}</div>`;
-  const heroHtml = `<section class="hero-split"><div>
-    ${heroLangs}
-    <h1${pseo ? ' class="topic"' : ''}>${pseo ? escHtml(pageH1) : 'EuroCompliance <em>Studio</em>'}</h1>
-    <p class="sub">${escHtml(pseo ? pageDesc : ui.sub)}</p>
-    ${isHomeLang ? `<a class="sec-preview" href="${SEC_EXPORT_URL}">${trialLabel} <span aria-hidden="true">→</span></a>` : ''}
-    </div>${ATLAS}</section>`;
+  const heroHtml = `<section class="hero-split"><div>${heroLangs}<h1${pseo ? ' class="topic"' : ''}>${pseo ? escHtml(pageH1) : 'EuroCompliance <em>Studio</em>'}</h1><p class="sub">${escHtml(pseo ? pageDesc : ui.sub)}</p>${isHomeLang ? `<a class="sec-preview" href="${SEC_EXPORT_URL}">${trialLabel} <span aria-hidden="true">→</span></a>` : ''}</div>${ATLAS}</section>`;
 
   const bodyHtml = `${heroHtml}<div class="workbench"><div class="tabs no-print" role="tablist" aria-label="Compliance workspaces">${tabsMeta.map(([n, t, ic]) => `<button id="tab-${n}" class="tab ${initialTab === n ? 'active' : ''}" role="tab" aria-label="${escHtml(t)}" aria-selected="${initialTab === n ? 'true' : 'false'}" aria-controls="p${n}" tabindex="${initialTab === n ? 0 : -1}" onclick="showTab(${n},this)">${ic}<span data-short="${brief[n-1]}">${escHtml(t)}</span></button>`).join('')}</div>
 ${documentPanel(ui,false,initialTab === 1)}
 ${documentPanel(ui,true,initialTab === 2)}
-<section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-3"${initialTab === 3 ? '' : ' hidden'}><h3>EU BFSG (EAA) · DSGVO Google Fonts · § 5 DDG Impressum · DNS DMARC/SPF · /llms.txt</h3><div class="fld" style="max-width:820px;margin-top:10px"><label for="siteUrl">Target public HTTPS website URL</label><div class="row"><input id="siteUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://your-company.de" style="flex:1;min-width:min(210px,100%)"/><button class="pri" id="siteRun">${ui.run}</button><button onclick="copyAuditMd()">${IC.copy}Copy Markdown</button></div></div><div id="siteOut" class="box" aria-live="polite">This checks selected accessibility, privacy and discovery signals. Use a public URL without personal data.</div></section>
-<section id="p4" class="panel ${initialTab === 4 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-4"${initialTab === 4 ? '' : ' hidden'}><h3>Google Universal Commerce Protocol (<code>/.well-known/ucp</code>) · <code>/llms.txt</code> · AI Bots</h3><div class="fld" style="margin-top:10px"><label for="ucpUrl">Storefront or API origin URL</label><div class="row"><input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="flex:1;min-width:min(210px,100%);max-width:440px"/><button class="pri" id="ucpRun">${ui.run}</button><button class="ok" onclick="downloadUcpJson()">${IC.dl}/.well-known/ucp</button><a class="btn" href="/ucp-leaderboard">${IC.trophy}Top-100 Leaderboard</a><a class="btn" href="/compare/allbirds-vs-amazon">${IC.vs}Compare stores</a></div></div><div id="ucpOut" class="box" aria-live="polite">Audit <code>/.well-known/ucp</code>, <code>/llms.txt</code>, Google A2A agent cards, Markdown-for-Agents, and AI crawler rules.</div>
-<details class="lookup"${reqPath === '/llms-txt-generator' ? ' open' : ''}><summary>Create an llms.txt draft</summary>
-<label for="llmsPages">Paths from this site, one per line</label>
-<textarea id="llmsPages" placeholder="/collections&#10;/about"></textarea>
-<button id="llmsDownload">Download llms.txt</button></details></section>
-<section id="p5" class="panel ${initialTab === 5 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-5"${initialTab === 5 ? '' : ' hidden'}>${directoryPanels(reqPath,ui,API_LINKS_HTML)}</section></div>
-<section class="directory no-print" id="directory">
-<div class="row"><h2>${ui.tools} <small id="hubCount" role="status">${GAP_TOOLS.size+2}</small></h2>
-<input id="hubFilter" type="search" placeholder="${ui.search}…" oninput="filterHubTools(this.value)" aria-label="${ui.search}"/></div>
-<div id="hubGrid" class="hub-grid">${HUB_GRID_HTML}</div></section>
+<section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-3"${initialTab === 3 ? '' : ' hidden'}><h2 style="margin-top:0">EU BFSG (EAA) · DSGVO Google Fonts · § 5 DDG Impressum · DNS DMARC/SPF · /llms.txt</h2><div class="fld" style="max-width:820px;margin-top:10px"><label for="siteUrl">Target public HTTPS website URL</label><div class="row"><input id="siteUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://your-company.de" style="flex:1;min-width:min(210px,100%)"/><button class="pri" id="siteRun">${ui.run}</button><button onclick="copyAuditMd()">${IC.copy}Copy Markdown</button></div></div><div id="siteOut" class="box" aria-live="polite">This checks selected accessibility, privacy and discovery signals. Use a public URL without personal data.</div></section>
+<section id="p4" class="panel ${initialTab === 4 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-4"${initialTab === 4 ? '' : ' hidden'}><h2 style="margin-top:0">Google Universal Commerce Protocol (<code>/.well-known/ucp</code>) · <code>/llms.txt</code> · AI Bots</h2><div class="fld" style="margin-top:10px"><label for="ucpUrl">Storefront or API origin URL</label><div class="row"><input id="ucpUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://yourstore.com" style="flex:1;min-width:min(210px,100%);max-width:440px"/><button class="pri" id="ucpRun">${ui.run}</button><button class="ok" onclick="downloadUcpJson()">${IC.dl}/.well-known/ucp</button><a class="btn" href="/ucp-leaderboard">${IC.trophy}Top-100 Leaderboard</a><a class="btn" href="/compare/allbirds-vs-amazon">${IC.vs}Compare stores</a></div></div><div id="ucpOut" class="box" aria-live="polite">Audit <code>/.well-known/ucp</code>, <code>/llms.txt</code>, Google A2A agent cards, Markdown-for-Agents, and AI crawler rules.</div><details class="lookup"${reqPath === '/llms-txt-generator' ? ' open' : ''}><summary>Create an llms.txt draft</summary><label for="llmsPages">Paths from this site, one per line</label><textarea id="llmsPages" placeholder="/collections&#10;/about"></textarea><button id="llmsDownload">Download llms.txt</button></details></section>
+<section id="p5" class="panel ${initialTab === 5 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-5"${initialTab === 5 ? '' : ' hidden'}>${directoryPanels(reqPath,ui,API_LINKS_HTML,mcpTools)}</section></div>
+<section class="directory no-print" id="directory"><div class="row"><h2>${ui.tools} <small id="hubCount" role="status">${GAP_TOOLS.size+2}</small></h2><input id="hubFilter" type="search" placeholder="${ui.search}…" oninput="filterHubTools(this.value)" aria-label="${ui.search}"/></div><div id="hubGrid" class="hub-grid">${HUB_GRID_HTML}</div></section>
 ${renderPseoFooterContent(pseo, origin, reqPath)}
-<section id="access" class="probar no-print"><div><strong>Batch API · Direct gateway key</strong> <span id="proBadge" role="status"></span><div class="mut">1–25 × XML / GeoJSON · 1 MB</div></div><div class="row"><label for="proKeyInput" class="skip">API Key</label><input id="proKeyInput" type="password" autocomplete="off" placeholder="Direct gateway key" required/><button id="verify">${ui.pro}</button><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}RapidAPI</a><a class="btn" href="${APIFY_URL}" target="_blank" rel="noopener">Apify ↗</a></div></section>`;
+<section id="access" class="probar no-print"><div><strong>Batch API · Direct gateway key</strong> <span id="proBadge" role="status"></span><div class="mut">1–25 × XML / GeoJSON · 1 MB</div></div><div class="row"><label for="proKeyInput" class="sr-only">API Key</label><input id="proKeyInput" type="password" autocomplete="off" placeholder="Direct gateway key" required/><button id="verify">${ui.pro}</button><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}RapidAPI</a><a class="btn" href="${APIFY_URL}" target="_blank" rel="noopener">Apify ↗</a></div></section>`;
+
+  const mcpCss = `.mcp-cfg,.mcp-cat{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surf-2)}.mcp-cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:10px}.mcp-cfg-grid pre{margin:6px 0 8px;max-height:130px}${mcpTools.length ? '.mcp-list{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px;max-height:460px;overflow:auto}.mcp-list li{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surf-1)}.mcp-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}' : ''}`;
+  const homeJsonLd = isHomeLang ? [
+    { '@context': 'https://schema.org', '@type': 'Organization', name: 'Ultrathink Labs', url: origin, sameAs: ['https://github.com/ijgc1020/ultrathink-api-gateway', 'https://apify.com/ultrathink-labs', 'https://www.npmjs.com/package/ultrathink-decision-desk', 'https://www.npmjs.com/package/n8n-nodes-ultrathink-data', 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway', 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com'] },
+    { '@context': 'https://schema.org', '@type': 'WebSite', name: 'EuroCompliance Studio', url: origin, publisher: { '@type': 'Organization', name: 'Ultrathink Labs', url: origin } },
+  ] : [];
 
   return renderPage({
     lang: c.lang, origin, canonical, title: pageTitle, desc: pageDesc, ogImg: `${origin}/og/${ogSlug}.svg`,
     hreflang: isHomeLang, activeNav: reqPath === '/mcp-tools-directory' ? 'api' : 'studio', showLangs: true,
-    extraCss: STUDIO_CSS+`#siteOut .kpi,#ucpOut .kpi{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}#siteOut .k b,#ucpOut .k b{font-size:17px}.hero-split .sec-preview{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;color:var(--acc);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:4px}.sec-preview:hover{color:var(--fg)}`,
+    extraCss: STUDIO_CSS+`#siteOut .kpi,#ucpOut .kpi{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}#siteOut .k b,#ucpOut .k b{font-size:17px}.hero-split .sec-preview{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;color:var(--acc);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:4px}.sec-preview:hover{color:var(--fg)}`+mcpCss,
     jsonLd: [
       { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: pseo ? pageH1 : 'EuroCompliance Studio by Ultrathink Labs', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: canonical, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, description: pageDesc },
+      ...homeJsonLd,
       buildFaqJsonLdObj(pseo?.faqs),
     ],
     bodyHtml, script: `const text=${JSON.stringify(ui)};\n${STUDIO_CLIENT_JS}`,
@@ -199,17 +194,23 @@ ${actorGuide}
 - [41 remote MCP tools](${origin}/mcp-tools-directory)
 ${gapLinks}
 
-## Machine-Readable APIs, UCP, A2A & MCP
+## Machine-Readable APIs, UCP, A2A, MCP & Ecosystem
 - [Complete AI Reference (/llms-full.txt & /agents.md)](${origin}/llms-full.txt)
 - [Google UCP Business Profile](${origin}/.well-known/ucp)
 - [Google A2A Protocol Agent Card](${origin}/.well-known/agent-card.json)
 - [MCP Discovery Manifest](${origin}/.well-known/mcp.json)
+- [MCP Server Card (SEP-1649)](${origin}/.well-known/mcp/server-card.json)
 - [OpenAPI 3.1 Specification](${origin}/openapi.json)
 - Embeddable Widget: \`<script src="${origin}/widget.js" async></script>\`
 - GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
 - Streamable JSON-RPC 2.0 Remote MCP: \`POST ${origin}/mcp\`
 - Official MCP Registry: \`io.github.ijgc1020/ultrathink-api-gateway\`
-- Shopify App: https://app.eurocompliancestudio.com/
+- WhatAgentsBuy Grade A Verified: https://whatagentsbuy.com/s/api.eurocompliancestudio.com
+- Glama MCP Connector: https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway
+- npm CLI & Stdio MCP Bridge (\`ultrathink-decision-desk\`): https://www.npmjs.com/package/ultrathink-decision-desk
+- npm n8n Community Node (\`n8n-nodes-ultrathink-data\`): https://www.npmjs.com/package/n8n-nodes-ultrathink-data
+- Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor): https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj
+- Shopify App (GEO & Recall Shield): https://app.eurocompliancestudio.com/
 - RapidAPI Hub & Pro Plans: ${RAPIDAPI_PRICING_URL}
 - Apify Store: ${APIFY_URL}
 `;

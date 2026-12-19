@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import worker from './src/index.js';
 import { engineTariffLookup } from './src/engines_global.js';
 import { calculateImportDuty } from './src/reddit_gap_tools.js';
-import { catalogStatus, clearHtsIndexCache } from './src/hts.js';
+import { catalogStatus, clearHtsIndexCache, clearHtsScheduleCache, lookupPublished } from './src/hts.js';
 import { newestEdition } from './src/usitc_release.js';
 import index from './assets/_internal/hts.json' with {type:'json'};
 
@@ -150,4 +150,65 @@ test('HTS index loads lazily via Cloudflare ASSETS binding and /_internal/hts.js
   assert.equal(broken.status, 503);
   const brokenBody = await broken.json();
   assert.equal(brokenBody.code, 'USITC_UNAVAILABLE');
+});
+
+test('HTS literal search resists regex crash, 586ms ReDoS, missing trailing newline, body leak and Jan 1 2027 cache cliff', async t => {
+  clearHtsIndexCache();
+  clearHtsScheduleCache();
+  let clock = Date.UTC(2027, 0, 1, 0, 0, 5);
+  t.mock.method(Date, 'now', () => clock);
+  let catalogFetches = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    catalogFetches++;
+    return new Response(catalog());
+  });
+  // Brace quantifier crash regression: item{2,1} must return [] cleanly (no SyntaxError / 503)
+  const braceRes = await lookupPublished('item{2,1}', 5);
+  assert.equal(braceRes.length, 0);
+  assert.equal(braceRes.schedule.status, 'unconfirmed');
+  assert.equal(catalogFetches, 1);
+
+  // 586ms ReDoS regression: "0{0,9}".repeat(19)+"§" must finish in <50ms and hit 60s negative cache
+  const t0 = performance.now();
+  const redosRes = await lookupPublished('0{0,9}'.repeat(19) + '§', 5);
+  const elapsed = performance.now() - t0;
+  assert.equal(redosRes.length, 0);
+  assert.ok(elapsed < 50, `HTS ReDoS regression: took ${elapsed.toFixed(1)}ms`);
+  assert.equal(catalogFetches, 1, 'Jan 1 2027 negative catalog status must be cached for 60s');
+
+  // Repeated calls within 60s must not hammer Data.gov
+  for (let i = 0; i < 4; i++) {
+    const r = await lookupPublished('copper', 2);
+    assert.equal(r.schedule.status, 'unconfirmed');
+  }
+  assert.equal(catalogFetches, 1);
+
+  // After 60s, schedule refreshes once
+  clock += 60_001;
+  await lookupPublished('copper', 1);
+  assert.equal(catalogFetches, 2);
+
+  // Infinite-loop guard: chunk without trailing newline must terminate cleanly
+  clearHtsIndexCache();
+  const noTrailingNl = {
+    chapters: { '01': '0101210010\tLive horses\t[0,[],[],false]' },
+    pool: '["Free","","",[],[],""]\n',
+  };
+  const noNlRows = await lookupPublished('horses', 5, {
+    async fetch() { return Response.json(noTrailingNl); },
+  });
+  assert.equal(noNlRows.length, 1);
+  assert.equal(noNlRows[0].description, 'Live horses');
+
+  // !res.ok on ASSETS fetch cancels body cleanly
+  clearHtsIndexCache();
+  let canceled = false;
+  await assert.rejects(() => lookupPublished('horses', 1, {
+    async fetch() {
+      return { ok: false, status: 500, body: { cancel: async () => { canceled = true; } } };
+    },
+  }), { statusCode: 503 });
+  assert.equal(canceled, true, '!res.ok must cancel response body');
+  clearHtsIndexCache();
+  clearHtsScheduleCache();
 });

@@ -95,4 +95,22 @@ if(toolMain.querySelector('[data-operation]')){
     if(e.target.matches('input:not([readonly]),select,textarea:not([readonly])'))resetTask();
   });
 }
+for(const z of toolMain.querySelectorAll('.dropzone')){
+  const inp=z?.querySelector?.('input[type="file"]');
+  if(!inp)continue;
+  ['dragenter','dragover'].forEach(ev=>z.addEventListener(ev,e=>{e.preventDefault();z.classList.add('drag');}));
+  ['dragleave','drop'].forEach(ev=>z.addEventListener(ev,e=>{e.preventDefault();z.classList.remove('drag');}));
+  z.addEventListener('drop',e=>{
+    const fl=e.dataTransfer?.files;
+    if(!fl?.length)return;
+    try{
+      const dt=new DataTransfer();
+      for(const f of inp.multiple?fl:[fl[0]])dt.items.add(f);
+      inp.files=dt.files;
+    }catch{
+      try{Object.defineProperty(inp,'files',{configurable:true,value:fl});}catch{}
+    }
+    inp.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+}
 `;

@@ -7,7 +7,7 @@ export const RAPIDAPI_PRICING_URL = DEFAULT_PRO_CHECKOUT_URL;
 export const APIFY_URL = 'https://apify.com/ultrathink-labs';
 
 export const FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#111317"/><path d="M16 5.5 24.5 9.2v6.4c0 5.3-3.5 9.6-8.5 11-5-1.4-8.5-5.7-8.5-11V9.2L16 5.5z" fill="none" stroke="#f5f4f0" stroke-width="2" stroke-linejoin="round"/><path d="M12.2 16.1 14.8 18.7 20 13.3" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const FAVICON_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
+export const FAVICON_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
 
 export const IC = {
   logo: '<svg class="brand-ic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 2.5 20 6v5.8c0 4.9-3.4 9-8 10.2-4.6-1.2-8-5.3-8-10.2V6l8-3.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.8 12.2 11 14.4 15.5 9.8" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -59,17 +59,19 @@ const CMD_STATIC = [
   ['OpenAPI 3.1 Specification (50 endpoints)', '/openapi.json', 'API', 'openapi swagger rest endpoints'],
   ['EU VIES VAT & KYB Checker', '/eu-vat-vies-checker', 'EU', 'vies vat insee bodacc kyb'],
   ['Global GTIN Recall Checker', '/gpsr-recall-checker', 'EU', 'rappelconso cpsc rasff gtin recall'],
+  ['SEC Filing Preview & API Benchmarks', '/benchmarks', 'SEC', 'sec form 4 x402 benchmarks trial csv'],
   ['Apify Actor directory', '/actors', 'Guide', 'apify actors datasets pricing schemas integrations'],
   ['Integrations (Chrome, Shopify, n8n, Apify)', '/integrations', 'Guide', 'chrome shopify n8n apify install support'],
 ];
 
 /** Deduplicated global stylesheet shared by all SSR pages (Studio-only rules live in studio_style.js). */
-export const SHARED_CSS = `:root{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s8:48px;--r-lg:12px;--r-md:8px;--r-sm:6px;--r-pill:999px;--z-sticky:20;--z-toast:60;--z-modal:80;--ease:cubic-bezier(.22,1,.36,1);--dur:160ms;--f-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;--f-serif:Georgia,"Times New Roman",serif;--f-mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;--bg:#f5f6fa;--surf-1:#ffffff;--surf-2:#f3f5fa;--surf-3:#e5eaf4;--glass:rgba(250,251,254,.94);--fg:#111c35;--fg-2:#35445e;--mut:#53617b;--line:#dce1eb;--line-hi:#bac4d5;--acc:#214fd7;--acc-fg:#ffffff;--acc-soft:#edf2ff;--ok:#047857;--ok:oklch(0.508 0.118 165.6);--ok-bg:rgba(4,120,87,.09);--ok-bd:rgba(4,120,87,.26);--warn:#b45309;--warn-bg:rgba(180,83,9,.09);--warn-bd:rgba(180,83,9,.28);--bad:#b91c1c;--bad-bg:rgba(185,28,28,.09);--bad-bd:rgba(185,28,28,.28);--code-fg:#1e3a5f;--sh-1:0 2px 5px #0b245407,0 16px 42px -26px #0b245430;--sh-2:0 8px 24px rgba(17,19,23,.10),0 24px 56px -18px rgba(17,19,23,.18);color-scheme:light}
-html[data-theme="dark"]{--bg:#101522;--surf-1:#171f30;--surf-2:#11192a;--surf-3:#1f2a40;--glass:rgba(16,21,34,.94);--fg:#f3f2ee;--fg:oklch(0.96 0.004 85);--fg-2:#c7c9ce;--mut:#a8b6cd;--line:#2c3850;--line-hi:#485775;--acc:#95b6ff;--acc-fg:#08101c;--acc-soft:#202f4c;--ok:#34d399;--ok:oklch(0.773 0.153 163.2);--ok-bg:rgba(52,211,153,.11);--ok-bd:rgba(52,211,153,.30);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.11);--warn-bd:rgba(251,191,36,.30);--bad:#f87171;--bad-bg:rgba(248,113,113,.11);--bad-bd:rgba(248,113,113,.32);--code-fg:#a5c4f8;--sh-1:0 1px 2px rgba(0,0,0,.35),0 10px 26px -14px rgba(0,0,0,.55);--sh-2:0 8px 24px rgba(0,0,0,.5),0 28px 64px -18px rgba(0,0,0,.8);color-scheme:dark}
+export const SHARED_CSS = `:root{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s8:48px;--r-lg:12px;--r-md:8px;--r-sm:6px;--r-pill:999px;--z-sticky:20;--z-toast:60;--z-modal:80;--ease:cubic-bezier(.22,1,.36,1);--dur:160ms;--f-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;--f-serif:Georgia,"Times New Roman",serif;--f-mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;--bg:#f5f6fa;--surf-1:#ffffff;--surf-2:#f3f5fa;--surf-3:#e5eaf4;--glass:rgba(250,251,254,.94);--fg:#111c35;--fg-2:#35445e;--mut:#53617b;--line:#dce1eb;--line-hi:#bac4d5;--field-bd:#78849b;--acc:#214fd7;--acc-fg:#ffffff;--acc-soft:#edf2ff;--ok:#047857;--ok:oklch(0.508 0.118 165.6);--ok-bg:rgba(4,120,87,.09);--ok-bd:rgba(4,120,87,.26);--warn:#9a4406;--warn-bg:rgba(154,68,6,.09);--warn-bd:rgba(154,68,6,.28);--bad:#b91c1c;--bad-bg:rgba(185,28,28,.09);--bad-bd:rgba(185,28,28,.28);--code-fg:#1e3a5f;--sh-1:0 2px 5px #0b245407,0 16px 42px -26px #0b245430;--sh-2:0 8px 24px rgba(17,19,23,.10),0 24px 56px -18px rgba(17,19,23,.18);color-scheme:light}
+html[data-theme="dark"]{--bg:#101522;--surf-1:#171f30;--surf-2:#11192a;--surf-3:#1f2a40;--glass:rgba(16,21,34,.94);--fg:#f3f2ee;--fg:oklch(0.96 0.004 85);--fg-2:#c7c9ce;--mut:#a8b6cd;--line:#2c3850;--line-hi:#485775;--field-bd:#667899;--acc:#95b6ff;--acc-fg:#08101c;--acc-soft:#202f4c;--ok:#34d399;--ok:oklch(0.773 0.153 163.2);--ok-bg:rgba(52,211,153,.11);--ok-bd:rgba(52,211,153,.30);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.11);--warn-bd:rgba(251,191,36,.30);--bad:#f87171;--bad-bg:rgba(248,113,113,.11);--bad-bd:rgba(248,113,113,.32);--code-fg:#a5c4f8;--sh-1:0 1px 2px rgba(0,0,0,.35),0 10px 26px -14px rgba(0,0,0,.55);--sh-2:0 8px 24px rgba(0,0,0,.5),0 28px 64px -18px rgba(0,0,0,.8);color-scheme:dark}
 *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
 html{scroll-behavior:smooth;scroll-padding-top:86px;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:400 14.5px/1.6 var(--f-sans);font-optical-sizing:auto;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;min-height:100vh;overflow-x:clip}
 .skip{position:fixed;left:-9999px;top:var(--s3);background:var(--fg);color:var(--bg);padding:var(--s2) var(--s4);border-radius:var(--r-sm);font-weight:700;z-index:100;text-decoration:none}.skip:focus{left:var(--s4)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .ic{width:15px;height:15px;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .brand-ic{color:var(--acc);width:25px;height:25px;flex-shrink:0}
 .topbar{position:sticky;top:0;z-index:var(--z-sticky);background:var(--glass);backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);border-bottom:1px solid var(--line);padding:0 max(var(--s4),env(safe-area-inset-left))}
@@ -131,7 +133,7 @@ h1 code{white-space:normal;font-size:.76em;padding:2px 7px;vertical-align:.05em}
 .fld{display:flex;flex-direction:column;gap:5px;min-width:0}
 .fld label{font-size:12px;font-weight:600;color:var(--fg-2)}
 button,.btn,input,select,textarea{max-width:100%}
-input,select,textarea{background:var(--surf-1);color:var(--fg);border:1px solid var(--line-hi);border-radius:var(--r-sm);padding:8px 11px;font:13px/1.45 var(--f-mono);min-height:38px;transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+input,select,textarea{background:var(--surf-1);color:var(--fg);border:1px solid var(--field-bd);border-radius:var(--r-sm);padding:8px 11px;font:13px/1.45 var(--f-mono);min-height:38px;transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 input:hover,select:hover,textarea:hover{border-color:var(--mut)}
 :where(a,button,input,textarea,summary,select):focus-visible,.dropzone:focus-within{outline:3px solid var(--acc);outline-offset:3px}
 input[type="number"]{font-variant-numeric:tabular-nums}
@@ -188,6 +190,7 @@ pre{background:var(--surf-2);border:1px solid var(--line);border-radius:var(--r-
 .cmd-bd.open{display:flex;z-index:150}body:has(.cmd-bd.open){overflow:hidden}
 .cmd-dlg{width:100%;max-width:560px;background:var(--surf-1);border:1px solid var(--line-hi);border-radius:var(--r-lg);box-shadow:var(--sh-2);overflow:hidden}
 .cmd-hd{display:flex;align-items:center;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line)}
+.cmd-hd:focus-within{box-shadow:inset 0 0 0 2px var(--acc)}
 .cmd-hd input{flex:1;border:0;background:transparent;padding:6px 4px;min-height:36px;font:500 14.5px/1.4 var(--f-sans);outline:none!important}
 .cmd-list{max-height:340px;overflow:auto;padding:var(--s2)}
 .cmd-it{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:10px 12px;border-radius:var(--r-sm);text-decoration:none;color:var(--fg);font-size:13.5px;font-weight:600}
@@ -198,10 +201,10 @@ a,:where(.box,.card) a:not(.btn){color:var(--acc)}summary{cursor:pointer;font-we
 footer{margin-top:var(--s6);padding-top:var(--s5);border-top:1px solid var(--line);font-size:12.5px;color:var(--mut);display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--s3)}
 footer strong{color:var(--fg)}html[data-theme=dark] footer{color:var(--fg-2)}
 footer a{color:var(--mut);text-decoration:none;font-weight:500}footer a:hover{color:var(--fg)}
-@media(max-width:1070px){.tb-nav{display:none}}
+@media(max-width:1070px){.tb-in{flex-wrap:wrap;row-gap:6px;padding:8px 0 6px}.tb-brand{order:1}.tb-util{order:2}.tb-nav{order:3;flex:1 0 100%;max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;gap:4px;padding:2px 0;border-top:1px solid var(--line)}.tb-nav::-webkit-scrollbar{display:none}.tb-nav a{min-height:44px;display:inline-flex;align-items:center;padding:8px 11px;flex-shrink:0}}
 @media(max-width:920px){.grid,.spec-split{grid-template-columns:1fr}.metric-strip{grid-template-columns:repeat(2,1fr)}.metric-item:nth-child(2){border-right:0}.metric-item:nth-child(3){padding-left:0;border-top:1px solid var(--line)}.metric-item:nth-child(4){border-top:1px solid var(--line)}}
 @media(max-width:800px){.wrap{padding:22px 16px 36px}}
-@media(max-width:640px){.card{padding:var(--s4)}.kpi{grid-template-columns:repeat(2,1fr)}.vs-grid{grid-template-columns:1fr}.vs-sep{border-left:0;border-right:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:var(--s2)}.sm,button,.btn,.btn.sm,input,select{min-height:44px}.tb-in{min-height:58px}.tb-brand{font-size:15px;gap:6px}.brand-ic{width:21px;height:21px}.tb-util{gap:6px}.cmd-trig span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.cmd-trig kbd,.tb-in .langs{display:none}.cmd-trig,.icon-btn{width:44px;height:44px;min-height:44px;justify-content:center;padding:0}h1 code{font-size:.70em}}
+@media(max-width:640px){.card{padding:var(--s4)}.kpi{grid-template-columns:repeat(2,1fr)}.vs-grid{grid-template-columns:1fr}.vs-sep{border-left:0;border-right:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:var(--s2)}input,select,textarea{font-size:16px}.sm,button,.btn,.btn.sm,input,select{min-height:44px}.tb-in{min-height:58px}.tb-brand{font-size:15px;gap:6px}.brand-ic{width:21px;height:21px}.tb-util{gap:6px}.cmd-trig span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}.cmd-trig kbd,.tb-in .langs{display:none}.cmd-trig,.icon-btn{width:44px;height:44px;min-height:44px;justify-content:center;padding:0}h1 code{font-size:.70em}}
 @media(max-width:380px){.tb-brand{font-size:14px}}
 @media(prefers-reduced-motion:no-preference){.dropzone.drag{cursor:copy}.spec-split .card:has(pre[aria-busy=true]){border-color:var(--acc)}@view-transition{navigation:auto}.topbar{view-transition-name:studio-header}::view-transition-old(root){animation:paper-out .18s ease both}::view-transition-new(root){animation:paper-in .3s var(--ease) both}@keyframes paper-out{to{opacity:0;transform:translateX(-7px)}}@keyframes paper-in{from{opacity:.3;transform:translateX(13px)}}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
@@ -214,11 +217,11 @@ function dlBlob(c,m,n){const safe=String(n||'download.txt').replace(/[^A-Za-z0-9
 function readIn(el,id){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{const x=document.getElementById(id);if(x){x.value=t;x.dispatchEvent(new Event('input',{bubbles:true}));}utToast('Loaded '+f.name,'ok');});}
 function copyTxt(t,label='Copied to clipboard'){if(!t)return;if(!navigator.clipboard)return utToast('Clipboard unavailable','bad');navigator.clipboard.writeText(t).then(()=>utToast(label,'ok')).catch(()=>utToast('Copy failed','bad'));}
 function wireDrop(zId,iId,tId){const z=document.getElementById(zId),inp=document.getElementById(iId);if(!z||!inp)return;['dragenter','dragover'].forEach(e=>z.addEventListener(e,ev=>{ev.preventDefault();z.classList.add('drag');}));['dragleave','drop'].forEach(e=>z.addEventListener(e,ev=>{ev.preventDefault();z.classList.remove('drag');}));z.addEventListener('drop',ev=>{const f=ev.dataTransfer?.files?.[0];if(!f)return;f.text().then(t=>{const x=document.getElementById(tId);if(x){x.value=t;x.dispatchEvent(new Event('input',{bubbles:true}));}utToast('Loaded '+f.name,'ok');});});}
-(function(){const tb=document.getElementById('themeBtn');if(tb)tb.addEventListener('click',()=>{const cur=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=cur;try{localStorage.setItem('ut_theme',cur);}catch{}});
+(function(){const tb=document.getElementById('themeBtn');if(tb){tb.setAttribute('aria-pressed',String(document.documentElement.dataset.theme==='dark'));tb.addEventListener('click',()=>{const cur=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=cur;tb.setAttribute('aria-pressed',String(cur==='dark'));try{localStorage.setItem('ut_theme',cur);}catch{}});}
 const ITEMS=${safeJsonLd(CMD_STATIC)};const bd=document.getElementById('cmdModal'),inp=document.getElementById('cmdIn'),list=document.getElementById('cmdList'),trig=document.getElementById('cmdBtn');if(!bd||!inp||!list)return;let sel=0,cur=[];let prevFocus=null;
 function render(q){const t=(q||'').trim().toLowerCase();cur=ITEMS.filter(x=>!t||(x[0]+' '+x[1]+' '+x[2]+' '+x[3]).toLowerCase().includes(t)).slice(0,12);sel=0;list.innerHTML=cur.length?cur.map((x,i)=>'<a id="match-'+i+'" tabindex="-1" role="option" aria-selected="'+(i===0)+'" class="cmd-it'+(i===0?' sel':'')+'" href="'+esc(x[1])+'"><span>'+esc(x[0])+'</span><span class="cmd-tag">'+esc(x[2])+'</span></a>').join(''):'<div class="mut" style="padding:14px;text-align:center">No matching tools found</div>';if(cur.length)inp.setAttribute('aria-activedescendant','match-0');else inp.removeAttribute('aria-activedescendant');}
-function openCmd(){prevFocus=document.activeElement;bd.classList.add('open');inp.value='';render('');inp.focus();}
-function closeCmd(){bd.classList.remove('open');if(prevFocus&&prevFocus.focus)prevFocus.focus();}
+function openCmd(){prevFocus=document.activeElement;bd.classList.add('open');trig?.setAttribute('aria-expanded','true');inp.value='';render('');inp.focus();}
+function closeCmd(){bd.classList.remove('open');trig?.setAttribute('aria-expanded','false');if(prevFocus&&prevFocus.focus)prevFocus.focus();}
 list.addEventListener('click',e=>{if(e.target.closest('a'))closeCmd();});
 if(!navigator.platform?.includes('Mac'))trig?.querySelector('kbd')?.replaceChildren('Ctrl K');
 if(trig)trig.addEventListener('click',openCmd);
@@ -227,11 +230,14 @@ inp.addEventListener('input',()=>render(inp.value));
 inp.addEventListener('keydown',e=>{const els=list.querySelectorAll('.cmd-it');if(e.key==='Tab'){e.preventDefault();inp.focus();}else if(e.key==='Escape'){e.preventDefault();closeCmd();}else if(e.key==='ArrowDown'&&els.length){e.preventDefault();sel=(sel+1)%els.length;els.forEach((el,i)=>{el.classList.toggle('sel',i===sel);el.setAttribute('aria-selected',i===sel);});inp.setAttribute('aria-activedescendant','match-'+sel);els[sel].scrollIntoView({block:'nearest'});}else if(e.key==='ArrowUp'&&els.length){e.preventDefault();sel=(sel-1+els.length)%els.length;els.forEach((el,i)=>{el.classList.toggle('sel',i===sel);el.setAttribute('aria-selected',i===sel);});inp.setAttribute('aria-activedescendant','match-'+sel);els[sel].scrollIntoView({block:'nearest'});}else if(e.key==='Enter'&&els[sel]){e.preventDefault();closeCmd();location.href=els[sel].getAttribute('href');}});
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();bd.classList.contains('open')?closeCmd():openCmd();}else if(e.key==='Escape'&&bd.classList.contains('open'))closeCmd();});})();`;
 
-const THEME_INIT_JS = '(function(){try{var t=localStorage.getItem("ut_theme");if(!t&&matchMedia("(prefers-color-scheme:dark)").matches)t="dark";if(t==="dark")document.documentElement.dataset.theme="dark";}catch{}})();';
+export const THEME_INIT_JS = '(function(){try{var t=localStorage.getItem("ut_theme");if(!t&&matchMedia("(prefers-color-scheme:dark)").matches)t="dark";if(t==="dark")document.documentElement.dataset.theme="dark";}catch{}})();';
 
 const STATIC_MEMO = new Map();
+const DYNAMIC_OG_MEMO = new Map();
 const EDGE_MEMO = new Map();
 const API_FILLS = new Map();
+
+export const hasStaticMemoKey = (key) => STATIC_MEMO.has(key);
 
 export function renderFooterHtml() {
   return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="https://eurocompliancestudio.com/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
@@ -244,12 +250,13 @@ function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
     ['compare', '/compare', 'Compare'],
     ['api', '/mcp-tools-directory', 'API & MCP'],
     ['actors', '/actors', 'Actors'],
+    ['integrations', '/integrations', 'Integrations'],
   ];
   const navLinks = navItems.map(([k, h, l]) => `<a href="${h}"${activeNav === k ? ' aria-current="page"' : ''}>${l}</a>`).join('');
   const langHtml = showLangs
     ? `<div class="langs" role="navigation" aria-label="Language">${['en', 'de', 'fr', 'es'].map((l) => `<a href="/${l}" class="${lang === l ? 'act' : ''}">${l.toUpperCase()}</a>`).join('')}</div>`
     : '';
-  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="https://eurocompliancestudio.com/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" title="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd aria-hidden="true">⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
+  return `<header class="topbar no-print"><div class="tb-in"><a class="tb-brand" href="https://eurocompliancestudio.com/">${IC.logo}<span>EuroCompliance <em>Studio</em></span></a><nav class="tb-nav" aria-label="Primary navigation">${navLinks}</nav><div class="tb-util"><button type="button" id="cmdBtn" class="cmd-trig" aria-haspopup="dialog" aria-expanded="false" title="Search tools and endpoints">${IC.search}<span>Search tools…</span><kbd aria-hidden="true">⌘K</kbd></button>${langHtml}<button type="button" id="themeBtn" class="icon-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></div></header>`;
 }
 
 export function renderPage({
@@ -288,22 +295,26 @@ export function renderPage({
     : '';
   const cmdModal = `<div id="cmdModal" class="cmd-bd no-print" role="dialog" aria-modal="true" aria-label="Quick tool switcher"><div class="cmd-dlg"><div class="cmd-hd">${IC.search}<input id="cmdIn" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmdList" type="search" placeholder="Find a tool, report or API…" autocomplete="off" aria-label="Filter tools"/><kbd style="font:600 11px var(--f-mono);padding:3px 6px;border-radius:4px;border:1px solid var(--line);color:var(--mut)">ESC</kbd></div><div id="cmdList" class="cmd-list" role="listbox" aria-label="Results"></div><div class="cmd-ft"><span>↑↓ navigate · ↵ open</span><span>${CMD_STATIC.length} shortcuts</span></div></div></div><div id="utToasts" role="status" aria-live="polite" aria-atomic="true"></div>`;
   const finalScript = script || CLIENT_UTIL_JS;
-  return `<!doctype html><html lang="${escHtml(lang)}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><title>${safeTitle}</title><meta name="description" content="${safeDesc}"/>${robots ? `<meta name="robots" content="${escHtml(robots)}"/>` : ''}<link rel="canonical" href="${safeCan}"/>${hl}<link rel="icon" type="image/svg+xml" href="${FAVICON_URI}"/><link rel="alternate" type="application/atom+xml" title="EuroCompliance Studio Feed" href="${safeOrigin}/feed.xml"/><meta property="og:type" content="website"/><meta property="og:title" content="${safeTitle}"/><meta property="og:description" content="${safeDesc}"/><meta property="og:url" content="${safeCan}"/><meta property="og:image" content="${safeOg}"/><meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="${safeTitle}"/><meta name="twitter:description" content="${safeDesc}"/><meta name="twitter:image" content="${safeOg}"/>${ldTags}<script>${THEME_INIT_JS}</script><style>${SHARED_CSS}${extraCss}</style></head><body><a class="skip" href="#main">Skip to main content</a>${renderGlobalTopbar(activeNav, lang, showLangs)}<div class="wrap">${topBarHtml}<main id="main">${bodyHtml}</main>${proBar}${showFooter ? renderFooterHtml() : ''}</div>${cmdModal}<script>\n${finalScript}\n</script></body></html>`;
+  return `<!doctype html><html lang="${escHtml(lang)}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)"/><meta name="theme-color" content="#101522" media="(prefers-color-scheme: dark)"/><title>${safeTitle}</title><meta name="description" content="${safeDesc}"/>${robots ? `<meta name="robots" content="${escHtml(robots)}"/>` : ''}<link rel="canonical" href="${safeCan}"/>${hl}<link rel="icon" type="image/svg+xml" href="${FAVICON_URI}"/><link rel="alternate" type="application/atom+xml" title="EuroCompliance Studio Feed" href="${safeOrigin}/feed.xml"/><meta property="og:type" content="website"/><meta property="og:title" content="${safeTitle}"/><meta property="og:description" content="${safeDesc}"/><meta property="og:url" content="${safeCan}"/><meta property="og:image" content="${safeOg}"/><meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="${safeTitle}"/><meta name="twitter:description" content="${safeDesc}"/><meta name="twitter:image" content="${safeOg}"/>${ldTags}<script>${THEME_INIT_JS}</script><style>${SHARED_CSS}${extraCss}</style></head><body><a class="skip" href="#main">Skip to main content</a>${renderGlobalTopbar(activeNav, lang, showLangs)}<div class="wrap">${topBarHtml}<main id="main">${bodyHtml}</main>${proBar}${showFooter ? renderFooterHtml() : ''}</div>${cmdModal}<script>\n${finalScript}\n</script></body></html>`;
 }
 
-/** Zero-copy isolate-memoized response (pre-encoded Uint8Array + pre-built headers + ETag/304). */
-export function cachedStatic(request, key, builder, contentType, cacheControl, extraHeaders = {}) {
-  let entry = STATIC_MEMO.get(key);
+function serveMemoStatic(memo, maxEntries, request, key, builder, contentType, cacheControl, extraHeaders = {}) {
+  let entry = memo.get(key);
   if (!entry) {
     const body = String(builder() ?? '');
     const bytes = encodeUtf8(body);
     const etag = fnv1aEtag(body);
     const svgCsp = contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {};
-    const headers = { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...svgCsp, 'cache-control': cacheControl, etag, 'x-edge-cache': 'STATIC-MEM', ...extraHeaders };
+    const htmlSec = contentType === 'text/html' ? { 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' } : {};
+    const mdHeaders = contentType === 'text/markdown' ? {
+      'x-markdown-tokens': String(Math.max(1, Math.ceil(body.length / 4))),
+      'content-signal': 'ai-train=yes, search=yes, ai-input=yes',
+    } : {};
+    const headers = { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...svgCsp, ...htmlSec, ...mdHeaders, 'cache-control': cacheControl, etag, 'x-edge-cache': 'STATIC-MEM', ...extraHeaders };
     // Some intermediaries omit a weak HTML ETag. Give this rendered copy a
     // second validator without changing compression or zone-wide settings.
     if (contentType === 'text/html') headers['last-modified'] = new Date().toUTCString();
-    entry = memoSet(STATIC_MEMO, key, { bytes, etag, headers }, 360);
+    entry = memoSet(memo, key, { bytes, etag, headers }, maxEntries);
   }
   if (request?.headers?.get?.('if-none-match')) {
     const notMod = checkNotModified(request, entry.etag, entry.headers);
@@ -316,6 +327,16 @@ export function cachedStatic(request, key, builder, contentType, cacheControl, e
   return new Response(request?.method==='HEAD' ? null : entry.bytes, { status: 200, headers: entry.headers });
 }
 
+/** Zero-copy isolate-memoized response (pre-encoded Uint8Array + pre-built headers + ETag/304). */
+export function cachedStatic(request, key, builder, contentType, cacheControl, extraHeaders = {}) {
+  return serveMemoStatic(STATIC_MEMO, 360, request, key, builder, contentType, cacheControl, extraHeaders);
+}
+
+/** Bounded dynamic OG SVG cache isolated from STATIC_MEMO to prevent eviction DoS. */
+export function cachedOgStatic(request, key, builder, contentType, cacheControl, extraHeaders = {}) {
+  return serveMemoStatic(DYNAMIC_OG_MEMO, 64, request, key, builder, contentType, cacheControl, extraHeaders);
+}
+
 /** 2-layer zero-copy isolate + Cloudflare Edge Cache wrapper for dynamic SSR/API responses. */
 export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, ctx, isPrivate = false, publicApi = false) {
   const now = Date.now();
@@ -326,7 +347,7 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
         const notMod = checkNotModified(request, m.etag, m.hitHeaders);
         if (notMod) return notMod;
       }
-      return new Response(m.bytes, { status: m.status, headers: m.hitHeaders });
+      return new Response(request?.method === 'HEAD' ? null : m.bytes, { status: m.status, headers: m.hitHeaders });
     }
   }
   // Only public, anonymous API reads may share work. The promise never contains
@@ -341,13 +362,19 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
   }
   try {
     const item = await task;
-    if (item.response) return item.response;
+    if (item.response) {
+      if (request?.method === 'HEAD') {
+        item.response.body?.cancel?.().catch(() => {});
+        return new Response(null, { status: item.response.status, headers: item.response.headers });
+      }
+      return item.response;
+    }
     const headers = {...item.headers,'x-edge-cache': joined ? 'COALESCED' : item.state};
     if (item.etag && request.headers.has('if-none-match')) {
       const notMod = checkNotModified(request,item.etag,headers);
       if (notMod) return notMod;
     }
-    return new Response(item.bytes,{status:item.status,headers});
+    return new Response(request?.method === 'HEAD' ? null : item.bytes,{status:item.status,headers});
   } finally {
     if (share && !joined && API_FILLS.get(key)===task) API_FILLS.delete(key);
   }
@@ -363,7 +390,14 @@ async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) 
         const bytes = await hit.arrayBuffer();
         if (!hit.headers.has('content-length') || hit.headers.has('content-encoding') ||
             Number(hit.headers.get('content-length')) === bytes.byteLength) {
-          return {bytes,status:200,headers,etag:hit.headers.get('etag'),state:'EDGE-HIT'};
+          const etag = hit.headers.get('etag');
+          const ageSec = Math.max(0, Math.trunc(Number(hit.headers.get('age')) || 0));
+          const remSec = Math.min(ttlSec - ageSec, 60);
+          if (remSec > 0) {
+            const hitHeaders = { ...headers, 'x-edge-cache': 'MEM-HIT' };
+            memoSet(EDGE_MEMO, cacheKey, { bytes, status: 200, hitHeaders, etag, exp: Date.now() + remSec * 1000 }, 256);
+          }
+          return {bytes,status:200,headers,etag,state:'EDGE-HIT'};
         }
       }
     } catch { /* Fall through to a fresh computation. */ }

@@ -18,7 +18,7 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '4.6.0');
+assert.equal(health.version, '4.7.0');
 assert.equal(health.engines, 50);
 assert.equal(health.mcp_tools, 41);
 assert.equal(health.x402_endpoints, 6);
@@ -31,8 +31,8 @@ assert.equal(oaPaths.length, 50);
 assert(oa.components?.securitySchemes?.ApiKeyAuth, 'OpenAPI must declare securitySchemes');
 assert(oa.paths['/v1/cbam-validate']?.post?.requestBody, 'OpenAPI POST paths must include requestBody');
 const privacy = await (await call('/privacy')).text();
-for (const copy of ['Zero-Storage Commitment', 'id="sheets"', 'Remove saved key', 'clears the old activation flag', 'ten minutes']) {
-  assert(privacy.includes(copy));
+for (const copy of ['Zero-Storage Commitment', 'id="sheets"', '2. Ultrathink Data for Sheets', '3. EuroCompliance Studio', '4. Payments', '5. GDPR', 'Remove saved key', 'clears the old activation flag', 'ten minutes']) {
+  assert(privacy.includes(copy), `Missing /privacy copy: ${copy}`);
 }
 assert(!privacy.includes('stores only optional Pro unlock status'));
 const integrations = await (await call('/integrations')).text();
@@ -50,15 +50,25 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '4.6.0');
+assert.equal(a2aCard.version, '4.7.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
 
 const mdLbResp = await call('/ucp-leaderboard', { headers: { accept: 'text/markdown' } });
 assert((mdLbResp.headers.get('content-type') || '').includes('text/markdown'), 'Markdown-for-Agents negotiation failed');
+assert.equal(mdLbResp.headers.get('x-edge-cache'), 'STATIC-MEM', 'Static Markdown-for-Agents must be isolate-memoized');
 assert(Number(mdLbResp.headers.get('x-markdown-tokens')) > 100);
 assert((await mdLbResp.text()).includes('# 2026 Google UCP & /llms.txt Global Adoption Leaderboard'));
+const mdLbHead = await call('/ucp-leaderboard', { method: 'HEAD', headers: { accept: 'text/markdown' } });
+assert.equal(mdLbHead.status, 200);
+assert.equal(await mdLbHead.text(), '', 'HEAD response must omit body');
+assert((healthResp.headers.get('link') || '').includes('/.well-known/mcp/server-card.json'), 'Link header must advertise SEP-1649 server card');
+assert(health.mcp_server_card_url?.endsWith('/.well-known/mcp/server-card.json'));
+assert(a2aCard.interfaces?.mcp_server_card?.endsWith('/.well-known/mcp/server-card.json'));
+const htmlHome = await call('/en');
+assert.equal(htmlHome.headers.get('x-frame-options'), 'DENY');
+assert((htmlHome.headers.get('permissions-policy') || '').includes('camera=()'));
 const mdToolResp = await call('/ucp-validator?format=md');
 assert((mdToolResp.headers.get('content-type') || '').includes('text/markdown'));
 assert((await mdToolResp.text()).includes('Frequently Asked Questions'));
@@ -620,6 +630,15 @@ const zugHtml = await (await call('/zugferd-pdf-extractor')).text();
 assert(zugHtml.includes('net_total') && !zugHtml.includes('net_amount'), 'ZUGFeRD UI must use net_total, not broken net_amount');
 const mcpDirHtml = await (await call('/mcp-tools-directory')).text();
 assert(mcpDirHtml.includes('https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway'), 'MCP directory must link to Glama connector');
+assert(mcpDirHtml.includes('https://whatagentsbuy.com/s/api.eurocompliancestudio.com'), 'MCP directory must link to WhatAgentsBuy Grade A');
+assert(mcpDirHtml.includes('id="mcpFilter"') && mcpDirHtml.includes('id="mcpList"'), 'MCP directory must render searchable 41-tool list');
+assert.equal((mcpDirHtml.match(/<div class="mcp-hd">/g) || []).length, 41, 'MCP directory must list all 41 tools');
+assert(mcpDirHtml.includes('ultrathink-decision-desk'), 'MCP directory must include Claude Desktop & Cursor config');
+const rootJsonLd = await (await worker.fetch(new Request('https://eurocompliancestudio.com/', { headers: { accept: 'text/html' } }), OPEN_ENV, {})).text();
+assert(rootJsonLd.includes('"@type":"Organization"') && rootJsonLd.includes('"@type":"WebSite"'), 'Home page must include Organization + WebSite JSON-LD');
+const actorsJsonLd = await (await call('/actors')).text();
+assert(actorsJsonLd.includes('"@type":"CollectionPage"') && actorsJsonLd.includes('<symbol id="i-ext"'), '/actors must include CollectionPage JSON-LD and SVG symbol sprite');
+assert(integrations.includes('"@type":"CollectionPage"'), '/integrations must include CollectionPage JSON-LD');
 
 // 11F. ETag + 304 Conditional Requests + Mock caches.default Edge Caching & Auth Safety
 for (const staticPath of ['/en', '/ucp-leaderboard', '/openapi.json', '/sitemap.xml', '/widget.js', '/eu-cbam-xml-builder', '/og/eu-cbam-xml-builder.svg']) {
@@ -748,9 +767,12 @@ for (const alt of ['https://www.eurocompliancestudio.com/de?ref=1', 'http://www.
 }
 const robTxt = await (await call('/robots.txt')).text();
 assert(robTxt.includes('Disallow: /mcp') && robTxt.includes('Disallow: /v1/'), 'robots.txt must disallow POST-only /mcp and /v1/ to prevent GSC 4xx crawl errors');
+for (const bot of ['OAI-SearchBot', 'GPTBot', 'ChatGPT-User', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'Google-Extended', 'Applebot-Extended']) {
+  assert(robTxt.includes(`User-agent: ${bot}\nAllow: /\nDisallow: /mcp\nDisallow: /v1/`), `robots.txt missing full block for ${bot}`);
+}
 const { parseBlockedAiBots } = await import('./src/utils.js');
 assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
 
 console.log(
-  `PASS EuroCompliance Gateway 4.6.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 4.7.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );

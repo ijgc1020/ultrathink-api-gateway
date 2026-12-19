@@ -167,11 +167,13 @@ ${SEC_EXPORT_GUIDE}
 
 ${actorGuide}
 
-## Discovery Endpoints (Free)
+## Discovery Endpoints & Ecosystem (Free)
 - x402 v2 Catalog & Bazaar Schemas: \`GET ${o}/.well-known/x402\` (also \`/.well-known/x402.json\`)
+- MCP Server Card (SEP-1649): \`GET ${o}/.well-known/mcp/server-card.json\` (also \`/.well-known/mcp.json\`)
 - Demo latency baseline (JSON): \`GET ${o}/benchmarks?format=json\`
 - OpenAPI 3.1 Spec: \`GET ${o}/openapi.json\`
 - Remote Streamable HTTP MCP (41 tools): \`POST ${o}/mcp\`
+- Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
 SEC limits count filings. Equity accepts 1–8 and insider trades accepts 1–10. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.

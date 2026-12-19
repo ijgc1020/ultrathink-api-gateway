@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, csvSafeCell, fetchJson, isValidLlmsTxt, parseBlockedAiBots, safeFetchText } from './utils.js';
+import { assertSafePublicHttpUrl, csvSafeCell, fetchJson, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -116,12 +116,6 @@ function findElementSlice(xml, lower, localName, attrFilter = '') {
     if (gt < 0) return null;
     if (attrRe && !attrRe.test(lower.slice(lt, gt))) { pos = gt + 1; continue; }
     if (lower[gt - 1] === '/') return '';
-    // Fast-fail if no closing tag exists anywhere after gt
-    let hasClose = false;
-    for (let p = lower.indexOf(target, gt + 1); p >= 0; p = lower.indexOf(target, p + tLen)) {
-      if (matchTag(p, true) >= gt + 1) { hasClose = true; break; }
-    }
-    if (!hasClose) return null;
     let depth = 1, scan = gt + 1;
     while (scan < lower.length && depth > 0) {
       const next = lower.indexOf(target, scan);
@@ -477,9 +471,27 @@ function inside([x, y], ring) {
   return hit;
 }
 
+function ringBounds(ring) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const [x, y] = ring[i];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return [minX, maxX, minY, maxY];
+}
+
+function boxesDisjoint(a, b) {
+  return a[1] < b[0] || b[1] < a[0] || a[3] < b[2] || b[3] < a[2];
+}
+
 function disjointShells(a, b, budget) {
   budget.left -= a.length * b.length;
-  if (budget.left < 0 || inside(a[0], b) || inside(b[0], a)) return false;
+  if (budget.left < 0) return false;
+  if (boxesDisjoint(ringBounds(a), ringBounds(b))) return true;
+  if (inside(a[0], b) || inside(b[0], a)) return false;
   for (let i = 1; i < a.length; i++) {
     for (let j = 1; j < b.length; j++) {
       if (segmentsIntersect(a[i-1], a[i], b[j-1], b[j])) return false;
@@ -490,6 +502,7 @@ function disjointShells(a, b, budget) {
 
 function checkPolygon(poly, errors, warnings, fixes, budget) {
   const rings = [];
+  const bounds = [];
   let area = 0;
   if (!Array.isArray(poly) || !poly.length) {
     errors.push('TRACES-EMPTY: Polygon needs an exterior ring.');
@@ -499,13 +512,16 @@ function checkPolygon(poly, errors, warnings, fixes, budget) {
     const hole = rings.length > 0;
     const { fixedOuter: ring, areaHa } = checkRing(raw, errors, warnings, fixes, hole);
     if (ring.length < 4 || areaHa <= 0) return null;
-    for (const other of rings) {
+    const ringBox = ringBounds(ring);
+    for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+      const other = rings[rIdx];
       budget.left -= ring.length * other.length;
       if (budget.left < 0) {
         errors.push('TRACES-LIMIT: Split this plot for a more detailed topology check.');
         return null;
       }
-      let invalid = other === rings[0] ? !inside(ring[0], other) :
+      if (rIdx > 0 && boxesDisjoint(ringBox, bounds[rIdx])) continue;
+      let invalid = rIdx === 0 ? !inside(ring[0], other) :
         inside(ring[0], other) || inside(other[0], ring);
       for (let i = 1; i < ring.length && !invalid; i++) {
         for (let j = 1; j < other.length; j++) {
@@ -521,6 +537,7 @@ function checkPolygon(poly, errors, warnings, fixes, budget) {
       }
     }
     rings.push(ring);
+    bounds.push(ringBox);
     area += hole ? -areaHa : areaHa;
   }
   if (rings.length > 1) warnings.push('Interior rings retained and excluded from area. Check destination support before filing.');
@@ -592,10 +609,10 @@ export function validateAndRepairEudrGeoJson(input) {
 }
 
 // An outage is different from an authoritative negative TXT response.
-async function emailPolicy(name, marker) {
+async function emailPolicy(name, marker, signal = null) {
   for (const [provider, endpoint] of [['cloudflare', 'https://cloudflare-dns.com/dns-query'], ['google', 'https://dns.google/resolve']]) {
     const r = await fetchJson(endpoint + '?name=' + encodeURIComponent(name) + '&type=TXT', {
-      headers: { accept: 'application/dns-json' }, timeoutMs: 1800, retries: 0, cfCacheTtl: 300,
+      headers: { accept: 'application/dns-json' }, timeoutMs: 1800, retries: 0, cfCacheTtl: 300, signal,
     });
     if (!r.ok || ![0, 3].includes(r.data?.Status) || r.data.TC || (r.data.Answer != null && !Array.isArray(r.data.Answer))) continue;
     const answers = r.data.Answer || [];
@@ -608,7 +625,21 @@ async function emailPolicy(name, marker) {
   return { present: null, provider: null, reason: 'lookup unavailable' };
 }
 
-export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
+/** Create shared /robots.txt and /llms.txt fetch promises when both compliance & UCP audits inspect the same origin. */
+export function createSharedSiteProbes(rawUrl, signal = null) {
+  let parsed;
+  try { parsed = assertSafePublicHttpUrl(rawUrl); } catch { return null; }
+  const domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  if (domain === 'eurocompliancestudio.com' || domain === 'api.eurocompliancestudio.com') return null;
+  const origin = parsed.origin;
+  const robots = safeFetchText(origin + '/robots.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal });
+  const llms = safeFetchText(origin + '/llms.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal });
+  robots.catch(() => {});
+  llms.catch(() => {});
+  return { origin, robots, llms };
+}
+
+export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = null, signal = null) {
   let parsed;
   try { parsed = assertSafePublicHttpUrl(rawUrl); }
   catch (err) {
@@ -616,19 +647,21 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   }
   const u = parsed.toString(), origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   const local = renderOwnHomepage?.(u);
-  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200:path.endsWith('.txt') });
+  const sharedHit = shared?.origin === origin ? shared : null;
+  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200: path.endsWith('.txt'), signal });
   const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
-    local?.page || safeFetchText(u, { maxBytes: 512_000 }),
-    local?.files[0] || aux('/robots.txt', 524288),
-    local?.files[1] || aux('/llms.txt', 524288),
+    local?.page || safeFetchText(u, { maxBytes: 512_000, signal }),
+    local?.files[0] || sharedHit?.robots || aux('/robots.txt', 524288),
+    local?.files[1] || sharedHit?.llms || aux('/llms.txt', 524288),
     local?.legal?.imprint || aux('/impressum'),
     local?.legal?.privacy || aux('/datenschutz'),
     local?.legal?.accessibility || aux('/barrierefreiheit'),
-    emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i),
-    emailPolicy(domain, /^v=spf1(?:\s|$)/i),
+    emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i, signal),
+    emailPolicy(domain, /^v=spf1(?:\s|$)/i, signal),
   ]);
-  if (page.blocked_ssrf) {
-    return { url: u, domain, blocked_ssrf: true, error: page.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [page.error || 'Redirect blocked by SSRF guard'] };
+  const ssrfHit = [page, rob, llms, imp, dat, bar].find((r) => r?.blocked_ssrf);
+  if (ssrfHit) {
+    return { url: u, domain, blocked_ssrf: true, error: ssrfHit.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [ssrfHit.error || 'Redirect blocked by SSRF guard'] };
   }
   const partialResponse = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated')==='challenge';
   const received = r => r.ok && r.status===200 && !partialResponse(r);
@@ -637,7 +670,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
       compliance_score: null, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [] };
   }
   // Scripts, comments and templates may contain HTML snippets that are not page controls.
-  const html = page.text.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+  const html = stripTagBlockLinear(stripCommentLinear(page.text), ['script', 'style', 'template']);
   const hasHtmlLang = /<html[^>]+lang=["'][a-z]{2}/i.test(html);
   const hasMainLandmark = /<main[\s>]|role=["']main["']/i.test(html);
   const hasH1 = /<h1[\s>]/i.test(html);
@@ -654,8 +687,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage) {
   const hasDatenschutz = (received(dat) && !!dat.text?.trim()) || /href=["'][^"']*(datenschutz|privacy)/i.test(html);
   const hasAccessibilityStmt = (received(bar) && !!bar.text?.trim()) || /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
   // A challenge page or a truncated file cannot establish a negative.
-  const plain = r => received(r) && !/^text\/html\b/i.test(r.headers?.get('content-type') || '') &&
-    !/^\s*[\[{]/.test(r.text) && !/<(?:!doctype|html|head|body)\b|[\u0000\ufffd]/i.test(r.text);
+  const plain = r => received(r) && plainFile(r);
   const hasLlmsTxt = plain(llms) && isValidLlmsTxt(llms);
   const robotsChecked = plain(rob) && (!rob.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(rob.text));
   const blockedAiBots = robotsChecked ? parseBlockedAiBots(rob.text) : [];

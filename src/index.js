@@ -11,7 +11,7 @@ import { readFilings, readNewsletter, readNews, readPodcasts } from './public_fe
 import { TokenSourceUnavailable, engineCompanyComplianceDd, engineEquityDd, enginePredictionEdge, engineTokenVerdict, engineWebExtract } from './engines_agent_desk.js';
 import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineSeoGeo, engineShopify } from './engines_core.js';
 import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, KybSourceUnavailable, TariffSourceUnavailable } from './engines_global.js';
-import { auditEuSiteCompliance, validateEinvoiceXml } from './engines_compliance.js';
+import { auditEuSiteCompliance, createSharedSiteProbes, validateEinvoiceXml } from './engines_compliance.js';
 import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
 import { publicSchemas } from './commerce_profiles.js';
 import { refreshBenchmark } from './ucp_top100_data.js';
@@ -24,7 +24,7 @@ import { documents } from './document_schemas.js';
 import { buildOpenApi, DUTY_NUMBERS, knownQueryName, OPENAPI_PATHS } from './openapi.js';
 import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement } from './reddit_gap_tools.js';
-import { cachedDynamic, cachedStatic, FAVICON_SVG } from './ssr_kit.js';
+import { cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
 import { BASE_HEADERS, checkAuth, checkNotModified, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, fnv1aEtag, hasProEntitlement, jsonResponse, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
@@ -56,7 +56,7 @@ const STUDIO_MAP = new Map([
   ['/fr', { lang: 'fr', tab: 1 }], ['/es', { lang: 'es', tab: 1 }],
   ...Object.entries(PSEO_PAGES).map(([slug, cfg]) => [slug, { lang: cfg.lang, tab: cfg.tab }]),
 ]);
-const SITE_PAGES = new Set(['/actors', '/integrations', '/privacy', '/terms', '/ucp-leaderboard', '/benchmarks', '/sitemap.xml']);
+const SITE_PAGES = new Set(['/actors', '/integrations', '/privacy', '/terms', '/ucp-leaderboard', '/benchmarks', '/sitemap.xml', '/feed.xml', '/compare']);
 const SITE_ORIGIN = 'https://eurocompliancestudio.com';
 const MAX_BATCH_ITEMS = 25;
 const SUPPORTED_MCP_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
@@ -304,7 +304,7 @@ async function wooBundle(sp) {
 function requestOptions(request, env, ctx) {
   const anonymous = String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase()==='open' &&
     !/\bno-store\b/i.test(request.headers.get('cache-control')||'') &&
-    !['authorization','cookie','x-api-key','x-rapidapi-proxy-secret','x-zyla-secret','x-zyla-proxy-secret','payment-signature','x-payment'].some(k=>request.headers.has(k));
+    !['authorization','cookie','x-api-key','x-rapidapi-proxy-secret','x-zyla-secret','x-zyla-proxy-secret','payment-signature','x-payment'].some(k=>Boolean(request.headers.get(k)?.trim()));
   return { anonymous, tariffs:env?.US_TARIFF_SOURCE, assets:env?.ASSETS, cacheSeconds:anonymous ? (env?.CACHE_TTL_SEC ?? 180) : 0, ctx };
 }
 
@@ -523,7 +523,14 @@ function renderHealth(origin) {
     },
     compare_url: `${origin}/compare`, widget_js_url: `${origin}/widget.js`, feed_url: `${origin}/feed.xml`,
     ucp_url: `${origin}/.well-known/ucp`, a2a_agent_card_url: `${origin}/.well-known/agent-card.json`,
-    mcp_discovery_url: `${origin}/.well-known/mcp.json`, privacy_url: `${origin}/privacy`, endpoints: OPENAPI_PATHS,
+    mcp_discovery_url: `${origin}/.well-known/mcp.json`, mcp_server_card_url: `${origin}/.well-known/mcp/server-card.json`,
+    whatagentsbuy_url: 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com',
+    glama_url: 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway',
+    npm_cli_url: 'https://www.npmjs.com/package/ultrathink-decision-desk',
+    npm_n8n_url: 'https://www.npmjs.com/package/n8n-nodes-ultrathink-data',
+    chrome_extension_url: 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj',
+    shopify_app_url: 'https://app.eurocompliancestudio.com/',
+    privacy_url: `${origin}/privacy`, endpoints: OPENAPI_PATHS,
   });
 }
 
@@ -545,7 +552,8 @@ function renderOwnHomepage(value) {
   };
 }
 
-const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\nUser-agent: OAI-SearchBot\nAllow: /\nUser-agent: GPTBot\nAllow: /\nUser-agent: PerplexityBot\nAllow: /\nUser-agent: ClaudeBot\nAllow: /\nUser-agent: Google-Extended\nAllow: /\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
+const AI_CRAWLERS = ['OAI-SearchBot', 'GPTBot', 'ChatGPT-User', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'Google-Extended', 'Applebot-Extended'];
+const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\n${AI_CRAWLERS.map((a) => `User-agent: ${a}\nAllow: /\nDisallow: /mcp\nDisallow: /v1/`).join('\n\n')}\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 function catalogKey(origin,env,route) {
   const custom=Boolean(env?.X402_FACILITATOR_URL?.trim());
@@ -575,13 +583,13 @@ export default {
       }
       // Keep service URLs on the API host. Public HTML and the sitemap share a canonical host.
       const sitePage = url.hostname === 'api.eurocompliancestudio.com' &&
-        (STUDIO_MAP.has(path) || GAP_TOOLS.has(path) || SITE_PAGES.has(path));
+        (STUDIO_MAP.has(path) || GAP_TOOLS.has(path) || SITE_PAGES.has(path) || path.startsWith('/compare/') || path.startsWith('/audit/'));
       const origin = sitePage ? SITE_ORIGIN : url.origin;
 
       // FAST-PATH 1: API & MCP routes (O(1) Map dispatch — skips all HTML/SEO/static checks!)
       if (path === '/v1/x402/catalog') {
         if (request.method !== 'GET') return methodNotAllowed('GET');
-        return cachedStatic(request, catalogKey(url.origin,env,"x402cat"), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', 'public, max-age=120, stale-while-revalidate=600');
+        return cachedStatic(request, catalogKey(url.origin, env, 'x402cat'), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: buildAgenticLinkHeader(url.origin) });
       }
       const x402Spec = X402_ROUTE_MAP.get(path);
       if (x402Spec) {
@@ -741,23 +749,23 @@ export default {
       const isWebRoot = path === '/' && ((!url.hostname.startsWith('api.') && (wantMd || (request.headers.get('accept') || '').includes('text/html'))) || ((url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')));
 
       if (isWebRoot) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/', origin), origin, request);
+        if (wantMd) return cachedStatic(request, `home-md:${origin}`, () => renderPageMarkdown('/', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `home:${origin}`, () => renderStudioHtml('en', origin, 1, '/'), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (path === '/' || path === '/health') return cachedStatic(request, `health:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { link: linkHdr });
       if (path === '/openapi.json') return cachedStatic(request, `oa:${origin}`, () => JSON.stringify(buildOpenApi(origin)), 'application/json', CC_HTML);
       if (path === '/ucp-leaderboard') {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown('/ucp-leaderboard', origin), origin, request);
+        if (wantMd) return cachedStatic(request, `lb-md:${snapshot}:${origin}`, () => renderPageMarkdown('/ucp-leaderboard', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `lb:${snapshot}:${origin}`, () => renderUcpLeaderboardHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (GAP_TOOLS.has(path)) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin, request);
+        if (wantMd) return cachedStatic(request, `gap-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `gap:${origin}:${path}`, () => renderGapToolPage(origin, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       const studioCfg = STUDIO_MAP.get(path);
       if (studioCfg) {
-        if (wantMd) return markdownAgentResponse(renderPageMarkdown(path, origin), origin, request);
-        return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        if (wantMd) return cachedStatic(request, `st-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path, path === '/mcp-tools-directory' ? MCP_DISCOVERY_TOOLS : []), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (path === '/integrations') return cachedStatic(request, `integrations:${origin}`, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
       if (path === '/privacy') return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
@@ -766,14 +774,14 @@ export default {
       if (path === '/llms-full.txt') return cachedStatic(request, `llmsf:${origin}`, () => buildLlmsFullTxt(origin), 'text/plain', CC_HTML);
       if (path === '/agents.md' || path === '/AGENTS.md') return cachedStatic(request, `agents:${origin}`, () => buildLlmsFullTxt(origin), 'text/markdown', CC_HTML);
       if (path === `/${INDEXNOW_KEY}.txt`) return cachedStatic(request, 'idxnow', () => INDEXNOW_KEY, 'text/plain', CC_ASSET);
-      if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, catalogKey(url.origin,env,"wkx402"), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, catalogKey(url.origin, env, 'x402cat'), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/skill.md' || path === '/SKILL.md') return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
       if (path === '/benchmarks') {
         const payKey = `${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`;
         if (format==='json') {
           return cachedStatic(request, `bjson:${url.origin}:${payKey}`, () => JSON.stringify(renderBenchmarksJson(url.origin, env)), 'application/json', CC_HTML, { vary: 'Accept', link: linkHdr });
         }
-        if (wantMd) return markdownAgentResponse(renderBenchmarksMarkdown(url.origin, env), origin, request);
+        if (wantMd) return cachedStatic(request, `bmd:${url.origin}:${payKey}`, () => renderBenchmarksMarkdown(url.origin, env), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `bhtml:${origin}:${payKey}`, () => renderBenchmarksHtml(origin, env), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
       if (publicSchemas.has(path)) return cachedStatic(request,'profile-schema:'+path,
@@ -785,6 +793,7 @@ export default {
       if (path === '/sitemap.xml') return cachedStatic(request, `sm:${origin}`, () => buildSitemapXml(origin, SITEMAP_EXTRA), 'application/xml', CC_HTML);
       if (path === '/feed.xml') return cachedStatic(request, `feed:${snapshot}:${origin}`, () => renderAtomFeedXml(origin), 'application/atom+xml', CC_HTML);
       if (path === '/favicon.svg') return cachedStatic(request, 'fav', () => FAVICON_SVG, 'image/svg+xml', CC_ASSET);
+      if (path === '/favicon.ico') return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: '/favicon.svg', 'cache-control': CC_ASSET } });
       if (path === '/widget.js') return cachedStatic(request, `wjs:${origin}`, () => renderEmbedWidgetJs(origin), 'application/javascript', CC_ASSET);
       if (path === '/downloads/ultrathink-google-ucp-geo.zip') {
         if (!wooArchive) {
@@ -831,16 +840,20 @@ export default {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
           if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd, slug);
-          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { compare: cmp }), origin, request) };
+          if (wantMd) {
+            const md = renderPageMarkdown(path, origin, { compare: cmp });
+            return { status: 200, body: md, headers: { 'content-type': 'text/markdown; charset=utf-8', vary: 'Accept', link: linkHdr, 'x-markdown-tokens': String(Math.max(1, Math.ceil(md.length / 4))), 'content-signal': 'ai-train=yes, search=yes, ai-input=yes' } };
+          }
           return { status: 200, body: renderCompareHtml(origin, cmp, slug), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
-        }, ctx, isPrivate);
+        }, ctx, isPrivate, true);
       }
       if (path === '/og/vs.svg') {
-        const a = url.searchParams.get('a') || 'allbirds.com', b = url.searchParams.get('b') || 'amazon.com';
+        const a = normalizePublicDomain(url.searchParams.get('a')) || 'allbirds.com';
+        const b = normalizePublicDomain(url.searchParams.get('b')) || 'amazon.com';
         const sa = suppliedScore(url.searchParams,'sa'), sb = suppliedScore(url.searchParams,'sb');
         if (Number.isNaN(sa) || Number.isNaN(sb)) return textResponse('Supply each optional score once as an integer from 0 to 100.',
           'text/plain',400,{'cache-control':'no-store'});
-        return cachedStatic(request, `ogvs:${snapshot}:${a}:${b}:${sa}:${sb}`, () => renderCompareOgSvg(a, b, sa, sb), 'image/svg+xml', CC_ASSET);
+        return cachedOgStatic(request, `ogvs:${snapshot}:${a}:${b}:${sa}:${sb}`, () => renderCompareOgSvg(a, b, sa, sb), 'image/svg+xml', CC_ASSET);
       }
       if (path.startsWith('/og/compare-') && path.endsWith('.svg')) {
         const dec = safeDecodeUri(path.slice(12, -4));
@@ -854,14 +867,19 @@ export default {
         const pCfg = PSEO_PAGES[`/${slug}`];
         const gCfg = GAP_TOOLS.get(`/${slug}`);
         const auditDom = slug.startsWith('audit-') ? normalizePublicDomain(slug.slice(6)) : '';
-        const cardTitle = slug === 'ucp-leaderboard'
-          ? snapshot.slice(0,4)+' Google UCP & /llms.txt Leaderboard'
-          : auditDom ? `${auditDom} — Live UCP & Compliance Audit`
+        if (slug === 'ucp-leaderboard' || pCfg || gCfg) {
+          const cardTitle = slug === 'ucp-leaderboard'
+            ? snapshot.slice(0,4)+' Google UCP & /llms.txt Leaderboard'
             : pCfg?.h1 || gCfg?.h1?.replace(/<[^>]+>/g, '') || 'EuroCompliance Studio';
-        const cardSub = slug === 'ucp-leaderboard'
-          ? `${snapshot.slice(0,10)} · ${UCP_BENCHMARK_META.complete_count} of ${UCP_BENCHMARK_META.brands_audited} complete · ${UCP_BENCHMARK_META.ucp_adopted_pct}% UCP · ${UCP_BENCHMARK_META.llms_txt_pct}% /llms.txt · ${UCP_BENCHMARK_META.a2a_agent_card_pct}% A2A`
-          : pCfg?.desc || gCfg?.ogSub || gCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools';
-        return cachedStatic(request, `og:${snapshot}:${slug}`, () => renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', CC_ASSET);
+          const cardSub = slug === 'ucp-leaderboard'
+            ? `${snapshot.slice(0,10)} · ${UCP_BENCHMARK_META.complete_count} of ${UCP_BENCHMARK_META.brands_audited} complete · ${UCP_BENCHMARK_META.ucp_adopted_pct}% UCP · ${UCP_BENCHMARK_META.llms_txt_pct}% /llms.txt · ${UCP_BENCHMARK_META.a2a_agent_card_pct}% A2A`
+            : pCfg?.desc || gCfg?.ogSub || gCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools';
+          return cachedStatic(request, `og:${snapshot}:${slug}`, () => renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', CC_ASSET);
+        }
+        if (auditDom) {
+          return cachedOgStatic(request, `og:audit:${auditDom}`, () => renderOgCardSvg(`${auditDom} — Live UCP & Compliance Audit`, 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools'), 'image/svg+xml', CC_ASSET);
+        }
+        return cachedStatic(request, 'og:default', () => renderOgCardSvg('EuroCompliance Studio', 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools'), 'image/svg+xml', CC_ASSET);
       }
       if (path.startsWith('/audit/') && path.length > 7) {
         const dec = safeDecodeUri(path.slice(7));
@@ -871,12 +889,16 @@ export default {
         const cacheKey = `${origin}/audit-v2/__ssr_audit?d=${encodeURIComponent(rawDomain)}&fmt=${wantMd ? 'md' : 'html'}`;
         return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const targetUrl = `https://${rawDomain}`;
-          const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl), auditEuSiteCompliance(targetUrl, renderOwnHomepage)]);
+          const shared = renderOwnHomepage(targetUrl) ? null : createSharedSiteProbes(targetUrl);
+          const [ucpRes, euRes] = await Promise.all([auditUcpAndAgenticCommerce(targetUrl, shared), auditEuSiteCompliance(targetUrl, renderOwnHomepage, shared)]);
           if (ucpRes.blocked_ssrf || euRes.blocked_ssrf) return { noCache: true, response: jsonResponse({ error: 'Private or forbidden target domain' }, 400) };
           if (incompleteUcp(ucpRes) || incompleteEu(euRes)) return pendingReport(origin, [ucpRes], wantMd, '', euRes);
-          if (wantMd) return { noCache: true, response: markdownAgentResponse(renderPageMarkdown(path, origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } }), origin, request) };
+          if (wantMd) {
+            const md = renderPageMarkdown(path, origin, { audit: { domain: rawDomain, ucp: ucpRes, eu: euRes } });
+            return { status: 200, body: md, headers: { 'content-type': 'text/markdown; charset=utf-8', vary: 'Accept', link: linkHdr, 'x-markdown-tokens': String(Math.max(1, Math.ceil(md.length / 4))), 'content-signal': 'ai-train=yes, search=yes, ai-input=yes' } };
+          }
           return { status: 200, body: renderPublicAuditReportHtml(origin, rawDomain, ucpRes, euRes), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
-        }, ctx, !requestOptions(request,env,ctx).anonymous);
+        }, ctx, !requestOptions(request,env,ctx).anonymous, true);
       }
       return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404);
     } catch {

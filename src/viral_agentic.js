@@ -47,6 +47,7 @@ export function buildAgenticLinkHeader(origin) {
     `<${o}/.well-known/ucp>; rel="https://ucp.dev/rel/manifest"; type="application/json"`,
     `<${o}/.well-known/x402>; rel="https://x402.org/rel/catalog"; type="application/json"`,
     `<${o}/.well-known/mcp.json>; rel="https://modelcontextprotocol.io/rel/server"; type="application/json"`,
+    `<${o}/.well-known/mcp/server-card.json>; rel="https://modelcontextprotocol.io/rel/server-card"; type="application/json"`,
     `<${o}/.well-known/agent-card.json>; rel="https://a2a-protocol.org/rel/agent-card"; type="application/json"`,
     `<${o}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
   ].join(', ');
@@ -103,7 +104,7 @@ export function markdownAgentResponse(markdown, origin, request = null, status =
   return new Response(request?.method==='HEAD' ? null : body, { status, headers });
 }
 
-export function buildA2aAgentCard(origin, mcpToolCount = 40) {
+export function buildA2aAgentCard(origin, mcpToolCount = 41) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
     protocolVersion: '0.3.0',
@@ -115,7 +116,15 @@ export function buildA2aAgentCard(origin, mcpToolCount = 40) {
     authentication: { schemes: ['none', 'apiKey', 'x402'] },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/markdown'],
-    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: SEC_TRIAL_URL, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, mcp_server_card: `${o}/.well-known/mcp/server-card.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: SEC_TRIAL_URL, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    ecosystem: {
+      whatagentsbuy_grade_a: 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com',
+      glama_connector: 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway',
+      npm_cli: 'https://www.npmjs.com/package/ultrathink-decision-desk',
+      npm_n8n_node: 'https://www.npmjs.com/package/n8n-nodes-ultrathink-data',
+      chrome_web_store_v1_3_0: 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj',
+      shopify_app: 'https://app.eurocompliancestudio.com/',
+    },
     toolCount: mcpToolCount,
     skills: [
       { id:'sec-filing-research', name:'SEC ownership filings', description:'Use equity_dd_verdict for filing research. Open '+SEC_EXPORT_URL+' to preview transactions and download a source-linked CSV in the browser.', tags:['sec','filings','csv'], examples:['Show recent NVDA filings and flag any missing records'] },
@@ -197,8 +206,8 @@ ${row('Google A2A Agent Card', st(a.has_a2a_agent_card, 'Found', 'Missing'), st(
 ${row('Markdown for Agents', st(a.supports_markdown_for_agents, 'Supported', 'Not detected'), st(b.supports_markdown_for_agents, 'Supported', 'Not detected'))}
 ${row('AI Crawlers Blocked', a.blocked_ai_bots.length ? `<span class="st r">${escHtml(a.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">None detected</span>', b.blocked_ai_bots.length ? `<span class="st r">${escHtml(b.blocked_ai_bots.join(', '))}</span>` : '<span class="st g">None detected</span>')}
 </tbody></table></div></div>
-<div class="card"><h3>Compare Any Two Public Stores Live</h3><form class="row" action="/compare" method="GET" style="margin-top:10px"><input name="a" value="${escHtml(domA)}" placeholder="your-store.com" style="flex:1;min-width:190px" aria-label="Domain A"/><span style="font:800 12px var(--f-mono);color:var(--mut)">VS</span><input name="b" value="${escHtml(domB)}" placeholder="competitor.com" style="flex:1;min-width:190px" aria-label="Domain B"/><button type="submit" class="pri">${IC.vs}Run Live Battle</button></form></div>
-<div class="card"><h3>Trending 2026 Global Brand Matchups</h3><div class="row" style="margin-top:10px">${MATCHUPS_HTML}</div></div>`;
+<div class="card"><h2 style="margin-top:0">Compare Any Two Public Stores Live</h2><form class="row" action="/compare" method="GET" style="margin-top:10px"><input name="a" value="${escHtml(domA)}" placeholder="your-store.com" style="flex:1;min-width:190px" aria-label="Domain A"/><span style="font:800 12px var(--f-mono);color:var(--mut)">VS</span><input name="b" value="${escHtml(domB)}" placeholder="competitor.com" style="flex:1;min-width:190px" aria-label="Domain B"/><button type="submit" class="pri">${IC.vs}Run Live Battle</button></form></div>
+<div class="card"><h2 style="margin-top:0">Trending 2026 Global Brand Matchups</h2><div class="row" style="margin-top:10px">${MATCHUPS_HTML}</div></div>`;
 
   return renderPage({ lang: 'en', origin, canonical, robots: slug ? 'index, follow' : 'noindex, follow', activeNav: 'compare', title, desc, ogImg, bodyHtml, showProCta: true,
     extraCss: '.vs-grid .side h2,.spec-hd h1{overflow-wrap:anywhere}.tbl-wrap table{width:100%;table-layout:fixed}.tbl-wrap td,.tbl-wrap th,.tbl-wrap .st{white-space:normal;overflow-wrap:anywhere}.tbl-wrap .st{max-width:100%}' +

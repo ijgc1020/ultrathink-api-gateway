@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearL1EdgeCache, runEdgeCached } from './src/edge_cache.js';
-import { clearKalshiCache, engineCompanyComplianceDd, enginePredictionEdge, fetchSecXbrlFundamentals, htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
+import { clearKalshiCache, engineCompanyComplianceDd, engineEquityDd, enginePredictionEdge, fetchSecXbrlFundamentals, htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
 import worker from './src/index.js';
 import {
   BASE_NETWORK,
@@ -123,6 +123,8 @@ test('discovery surfaces (/.well-known/x402, /.well-known/x402.json, /v1/x402/ca
   const mcpCard = await (await call('/.well-known/mcp/server-card.json')).json();
   assert.equal(mcpCard.transport, 'streamable-http-jsonrpc');
   assert(mcpCard.tool_count >= 41);
+  assert.ok(mcpCard.$schema && mcpCard.version && mcpCard.protocolVersion && mcpCard.capabilities?.tools && Array.isArray(mcpCard.remotes));
+  assert.equal(mcpCard.remotes[0].type, 'streamable-http');
   assert.equal(wk.x402Version, 2);
   assert.equal(wkJson.endpoints.length, 6);
   assert.equal(wk.endpoints.length, 6);
@@ -172,7 +174,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.6.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.7.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -249,6 +251,17 @@ test('x402 v2 payment parser rejects v1, omitted fields, hex/whitespace amounts,
   }), accepts);
   assert.equal(dexParsed.ok, true);
   assert.equal(dexParsed.paymentRequirements.extra.feePayer, 'DeXterR2kQm8AvRHnNPatWkE46TfAcMeBDjb6FySoAb8');
+  // Non-string addresses must be rejected cleanly by addressesEqual
+  assert.equal(parseAndMatchPaymentHeader(mk({
+    x402Version: 2,
+    accepted: { scheme: 'exact', network: BASE_NETWORK, asset: BASE_USDC_ASSET, payTo: [DEFAULT_PAY_TO_BASE], amount: '20000' },
+    payload: { signature: '0x' + 'aa'.repeat(65), authorization: { to: DEFAULT_PAY_TO_BASE, value: '20000' } },
+  }), accepts).reason, 'payto_mismatch');
+  assert.equal(parseAndMatchPaymentHeader(mk({
+    x402Version: 2,
+    accepted: { scheme: 'exact', network: BASE_NETWORK, asset: BASE_USDC_ASSET, payTo: DEFAULT_PAY_TO_BASE, amount: '20000' },
+    payload: { signature: '0x' + 'aa'.repeat(65), authorization: { to: [DEFAULT_PAY_TO_BASE], value: '20000' } },
+  }), accepts).reason, 'authorization_recipient_mismatch');
 });
 
 test('htmlToCleanMarkdown is O(n) ReDoS-safe, preserves custom/spaced tags, and prompt-injection scanner avoids false positives & ReDoS', () => {
@@ -720,6 +733,52 @@ test('SEC paid routes reject unsupported filters before a quote, execution, or a
     assert.equal((await call(path,{headers:{'x-payment':'invalid-fixture'}})).status,400);
     assert.equal((await call(path+'?cursor=old',{method:'POST'})).status,405);
     assert.equal((await call(path+'?cursor=old',{method:'OPTIONS'})).status,204);
+  }
+});
+
+test('SSRF pre-check prevents KYB fetches on bad URL, and abort controllers cancel background fetches on early errors', async t => {
+  // 1. Synchronous SSRF guard in engineCompanyComplianceDd fires ZERO network calls
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async () => { fetches++; return Response.json({}); });
+  const blocked = await engineCompanyComplianceDd({ q: 'mistral', country: 'FR', url: 'http://127.0.0.1/' });
+  assert.equal(blocked.__httpError, true);
+  assert.equal(blocked.status, 400);
+  assert.equal(fetches, 0, 'Bad URL must reject before firing KYB, BODACC, site, or UCP fetches');
+
+  // 2. When KYB fails with 503, auxiliary site/UCP fetches receive an aborted signal
+  const auxSignals = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const u = String(url);
+    if (u.includes('recherche-entreprises.api.gouv.fr') || u.includes('gleif.org')) return new Response('down', { status: 503 });
+    if (init?.signal) auxSignals.push(init.signal);
+    return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true }));
+  });
+  await assert.rejects(() => engineCompanyComplianceDd({ q: 'mistral', country: 'FR', url: 'https://abort-test.example' }), { statusCode: 503 });
+  assert.ok(auxSignals.length > 0 && auxSignals.every((s) => s.aborted), 'Site/UCP AbortController must abort on KYB error');
+
+  // 3. engineEquityDd aborts prefetched companyfacts when submissions returns 404
+  let factsSignal = null;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const u = String(url);
+    if (u.includes('company_tickers.json')) return Response.json({ 0: { ticker: 'NVDA', cik_str: 1045810, title: 'NVIDIA' } });
+    if (u.includes('/submissions/')) return new Response('missing', { status: 404 });
+    if (u.includes('/companyfacts/')) {
+      factsSignal = init?.signal || null;
+      return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true }));
+    }
+    return new Response('{}', { status: 404 });
+  });
+  const missingSub = await engineEquityDd({ ticker: 'NVDA' });
+  assert.equal(missingSub.__httpError, true);
+  assert.equal(missingSub.status, 400);
+  assert.equal(factsSignal?.aborted, true, 'Prefetched SEC companyfacts must abort when submissions fails');
+
+  // 4. fetchSecXbrlFundamentals unavailable() shape carries aligned period_end keys
+  t.mock.method(globalThis, 'fetch', async () => new Response('down', { status: 503 }));
+  const unavail = await fetchSecXbrlFundamentals('0001045810');
+  assert.equal(unavail.status, 'unavailable');
+  for (const k of ['accounting_standard', 'revenue_period_start', 'revenue_period_end', 'operating_income_period_start', 'operating_income_period_end', 'cash_period_end', 'debt_period_end', 'shares_period_end']) {
+    assert.equal(unavail[k], null, `unavailable() missing ${k}`);
   }
 });
 

@@ -4,7 +4,7 @@ description: Review chain-specific token metadata, source coverage, liquidity an
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.6.0"
+  version: "4.7.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 

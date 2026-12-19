@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible Live Benchmark Suite for Ultrathink Agent Decision Desk v4.6.0
+ * Reproducible Live Benchmark Suite for Ultrathink Agent Decision Desk v4.7.0
  *
  * Measures:
  *  1. First vs repeat latency with actual cache labels across all 5 Free Sandbox endpoints
@@ -14,14 +14,14 @@
 
 const BASE = process.env.ULTRATHINK_BASE_URL || 'https://api.eurocompliancestudio.com';
 const AS_JSON = process.argv.includes('--json');
-const HEADERS = { 'user-agent': 'Ultrathink-Bench/4.6.0', accept: 'application/json' };
+const HEADERS = { 'user-agent': 'Ultrathink-Bench/4.7.0', accept: 'application/json' };
 
 const PROBES = [
   { name: 'health', path: '/health', repeats: 3 },
   { name: 'well-known-x402', path: '/.well-known/x402', repeats: 3 },
   { name: 'x402-challenge-equity', path: '/v1/x402/equity-dd?ticker=AMD', repeats: 3, expectStatus: 402 },
   { name: 'demo-equity-dd (NVDA)', path: '/v1/demo/equity-dd?ticker=NVDA', repeats: 4 },
-  { name: 'demo-prediction-edge (bitcoin)', path: '/v1/demo/prediction-edge?q=bitcoin&limit=3', repeats: 4 },
+  { name: 'demo-prediction-edge (bitcoin)', path: '/v1/demo/prediction-edge?query=bitcoin', repeats: 4 },
   { name: 'demo-token-verdict (SOL)', path: '/v1/demo/token-verdict?address=So11111111111111111111111111111111111111112&chain=solana', repeats: 4 },
   { name: 'demo-company-compliance (Mistral)', path: '/v1/demo/company-compliance-dd?company=Mistral&country=FR', repeats: 4 },
   { name: 'demo-web-extract (homepage)', path: '/v1/demo/web-extract?url=https://eurocompliancestudio.com', repeats: 4 },
@@ -69,6 +69,6 @@ for (const probe of PROBES) {
 if (AS_JSON) {
   console.log(JSON.stringify({ base_url: BASE, timestamp: new Date().toISOString(), results }, null, 2));
 } else {
-  console.log(`\nUltrathink Agent Decision Desk v4.6.0 — Reproducible Live Edge Benchmark (${BASE})`);
+  console.log(`\nUltrathink Agent Decision Desk v4.7.0 — Reproducible Live Edge Benchmark (${BASE})`);
   console.table(results);
 }

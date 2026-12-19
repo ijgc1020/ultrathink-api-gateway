@@ -188,8 +188,12 @@ ${actorGuide}
 
 ## Canonical Machine-Readable Discovery Endpoints
 - Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 41 tools) · \`POST ${origin}/mcp\`
-- MCP Discovery Manifest & Server Card: ${origin}/.well-known/mcp.json · ${origin}/.well-known/mcp/server-card.json
-- Standalone npm CLI, Stdio MCP Bridge & TS SDK: \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)
+- MCP Discovery Manifest & Server Card (SEP-1649): ${origin}/.well-known/mcp.json · ${origin}/.well-known/mcp/server-card.json
+- WhatAgentsBuy Grade A Verified: https://whatagentsbuy.com/s/api.eurocompliancestudio.com
+- Glama MCP Connector: https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway
+- Standalone npm CLI, Stdio MCP Bridge & TS SDK (\`ultrathink-decision-desk\`): \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)
+- npm n8n Community Node (\`n8n-nodes-ultrathink-data\`): https://www.npmjs.com/package/n8n-nodes-ultrathink-data
+- Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor): https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj
 - Dual-Chain x402 v2 Agent Decision Desk Catalog (Base + Solana USDC): ${origin}/.well-known/x402
 - Demo measurements · ${origin}/benchmarks?format=json
 - Plug-and-Play Agent Skill: ${origin}/skill.md

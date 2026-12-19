@@ -103,3 +103,62 @@ test('a new validated snapshot refreshes cached pages and preserves signals from
   assert.ok((await get('/feed.xml','application/atom+xml')).includes(newStamp));
   assert.ok(renderCompareOgSvg(row.domain,'allbirds.com').includes(newStamp.slice(0,10)));
 });
+
+test('leaderboard client dlCsv reconstructs exact 14-column CSV from table rows without duplicating payload', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const page = await get(route);
+  // Ensure the 17.7 KB embedded CSV blob is gone
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const mainScript = scripts.at(-1);
+  assert.ok(mainScript.length < 13000 && !mainScript.includes('allbirds.com'), `Expected lean leaderboard script without embedded CSV, got ${mainScript.length} bytes`);
+
+  const stripTags = s => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const parseCell = tdHtml => {
+    const b = tdHtml.match(/<b>([\s\S]*?)<\/b>/)?.[1];
+    const small = tdHtml.match(/<small>([\s\S]*?)<\/small>/)?.[1];
+    const barSpan = tdHtml.match(/<div class="bar-wrap"><span>([\s\S]*?)<\/span>/)?.[1];
+    const st = tdHtml.match(/<span class="([^"]*st[^"]*)">/)?.[1];
+    const firstText = stripTags(tdHtml.replace(/<small>[\s\S]*?<\/small>/, ''));
+    return {
+      textContent: stripTags(tdHtml),
+      firstChild: { textContent: firstText },
+      querySelector(sel) {
+        if (sel === 'b') return b != null ? { textContent: stripTags(b) } : null;
+        if (sel === 'small') return small != null ? { textContent: stripTags(small) } : null;
+        if (sel === '.bar-wrap span') return barSpan != null ? { textContent: stripTags(barSpan) } : null;
+        if (sel === '.st') return st != null ? { classList: { contains: c => st.split(/\s+/).includes(c) } } : null;
+        return null;
+      },
+    };
+  };
+  const trNodes = htmlRows(page).map(trHtml => {
+    const attrs = Object.fromEntries([...trHtml.matchAll(/data-([a-z]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
+    const cells = [...trHtml.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => parseCell(m[1]));
+    return { dataset: attrs, cells, hidden: false };
+  });
+  let captured = null;
+  const stubEl = () => ({
+    addEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {},
+    querySelector: () => null, querySelectorAll: () => [],
+    classList: { add() {}, remove() {}, toggle() {} },
+    dataset: {}, value: '', textContent: '', hidden: false,
+  });
+  const ctx = {
+    document: {
+      querySelectorAll: sel => (sel === '#tb tr' ? trNodes : []),
+      getElementById: stubEl,
+      addEventListener() {},
+      documentElement: { dataset: {} },
+    },
+    window: { addEventListener() {}, matchMedia: () => ({ matches: false }) },
+    navigator: {},
+    __capture: (content, mime, name) => { captured = { content, mime, name }; },
+  };
+  runInNewContext(mainScript + '\ndlBlob = __capture; dlCsv();', ctx);
+  assert.ok(captured && captured.mime === 'text/csv;charset=utf-8');
+  const lines = captured.content.trimEnd().split('\r\n');
+  assert.equal(lines[0], 'brand,domain,sector,region,score,has_ucp,ucp_version,has_llms_txt,blocked_ai_bots,has_a2a,robots_checked,partial,unavailable,measured_at_utc');
+  assert.equal(lines.length, 101);
+  assert.ok(lines.some(l => l.includes('"Allbirds","allbirds.com"') && l.includes('"100","true","2026-08-25","true","","false","true","false",""')));
+  assert.ok(lines.some(l => l.includes('"Best Buy","bestbuy.com"') && l.includes('"","","","false","true","ucp, llms.txt, robots.txt, a2a"')));
+});
