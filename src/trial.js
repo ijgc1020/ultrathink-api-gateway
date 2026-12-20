@@ -1,5 +1,5 @@
 import { secTableScript } from './sec_table.js';
-import { FAVICON_URI, THEME_INIT_JS } from './ssr_kit.js';
+import { FAVICON_URI, IC, THEME_INIT_JS } from './ssr_kit.js';
 import { escHtml, safeJsonLd } from './utils.js';
 import { BASE_NETWORK, BASE_USDC_ASSET, SOLANA_NETWORK, SOLANA_USDC_ASSET, getPayToConfig, X402_ROUTE_MAP } from './x402.js';
 
@@ -270,6 +270,17 @@ ${secTableScript}
   }
   preview.addEventListener('click',() => request(false));
   quote.addEventListener('click',() => request(true));
+  const themeBtn = id('themeBtn');
+  if (themeBtn && document.documentElement) {
+    const syncTheme = () => themeBtn.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'dark'));
+    syncTheme();
+    themeBtn.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      syncTheme();
+      try { localStorage.setItem('ec-theme', next); localStorage.setItem('ut_theme', next); } catch {}
+    });
+  }
   document.querySelectorAll('[data-script]').forEach(el => el.hidden = false);
 })();`;
 
@@ -281,7 +292,7 @@ header,footer,.row,.title{justify-content:space-between}header{min-height:84px;p
 .brand{display:flex;gap:10px;align-items:center;font-size:20px;letter-spacing:-.7px;text-decoration:none;font-weight:750}
 a{color:#075b50;text-underline-offset:.23em}a:hover{text-decoration-thickness:2px}
 nav a,footer a,.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
-nav a+a{margin-left:18px}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
+nav a+a{margin-left:18px}.hdr-r{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.theme-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-height:44px;padding:0;border-radius:9px}.theme-btn .ic{width:17px;height:17px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}html[data-theme="dark"] .ic-moon,html:not([data-theme="dark"]) .ic-sun{display:none}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
 button{border:1px solid #597268;padding:10px 17px;border-radius:9px;background:transparent;color:inherit;transition:background .16s,transform .16s}
 button:hover{background:#e0e7dc}button:active{transform:translateY(1px)}button:disabled{cursor:progress;opacity:.75}
 button[aria-pressed=true],.primary{background:#103c36;color:#fff;border-color:#103c36}.primary:hover{background:#1b5148}
@@ -399,7 +410,7 @@ export function trialHtml(env,rows,method) {
 <script id="ut-theme-init">${THEME_INIT_JS}</script><style>${style}</style></head>
 <body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
 <header><a href="https://eurocompliancestudio.com/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
-<nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav></header>
+<div class="hdr-r"><nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav><button type="button" id="themeBtn" class="theme-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></header>
 <main id="main"><section class="grid">
 <div><p class="eyebrow">Agent Decision Desk / SEC</p><h1>Read the filings behind the trades.</h1>
 <p class="lead">Preview up to five recent ownership filings for free. See purchases and sales, open each SEC record or download a source-linked CSV.</p>
@@ -426,7 +437,7 @@ export function trialHtml(env,rows,method) {
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>
 <tbody>${rows.map(r=>`<tr><td><a href="${r.ours.replace('/x402/','/demo/')}">${escHtml(r.vertical)}</a></td><td>${r.miss_ms} ms</td><td>${r.hit_median_ms} ms</td></tr>`).join('')}</tbody></table>
 <div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
-</main><footer><span>Ultrathink Agent Decision Desk</span><div class="links"><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a></div></footer></div>
+</main><footer><span>Ultrathink Agent Decision Desk</span><div class="links"><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/llms.txt">/llms.txt</a></div></footer></div>
 <script type="application/json" id="config">${JSON.stringify(config).replaceAll('<','\\u003c')}</script>
 <script>${trialScript}</script></body></html>`;
 }

@@ -21,10 +21,10 @@ const siteParam = (name,example) => ({
 });
 
 export const DUTY_NUMBERS = {
-  valueUsd:{type:'number',exclusiveMinimum:0,exclusiveMaximum:1e12,multipleOf:0.01},
-  baseRatePct:{type:'number',minimum:0,maximum:1000,multipleOf:0.000001},
-  freightUsd:{type:'number',default:0,minimum:0,exclusiveMaximum:1e12,multipleOf:0.01},
-  qty:{type:'integer',default:10,minimum:1,maximum:1000000},
+  valueUsd:{type:'number',exclusiveMinimum:0,exclusiveMaximum:1e12,multipleOf:0.01,description:'Customs goods value in USD.'},
+  baseRatePct:{type:'number',minimum:0,maximum:1000,multipleOf:0.000001,description:'Optional manual base duty rate percentage.'},
+  freightUsd:{type:'number',default:0,minimum:0,exclusiveMaximum:1e12,multipleOf:0.01,description:'Shipping and freight cost in USD.'},
+  qty:{type:'integer',default:10,minimum:1,maximum:1000000,description:'Number of units in the shipment.'},
 };
 
 const JSON_BODY = { required: true, content: { 'application/json': { schema: { type: 'object' } } } };
@@ -235,10 +235,30 @@ const schemas = {
     signal_score:integer, risk_flags:list(text), bull_flags:list(text), sources_checked:list(text),
     company:record({ticker:text,cik:text,name:text}),
     fundamentals:record({
-      status:text, period_end:{type:['string','null']}, latest_annual_report_date:{type:['string','null']},
-      xbrl_data_stale:{type:['boolean','null']}, xbrl_filing_lag_days:nullableNumber,
-      revenue_latest_usd:nullableNumber, operating_margin_pct:nullableNumber,
-      cash_period_end:{type:['string','null']}, debt_period_end:{type:['string','null']}, shares_period_end:{type:['string','null']},
+      status:text,
+      accounting_standard:{type:['string','null']},
+      revenue_latest_usd:nullableNumber,
+      revenue_period_start:{type:['string','null']},
+      revenue_period_end:{type:['string','null']},
+      revenue_yoy_pct:nullableNumber,
+      net_income_latest_usd:nullableNumber,
+      net_income_period_start:{type:['string','null']},
+      net_income_period_end:{type:['string','null']},
+      operating_income_period_start:{type:['string','null']},
+      operating_income_period_end:{type:['string','null']},
+      operating_margin_pct:nullableNumber,
+      cash_and_equivalents_usd:nullableNumber,
+      cash_period_end:{type:['string','null']},
+      long_term_debt_usd:nullableNumber,
+      debt_period_end:{type:['string','null']},
+      shares_outstanding:nullableNumber,
+      shares_period_end:{type:['string','null']},
+      period_end:{type:['string','null']},
+      latest_annual_filing_form:{type:['string','null']},
+      latest_annual_filing_date:{type:['string','null']},
+      latest_annual_report_date:{type:['string','null']},
+      xbrl_filing_lag_days:nullableNumber,
+      xbrl_data_stale:{type:['boolean','null']},
     }),
     cluster_summary:record({
       filings_parsed:count, filings_unavailable:count, scope:text, filing_limit:{...integer,minimum:1,maximum:10},

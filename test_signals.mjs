@@ -55,10 +55,11 @@ test('no winner, score badge or stale report on an incomplete comparison',async 
     assert.doesNotMatch(text,/leads by|badge\/ucp\?domain=|tied at/);
   }
   const curated=await get('/compare/allbirds-vs-amazon');
-  assert.equal(curated.status,503);
-  assert.equal(curated.headers.get('retry-after'),'60');
-  assert.match(curated.headers.get('cache-control'),/no-store/);
-  assert.match(await curated.text(),/\/compare\/allbirds-vs-amazon/);
+  assert.equal(curated.status,200);
+  assert.match(curated.headers.get('cache-control'),/public, max-age=60/);
+  const curatedHtml = await curated.text();
+  assert.match(curatedHtml,/Snapshot \d{4}-\d{2}-\d{2} UTC/);
+  assert.match(curatedHtml,/\/compare\/allbirds-vs-amazon/);
 });
 test('complete comparisons compute the correct winner and ties in either direction',async t=>{
   fixture(t,(host,path)=>host==='higher.example' && path==='/.well-known/ucp'?Response.json(generateUcpManifest('https://higher.example')):null);

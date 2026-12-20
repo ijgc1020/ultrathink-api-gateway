@@ -8,7 +8,7 @@ import { decisionInput, decisionKey } from './decision_input.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, readBoundedText } from './utils.js';
+import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
 
 export const X402_VERSION = 2;
@@ -38,7 +38,7 @@ const MAX_PAYMENT_HEADER_BYTES = 32_768;
 const FACILITATOR_VERIFY_TIMEOUT_MS = 5_000;
 const FACILITATOR_TIMEOUT_MS = 12_000;
 const MAX_TIMEOUT_SECONDS = 300;
-const PAYMENT_HEADERS_ALLOW = 'PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
+const PAYMENT_HEADERS_ALLOW = 'Link, Mcp-Session-Id, X-Markdown-Tokens, ETag, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
 
 const RECEIPT_SCHEMA_PROPS = {
   receipt_sha256: { type: 'string' },
@@ -514,6 +514,8 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
   const encoded = toBase64Utf8(serialized);
   const headers = {
     'cache-control':'no-store',
+    'x-robots-tag':'noindex, nofollow',
+    link:`<${origin}/.well-known/x402>; rel="service-desc", <${origin}/benchmarks>; rel="alternate"`,
     'payment-required':encoded,
     'x-payment-required':encoded,
     'access-control-expose-headers':PAYMENT_HEADERS_ALLOW,
@@ -741,6 +743,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     if (vRes.status >= 500 || typeof vRes.data?.isValid !== 'boolean' ||
       (vRes.data.isValid && (!vRes.ok || !confirmedReply(vRes.data,/^(200|ok|valid|verified|success|complete|completed)$/i) ||
         (vRes.data.network != null && vRes.data.network !== matched.paymentRequirements.network)))) {
+      logGatewayError({ path: spec.path, status: 503, code: 'VERIFICATION_UNAVAILABLE', source: vRes.facilitator || 'facilitator', upstream_status: vRes.status, error: 'Payment verification unavailable' });
       return jsonResponse({ code:'VERIFICATION_UNAVAILABLE', charged:false, settled:false,
         error:'Payment verification unavailable. Settlement skipped.' },503,{'cache-control':'no-store'});
     }
@@ -775,6 +778,16 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }
   } catch (err) {
     const status = err?.statusCode === 400 ? 400 : 503;
+    if (status >= 500) {
+      logGatewayError({
+        path: spec.path,
+        status,
+        code: err instanceof TokenSourceUnavailable ? err.code : 'UPSTREAM_UNAVAILABLE',
+        source: err instanceof TokenSourceUnavailable ? err.source : spec.id,
+        upstream_status: err?.statusCode || null,
+        error: err?.message || 'Upstream data source unavailable',
+      });
+    }
     return jsonResponse({
       provider: 'ultrathink-labs',
       engine: spec.id,
@@ -796,6 +809,8 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   }
 
   if (matched && !isCacheablePayload(result)) {
+    const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
+    logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
     return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: false, settled: false,
       ...(spec.id==='x402TokenVerdict' && result.source_status ?
         {code:'TOKEN_COVERAGE_INCOMPLETE',source_status:result.source_status} : {}),
@@ -833,6 +848,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
         receipt.network !== matched.paymentRequirements.network ||
         (receipt.payer && verifyPayer && !addressesEqual(matched.paymentRequirements.network, receipt.payer, verifyPayer))));
     if (ambiguous) {
+      logGatewayError({ path: spec.path, status: 502, code: 'SETTLEMENT_UNKNOWN', source: sRes.facilitator || 'facilitator', upstream_status: sRes.status, error: 'Ambiguous settlement outcome' });
       return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
         code: 'SETTLEMENT_UNKNOWN', error: 'Check the transaction with your payment provider before retrying.' },
         502, { 'cache-control': 'no-store', 'x-feedback-code': feedbackCode });

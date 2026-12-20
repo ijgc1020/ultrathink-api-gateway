@@ -9,8 +9,8 @@ const styles = `
 .connect .lede{max-width:62ch;font-size:18px;color:var(--fg-2);line-height:1.55}
 .connect a{color:var(--acc);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .connect nav{display:flex;gap:6px 20px;flex-wrap:wrap;margin:25px 0}
-.connect nav a{padding:9px 0}
-.connect section{scroll-margin-top:10px;display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
+.connect nav a{display:inline-flex;align-items:center;min-height:44px;padding:9px 0}
+.connect section{scroll-margin-top:calc(var(--nav-h) + 12px);display:grid;grid-template-columns:minmax(165px,1fr) minmax(0,2.4fr);gap:18px;padding:30px 0;border-top:1px solid var(--line-hi)}
 .connect p{margin:0 0 12px;line-height:1.6}
 .connect code{overflow-wrap:anywhere;white-space:normal;user-select:all}
 .connect .label{font:600 12px/1.5 var(--f-mono);color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
@@ -18,7 +18,7 @@ const styles = `
 .connect .install:hover{filter:brightness(.92)}
 .connect a:focus-visible{outline:3px solid var(--acc);outline-offset:4px}
 @media(prefers-reduced-motion:no-preference){.connect .install{transition:filter .16s ease,transform .16s ease}.connect .install:active{transform:translateY(1px)}}
-@media(max-width:630px){.connect section{grid-template-columns:1fr;gap:6px;padding:28px 0;scroll-margin-top:0}.connect nav{column-gap:14px}}
+@media(max-width:630px){.connect section{grid-template-columns:1fr;gap:6px;padding:28px 0;scroll-margin-top:calc(var(--nav-h) + 12px)}.connect nav{column-gap:14px}}
 `;
 
 export function renderIntegrationsHtml(origin) {

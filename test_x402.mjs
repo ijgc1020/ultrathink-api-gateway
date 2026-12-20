@@ -174,7 +174,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.7.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.8.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -745,39 +745,36 @@ test('SSRF pre-check prevents KYB fetches on bad URL, and abort controllers canc
   assert.equal(blocked.status, 400);
   assert.equal(fetches, 0, 'Bad URL must reject before firing KYB, BODACC, site, or UCP fetches');
 
-  // 2. When KYB fails with 503, auxiliary site/UCP fetches receive an aborted signal
-  const auxSignals = [];
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  // 2. When KYB fails with 503, Wave 1 fails fast with 0 site/UCP fetches
+  let siteFetches = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
     if (u.includes('recherche-entreprises.api.gouv.fr') || u.includes('gleif.org')) return new Response('down', { status: 503 });
-    if (init?.signal) auxSignals.push(init.signal);
-    return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true }));
+    siteFetches++;
+    return new Response('ok', { status: 200 });
   });
   await assert.rejects(() => engineCompanyComplianceDd({ q: 'mistral', country: 'FR', url: 'https://abort-test.example' }), { statusCode: 503 });
-  assert.ok(auxSignals.length > 0 && auxSignals.every((s) => s.aborted), 'Site/UCP AbortController must abort on KYB error');
+  assert.equal(siteFetches, 0, 'Wave 1 KYB 503 must fail fast with 0 wasted site/UCP fetches');
 
-  // 3. engineEquityDd aborts prefetched companyfacts when submissions returns 404
-  let factsSignal = null;
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  // 3. engineEquityDd gates companyfacts behind submissions HTTP 200 validation (0 companyfacts fetches on 404)
+  let factsFetches = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
     if (u.includes('company_tickers.json')) return Response.json({ 0: { ticker: 'NVDA', cik_str: 1045810, title: 'NVIDIA' } });
     if (u.includes('/submissions/')) return new Response('missing', { status: 404 });
-    if (u.includes('/companyfacts/')) {
-      factsSignal = init?.signal || null;
-      return new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true }));
-    }
+    if (u.includes('/companyfacts/')) { factsFetches++; return Response.json({ facts: {} }); }
     return new Response('{}', { status: 404 });
   });
   const missingSub = await engineEquityDd({ ticker: 'NVDA' });
   assert.equal(missingSub.__httpError, true);
   assert.equal(missingSub.status, 400);
-  assert.equal(factsSignal?.aborted, true, 'Prefetched SEC companyfacts must abort when submissions fails');
+  assert.equal(factsFetches, 0, 'SEC companyfacts must not fire when submissions returns 404');
 
-  // 4. fetchSecXbrlFundamentals unavailable() shape carries aligned period_end keys
+  // 4. fetchSecXbrlFundamentals unavailable() shape carries aligned period_end keys (including net_income_period_*)
   t.mock.method(globalThis, 'fetch', async () => new Response('down', { status: 503 }));
   const unavail = await fetchSecXbrlFundamentals('0001045810');
   assert.equal(unavail.status, 'unavailable');
-  for (const k of ['accounting_standard', 'revenue_period_start', 'revenue_period_end', 'operating_income_period_start', 'operating_income_period_end', 'cash_period_end', 'debt_period_end', 'shares_period_end']) {
+  for (const k of ['accounting_standard', 'revenue_period_start', 'revenue_period_end', 'net_income_period_start', 'net_income_period_end', 'operating_income_period_start', 'operating_income_period_end', 'cash_period_end', 'debt_period_end', 'shares_period_end']) {
     assert.equal(unavail[k], null, `unavailable() missing ${k}`);
   }
 });

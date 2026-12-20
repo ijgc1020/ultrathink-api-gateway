@@ -46,11 +46,11 @@ function safeClone(val) {
   }
 }
 
-function l1Set(hashedKey, rawKey, data, ttlMs) {
+function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '') {
   const now = Date.now();
   if (L1_CACHE.size >= L1_MAX_ENTRIES) {
     for (const [k, v] of L1_CACHE) {
-      if (v.expires <= now) L1_CACHE.delete(k);
+      if (Math.max(v.expires, v.staleUntil || 0) <= now) L1_CACHE.delete(k);
     }
   }
   while (L1_CACHE.size >= L1_MAX_ENTRIES) {
@@ -58,7 +58,13 @@ function l1Set(hashedKey, rawKey, data, ttlMs) {
     if (oldest === undefined) break;
     L1_CACHE.delete(oldest);
   }
-  L1_CACHE.set(hashedKey, { key: rawKey, expires: now + ttlMs, data: safeClone(data) });
+  L1_CACHE.set(hashedKey, {
+    key: rawKey,
+    expires: now + ttlMs,
+    staleUntil: staleUntilMs,
+    fetchedAt: fetchedAt || new Date(now).toISOString(),
+    data: safeClone(data),
+  });
 }
 
 function hashCacheKey(raw) {
@@ -101,10 +107,13 @@ export function isCacheablePayload(data) {
 /**
  * Execute computeFn with L1 isolate TTL LRU + L2 Cloudflare Edge Cache.
  * Only caches clean, non-degraded JSON objects (never __httpError, errors, or unavailable sub-sources).
+ * Optional opt-in `options.staleIfErrorSec` (>0, free public feeds only — NEVER x402/demo/paid MCP)
+ * retains validated complete snapshots up to `ttlSec + staleIfErrorSec` to serve on upstream 503.
  */
-export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acceptRegional = null) {
+export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acceptRegional = null, options = null) {
   const t0 = Date.now();
   const safeTtl = Math.max(0, Math.min(3600, Math.trunc(Number(ttlSec) || 0)));
+  const staleSec = Math.max(0, Math.min(3600, Math.trunc(Number(options?.staleIfErrorSec) || 0)));
   if (!cacheKey || safeTtl <= 0) {
     const data = await computeFn();
     return { data, cacheStatus: 'BYPASS', computeMs: Date.now() - t0 };
@@ -113,23 +122,42 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   const hashedKey = hashCacheKey(cacheKey);
   const now = Date.now();
   const l1 = L1_CACHE.get(hashedKey);
+  let l1Stale = null;
   if (l1 && l1.key === cacheKey && l1.expires > now) {
     // True LRU: promote recently read entry to most-recent insertion position
     L1_CACHE.delete(hashedKey);
     L1_CACHE.set(hashedKey, l1);
     return { data: safeClone(l1.data), cacheStatus: 'L1_HIT', computeMs: Date.now() - t0 };
   }
-  if (l1 && l1.expires <= now) L1_CACHE.delete(hashedKey);
+  if (l1 && l1.expires <= now) {
+    if (staleSec > 0 && l1.key === cacheKey && l1.staleUntil > now) {
+      l1Stale = { data: safeClone(l1.data), fetchedAt: l1.fetchedAt };
+    } else {
+      L1_CACHE.delete(hashedKey);
+    }
+  }
 
   // Only identical, cacheable computations are eligible. Verification and
   // settlement still run independently in the caller for every paid request.
   const pending = IN_FLIGHT.get(hashedKey);
-  if (pending && pending.key === cacheKey && pending.ttl === safeTtl) {
+  if (pending && pending.key === cacheKey && pending.ttl === safeTtl && pending.staleSec === staleSec) {
     const shared = await pending.promise;
-    return { data: safeClone(shared.data), cacheStatus: 'COALESCED', computeMs: Date.now() - t0 };
+    return {
+      data: safeClone(shared.data),
+      cacheStatus: shared.stale ? 'STALE-IF-ERROR' : 'COALESCED',
+      ...(shared.stale ? { stale: true, fetchedAt: shared.fetchedAt } : {}),
+      computeMs: Date.now() - t0,
+    };
   }
-  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) return loadFresh(hashedKey, cacheKey, safeTtl, computeFn, ctx, t0, acceptRegional);
-  const task = { key: cacheKey, ttl: safeTtl, promise: loadFresh(hashedKey, cacheKey, safeTtl, computeFn, ctx, t0, acceptRegional) };
+  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) {
+    return loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale);
+  }
+  const task = {
+    key: cacheKey,
+    ttl: safeTtl,
+    staleSec,
+    promise: loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale),
+  };
   IN_FLIGHT.set(hashedKey, task);
   try {
     return await task.promise;
@@ -138,20 +166,29 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   }
 }
 
-async function loadFresh(hashedKey, rawKey, safeTtl, computeFn, ctx, t0, acceptRegional) {
+async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale = null) {
   const edgeCache = regionalCache();
   let cacheReq = null;
+  let staleCandidate = l1Stale;
   if (edgeCache) {
     try {
       cacheReq = buildCacheRequest(hashedKey);
       const hit = await edgeCache.match(cacheReq);
       if (completePublicHit(hit)) {
         const expires = Number(hit.headers.get('x-ut-expires'));
+        const staleUntil = Number(hit.headers.get('x-ut-stale-until') || 0);
         const parsed = await hit.json();
-        const remaining = expires - Date.now();
-        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed))) {
-          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000));
+        const now = Date.now();
+        const remaining = expires - now;
+        const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.scan?.checked_at || new Date(now).toISOString();
+        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, false))) {
+          const l1StaleUntil = staleSec > 0 ? Math.max(staleUntil, now + (safeTtl + staleSec) * 1000) : 0;
+          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt);
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
+        }
+        if (staleSec > 0 && !staleCandidate && Number.isFinite(staleUntil) && staleUntil > now
+            && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, true))) {
+          staleCandidate = { data: parsed, fetchedAt };
         }
       }
     } catch {
@@ -159,19 +196,38 @@ async function loadFresh(hashedKey, rawKey, safeTtl, computeFn, ctx, t0, acceptR
     }
   }
 
-  const data = await computeFn();
+  let data;
+  try {
+    data = await computeFn();
+  } catch (err) {
+    if (staleSec > 0 && staleCandidate && err?.statusCode !== 400) {
+      return {
+        data: { ...safeClone(staleCandidate.data), stale: true, fetched_at: staleCandidate.fetchedAt },
+        cacheStatus: 'STALE-IF-ERROR',
+        stale: true,
+        fetchedAt: staleCandidate.fetchedAt,
+        computeMs: Date.now() - t0,
+      };
+    }
+    throw err;
+  }
   const computeMs = Date.now() - t0;
 
   if (isCacheablePayload(data)) {
-    l1Set(hashedKey, rawKey, data, Math.min(safeTtl, 60) * 1000);
+    const now = Date.now();
+    const fetchedAt = data?.fetched || data?.scan?.checked_at || new Date(now).toISOString();
+    const l1StaleUntil = staleSec > 0 ? now + (safeTtl + staleSec) * 1000 : 0;
+    l1Set(hashedKey, rawKey, data, Math.min(safeTtl, 60) * 1000, l1StaleUntil, fetchedAt);
     if (edgeCache && cacheReq) {
       try {
+        const l2MaxAge = safeTtl + staleSec;
         const resp = new Response(JSON.stringify(data), {
           status: 200,
           headers: {
             'content-type': 'application/json; charset=utf-8',
-            'x-ut-expires': String(Date.now() + safeTtl * 1000),
-            'cache-control': `public, max-age=${safeTtl}, s-maxage=${safeTtl}`,
+            'x-ut-expires': String(now + safeTtl * 1000),
+            ...(staleSec > 0 ? { 'x-ut-stale-until': String(now + l2MaxAge * 1000), 'x-ut-fetched-at': fetchedAt } : {}),
+            'cache-control': `public, max-age=${l2MaxAge}, s-maxage=${l2MaxAge}`,
           },
         });
         const putPromise = edgeCache.put(cacheReq, resp).catch(() => {});

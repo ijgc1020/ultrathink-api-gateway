@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, csvSafeCell, fetchJson, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
+import { assertSafePublicHttpUrl, csvSafeCell, fetchJson, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -85,9 +85,9 @@ function findTagEnd(lower, from) {
 
 /** Linear-time, ReDoS-safe XML element slice extractor using pre-lowercased string. */
 function findElementSlice(xml, lower, localName, attrFilter = '') {
-  const target = localName.toLowerCase();
+  const target = foldAsciiLower(localName);
   const tLen = target.length;
-  const attrRe = attrFilter ? new RegExp(`(?:schemeid|id)\\s*=\\s*["']${attrFilter.toLowerCase()}["']`) : null;
+  const attrRe = attrFilter ? new RegExp(`(?:schemeid|id)\\s*=\\s*["']${foldAsciiLower(attrFilter)}["']`) : null;
   const isNameChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95;
   const matchTag = (idx, isClose) => {
     const minIdx = isClose ? 1 : 0;
@@ -141,7 +141,7 @@ function findElementSlice(xml, lower, localName, attrFilter = '') {
   return null;
 }
 
-const slicePair = (xml, lower) => ({ xml, lower: lower ?? xml.toLowerCase() });
+const slicePair = (xml, lower) => ({ xml, lower: lower ?? foldAsciiLower(xml) });
 function extractBlock(ctx, names, attrFilter = '') {
   if (!ctx?.xml) return { xml: '', lower: '' };
   for (const name of names) {
@@ -626,17 +626,18 @@ async function emailPolicy(name, marker, signal = null) {
 }
 
 /** Create shared /robots.txt and /llms.txt fetch promises when both compliance & UCP audits inspect the same origin. */
-export function createSharedSiteProbes(rawUrl, signal = null) {
+export function createSharedSiteProbes(rawUrl, signal = null, gate = null) {
   let parsed;
   try { parsed = assertSafePublicHttpUrl(rawUrl); } catch { return null; }
   const domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   if (domain === 'eurocompliancestudio.com' || domain === 'api.eurocompliancestudio.com') return null;
   const origin = parsed.origin;
-  const robots = safeFetchText(origin + '/robots.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal });
-  const llms = safeFetchText(origin + '/llms.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal });
+  const run = typeof gate === 'function' ? gate : (fn) => fn();
+  const robots = run(() => safeFetchText(origin + '/robots.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal }));
+  const llms = run(() => safeFetchText(origin + '/llms.txt', { timeoutMs: SITE_TIMEOUT_MS, maxBytes: 524_288, requireFull200: true, signal }));
   robots.catch(() => {});
   llms.catch(() => {});
-  return { origin, robots, llms };
+  return { origin, robots, llms, gate: typeof gate === 'function' ? gate : null };
 }
 
 export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = null, signal = null) {
@@ -648,16 +649,17 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   const u = parsed.toString(), origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   const local = renderOwnHomepage?.(u);
   const sharedHit = shared?.origin === origin ? shared : null;
-  const aux = (path, maxBytes = 16384) => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200: path.endsWith('.txt'), signal });
+  const run = typeof shared?.gate === 'function' ? shared.gate : (fn) => fn();
+  const aux = (path, maxBytes = 16384) => run(() => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200: path.endsWith('.txt'), signal }));
   const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
-    local?.page || safeFetchText(u, { maxBytes: 512_000, signal }),
+    local?.page || run(() => safeFetchText(u, { maxBytes: 512_000, signal })),
     local?.files[0] || sharedHit?.robots || aux('/robots.txt', 524288),
     local?.files[1] || sharedHit?.llms || aux('/llms.txt', 524288),
     local?.legal?.imprint || aux('/impressum'),
     local?.legal?.privacy || aux('/datenschutz'),
     local?.legal?.accessibility || aux('/barrierefreiheit'),
-    emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i, signal),
-    emailPolicy(domain, /^v=spf1(?:\s|$)/i, signal),
+    run(() => emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i, signal)),
+    run(() => emailPolicy(domain, /^v=spf1(?:\s|$)/i, signal)),
   ]);
   const ssrfHit = [page, rob, llms, imp, dat, bar].find((r) => r?.blocked_ssrf);
   if (ssrfHit) {

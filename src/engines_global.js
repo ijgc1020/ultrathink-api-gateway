@@ -1,3 +1,4 @@
+import { runEdgeCached } from './edge_cache.js';
 import { lookupPublished } from './hts.js';
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
@@ -585,8 +586,8 @@ export async function engineEuCtisTrials({ keyword = 'oncology', limit = 15 }) {
   }));
 }
 
-/** 19. Global Product Recall & GTIN/EAN Safety Feed — FR, US and EU with per-source coverage. */
-export async function engineGlobalProductRecalls({ query = '', gtin = '', source = 'ALL', limit = 15 }) {
+/** 19. Global Product Recall & GTIN/EAN Safety Feed — FR, US and EU with independent per-source caching & coverage. */
+export async function engineGlobalProductRecalls({ query = '', gtin = '', source = 'ALL', limit = 15, shared = false, ctx = null }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const src = String(source || 'ALL').toUpperCase();
   const barcode = String(gtin || '').trim();
@@ -594,78 +595,92 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   if (barcode && !/^(?:\d{8}|\d{12,14})$/.test(barcode)) return empty('Use an 8, 12, 13 or 14 digit GTIN.');
   if (barcode && !['ALL','FR','RAPPELCONSO'].includes(src)) return empty('Barcode search is available for RappelConso (FR) only.');
   const tasks = [], feeds = [];
+  const loadFeed = async (cacheKeyParts, loadFn) => {
+    if (!shared) return loadFn();
+    const res = await runEdgeCached(JSON.stringify(['recall-v1', ...cacheKeyParts]), 600, async () => ({ rows: await loadFn() }), ctx);
+    return res.data.rows;
+  };
 
   if (src === 'ALL' || src === 'FR' || src === 'RAPPELCONSO') {
+    feeds.push('FR_RAPPELCONSO');
+    const cleanQ = sanitizeOdsql(query);
     tasks.push((async () => {
-      const parts = [`limit=${Math.min(25, safeLimit)}`, 'order_by=date_publication%20desc'];
-      feeds.push('FR_RAPPELCONSO');
-      const cleanQ = sanitizeOdsql(query);
-      if (barcode) parts.push('where=' + encodeURIComponent('search(identification_produits,"' + barcode + '")'));
-      else if (cleanQ) parts.push(`where=${encodeURIComponent(`search(libelle,"${cleanQ}")`)}`);
-      const r = await fetchJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records?${parts.join('&')}`, { cfCacheTtl: 600 });
-      if (!completeJson(r) || !Array.isArray(r.data?.results) ||
-        r.data.results.some(rec => !completeRecord(rec) || !(rec.numero_fiche || rec.identification_produits || rec.gtin))) {
-        throw new Error('FR feed unavailable');
-      }
-      return r.data.results.flatMap(rec => {
-        const rows = rec.identification_produits;
-        const codes = [...new Set((Array.isArray(rows) ? rows : [rows || rec.gtin])
-          .map(row => String(row || '').split('$')[0].trim()).filter(t => /^(?:\d{8}|\d{12,14})$/.test(t)))];
-        if (barcode && !codes.includes(barcode)) return [];
-        return [{
-        source: 'FR_RAPPELCONSO', reference: rec.numero_fiche || '', published_date: rec.date_publication || '',
-        brand: rec.marque_produit || '', product: rec.libelle || rec.modeles_ou_references || '', gtin: barcode || codes[0] || '', gtins: codes,
-        category: rec.categorie_produit || '', risks: rec.risques_encourus || '', official_url: rec.lien_vers_la_fiche_rappel || '',
-        }];
+      const rows = await loadFeed(['FR', cleanQ.toLowerCase(), barcode], async () => {
+        const parts = ['limit=25', 'order_by=date_publication%20desc'];
+        if (barcode) parts.push('where=' + encodeURIComponent('search(identification_produits,"' + barcode + '")'));
+        else if (cleanQ) parts.push(`where=${encodeURIComponent(`search(libelle,"${cleanQ}")`)}`);
+        const r = await fetchJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records?${parts.join('&')}`, { cfCacheTtl: 600 });
+        if (!completeJson(r) || !Array.isArray(r.data?.results) ||
+          r.data.results.some(rec => !completeRecord(rec) || !(rec.numero_fiche || rec.identification_produits || rec.gtin))) {
+          throw new Error('FR feed unavailable');
+        }
+        return r.data.results.flatMap(rec => {
+          const items = rec.identification_produits;
+          const codes = [...new Set((Array.isArray(items) ? items : [items || rec.gtin])
+            .map(row => String(row || '').split('$')[0].trim()).filter(t => /^(?:\d{8}|\d{12,14})$/.test(t)))];
+          if (barcode && !codes.includes(barcode)) return [];
+          return [{
+            source: 'FR_RAPPELCONSO', reference: rec.numero_fiche || '', published_date: rec.date_publication || '',
+            brand: rec.marque_produit || '', product: rec.libelle || rec.modeles_ou_references || '', gtin: barcode || codes[0] || '', gtins: codes,
+            category: rec.categorie_produit || '', risks: rec.risques_encourus || '', official_url: rec.lien_vers_la_fiche_rappel || '',
+          }];
+        });
       });
+      return rows.slice(0, Math.min(25, safeLimit));
     })());
   }
   if (!barcode && (src === 'ALL' || src === 'US' || src === 'CPSC')) {
     feeds.push('US_CPSC');
+    const qKey = String(query || '').trim().toLowerCase();
     tasks.push((async () => {
-      // Open-ended CPSC requests can return a provider error in a 200 response.
-      const now = Date.now();
-      const sinceIso = new Date(now - 180 * 86_400_000).toISOString().slice(0, 10);
-      const untilIso = new Date(now).toISOString().slice(0, 10);
-      const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
-      const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`, { cfCacheTtl: 600 });
-      // CPSC may return an error as an array element even with HTTP 200.
-      if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
-        !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
-        !Number.isFinite(Date.parse(rec.RecallDate)) || !(rec.Title || rec.Products?.[0]?.Name) ||
-        /error retrieving recalls/i.test(String(rec.Title || rec.Description || '')))) {
-        throw new Error('US feed unavailable');
-      }
-      const firstDay = Date.parse(sinceIso), afterLastDay = Date.parse(untilIso) + 86_400_000;
-      return r.data.filter(rec => {
-        const day = Date.parse(rec.RecallDate);
-        return day >= firstDay && day < afterLastDay;
-      }).sort((a,b) => Date.parse(b.RecallDate) - Date.parse(a.RecallDate))
-        .slice(0, Math.min(15, safeLimit)).map((rec) => ({
-        source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
-        brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
-        category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',
-      }));
+      const rows = await loadFeed(['US', qKey], async () => {
+        // Open-ended CPSC requests can return a provider error in a 200 response.
+        const now = Date.now();
+        const sinceIso = new Date(now - 180 * 86_400_000).toISOString().slice(0, 10);
+        const untilIso = new Date(now).toISOString().slice(0, 10);
+        const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
+        const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`, { cfCacheTtl: 600 });
+        // CPSC may return an error as an array element even with HTTP 200.
+        if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
+          !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
+          !Number.isFinite(Date.parse(rec.RecallDate)) || !(rec.Title || rec.Products?.[0]?.Name) ||
+          /error retrieving recalls/i.test(String(rec.Title || rec.Description || '')))) {
+          throw new Error('US feed unavailable');
+        }
+        const firstDay = Date.parse(sinceIso), afterLastDay = Date.parse(untilIso) + 86_400_000;
+        return r.data.filter(rec => {
+          const day = Date.parse(rec.RecallDate);
+          return day >= firstDay && day < afterLastDay;
+        }).sort((a,b) => Date.parse(b.RecallDate) - Date.parse(a.RecallDate))
+          .slice(0, 25).map((rec) => ({
+            source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
+            brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
+            category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',
+          }));
+      });
+      return rows.slice(0, Math.min(15, safeLimit));
     })());
   }
   if ((src === 'ALL' || src === 'EU' || src === 'RASFF') && !barcode) {
     feeds.push('EU_RASFF');
     tasks.push((async () => {
-      const r = await fetchText('https://webgate.ec.europa.eu/rasff-window/backend/public/consumer/rss/all/', { timeoutMs: 7000, maxBytes: 512_000, cfCacheTtl: 600 });
-      if (r.status !== 200 || !/<(?:rss|rdf:RDF)\b/i.test(r.text) ||
-        !/<\/(?:rss|rdf:RDF)>/i.test(r.text)) throw new Error('EU feed unavailable');
-      const notices = parseRssItems(r.text, safeLimit * 2);
-      if ((!notices.length && /<item\b/i.test(r.text)) || notices.some(it => !it.title || !it.link)) {
-        throw new Error('EU feed unavailable');
-      }
-      const qLow = String(query || '').toLowerCase();
-      return notices
-        .filter((it) => !qLow || it.title.toLowerCase().includes(qLow))
-        .slice(0, safeLimit)
-        .map((it) => ({
+      const allNotices = await loadFeed(['EU'], async () => {
+        const r = await fetchText('https://webgate.ec.europa.eu/rasff-window/backend/public/consumer/rss/all/', { timeoutMs: 7000, maxBytes: 512_000, cfCacheTtl: 600 });
+        if (r.status !== 200 || !/<(?:rss|rdf:RDF)\b/i.test(r.text) ||
+          !/<\/(?:rss|rdf:RDF)>/i.test(r.text)) throw new Error('EU feed unavailable');
+        const notices = parseRssItems(r.text, 100);
+        if ((!notices.length && /<item\b/i.test(r.text)) || notices.some(it => !it.title || !it.link)) {
+          throw new Error('EU feed unavailable');
+        }
+        return notices.map((it) => ({
           source: 'EU_RASFF', reference: it.link.split('/').pop() || '', published_date: it.pubDate,
           brand: '', product: it.title, gtin: '', category: 'Food/Feed/FCM', risks: 'EU RASFF Safety Notification', official_url: it.link,
         }));
+      });
+      const qLow = String(query || '').toLowerCase();
+      return allNotices
+        .filter((it) => !qLow || it.product.toLowerCase().includes(qLow))
+        .slice(0, safeLimit);
     })());
   }
   if (!tasks.length) return empty('Unknown recall source.');

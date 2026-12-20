@@ -1,6 +1,6 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
 import { archiveURL } from './usitc_release.js';
-import { fetchText } from './utils.js';
+import { fetchText, foldAsciiLower } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
 // The Data.gov identifier is stable across the 2025 -> 2026 title change.
@@ -9,6 +9,8 @@ const reference = { edition, published, url, sha256, archive:archiveURL, catalog
 const HOUR = 3600000;
 let observed;
 let cachedIndex = null;
+let loadingIndex = null;
+let loadingSchedule = null;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
@@ -30,27 +32,33 @@ async function readIndexPayload(assets) {
 
 async function loadIndex(assets) {
   if (cachedIndex) return cachedIndex;
-  const data = await readIndexPayload(assets);
-  if (!data?.chapters || typeof data.pool !== 'string') {
-    throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
-  }
-  const chapterKeys = Object.keys(data.chapters).sort();
-  const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, data.chapters[k].replaceAll('\u0130', 'i').toLowerCase()]));
-  cachedIndex = {
-    chapters: data.chapters,
-    chaptersLower,
-    chapterKeys,
-    pool: data.pool,
-  };
-  return cachedIndex;
+  if (loadingIndex) return loadingIndex;
+  loadingIndex = (async () => {
+    const data = await readIndexPayload(assets);
+    if (!data?.chapters || typeof data.pool !== 'string') {
+      throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
+    }
+    const chapterKeys = Object.keys(data.chapters).sort();
+    const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, foldAsciiLower(data.chapters[k])]));
+    cachedIndex = {
+      chapters: data.chapters,
+      chaptersLower,
+      chapterKeys,
+      pool: data.pool,
+    };
+    return cachedIndex;
+  })().finally(() => { loadingIndex = null; });
+  return loadingIndex;
 }
 
 export function clearHtsIndexCache() {
   cachedIndex = null;
+  loadingIndex = null;
 }
 
 export function clearHtsScheduleCache() {
   observed = undefined;
+  loadingSchedule = null;
 }
 
 export function catalogStatus(html,now) {
@@ -83,20 +91,24 @@ export function catalogStatus(html,now) {
 async function schedule() {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
-  const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
-    retries:0, requireFull200:true, redirect:'manual'});
-  const doneAt = Date.now();
-  const latest = res.ok && catalogStatus(res.text,doneAt);
-  const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
-  const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
-  if (latest) {
-    const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
-    const rollover = Date.UTC(Number(edition.slice(0,4))+1,0,1);
-    observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
-  } else {
-    observed = { info, at:doneAt, until:doneAt+60_000 };
-  }
-  return info;
+  if (loadingSchedule) return loadingSchedule;
+  loadingSchedule = (async () => {
+    const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
+      retries:0, requireFull200:true, redirect:'manual'});
+    const doneAt = Date.now();
+    const latest = res.ok && catalogStatus(res.text,doneAt);
+    const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
+    const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
+    if (latest) {
+      const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
+      const rollover = Date.UTC(Number(edition.slice(0,4))+1,0,1);
+      observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
+    } else {
+      observed = { info, at:doneAt, until:doneAt+60_000 };
+    }
+    return info;
+  })().finally(() => { loadingSchedule = null; });
+  return loadingSchedule;
 }
 
 function pooled(pool, offset) {
@@ -133,7 +145,7 @@ export async function lookupPublished(keyword,limit,assets) {
   }
   // Only descriptions are searchable. Never match a rate, a reference in a
   // footnote or a number internal to the packed data.
-  const needle = keyword.replaceAll('\u0130', 'i').toLowerCase();
+  const needle = foldAsciiLower(keyword);
   for (const chapter of chapterKeys) {
     const chunk = chapters[chapter];
     const low = chaptersLower[chapter];

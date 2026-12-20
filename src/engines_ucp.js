@@ -54,15 +54,20 @@ export function buildSelfUcpManifest(origin) {
 export function buildMcpDiscoveryJson(origin, tools) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
-    $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server-card.schema.json',
+    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
     schema_version: '2026-01',
     version: release.version,
-    protocolVersion: '2025-03-26',
-    name: 'Ultrathink Labs — EuroCompliance & Global Edge MCP',
+    protocolVersion: '2025-11-25',
+    name: 'io.github.ijgc1020/ultrathink-api-gateway',
+    title: 'Ultrathink Labs Edge MCP',
     serverInfo: { name: 'ultrathink-labs-edge-mcp', version: release.version },
     description: `${tools.length} MCP tools for SEC filings, market data, public registries, document review and storefront checks. Try equity_dd_verdict with NVDA for free.`,
     capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
-    remotes: [{ type: 'streamable-http', url: `${o}/mcp` }],
+    remotes: [{
+      type: 'streamable-http',
+      url: `${o}/mcp`,
+      supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'],
+    }],
     sec_trial_url: SEC_TRIAL_URL,
     x402_catalog_url: `${o}/.well-known/x402`,
     usage: 'Call resources/list and resources/read for the Apify directory. Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
@@ -276,10 +281,11 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   if (!signal && UCP_INFLIGHT.has(origin)) return UCP_INFLIGHT.get(origin);
 
   const sharedHit = shared?.origin === origin ? shared : null;
+  const runGate = typeof shared?.gate === 'function' ? shared.gate : (fn) => fn();
   const run = (async () => {
-    const file = (path, maxBytes, timeoutMs, accept) => safeFetchText(origin + path, {
+    const file = (path, maxBytes, timeoutMs, accept) => runGate(() => safeFetchText(origin + path, {
       timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
-    });
+    }));
     const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
       file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
       sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
@@ -287,7 +293,7 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
       file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
       file('/.well-known/agent.json', 65_536, 3800, 'application/json'),
       // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
-      safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal }),
+      runGate(() => safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal })),
     ]);
     const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
     if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };

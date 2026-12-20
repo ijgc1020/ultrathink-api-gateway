@@ -6,7 +6,10 @@ export const SITE_AUDIT_INPUT = {
 };
 export const SITE_COMPARE_INPUT = {
   type:'object', additionalProperties:false,
-  properties:{a:SITE_VALUE,b:SITE_VALUE},
+  properties:{
+    a:{...SITE_VALUE,description:'First public domain to compare. Supply a and b together, or omit both for the labeled example.'},
+    b:{...SITE_VALUE,description:'Second public domain to compare. Supply a and b together, or omit both for the labeled example.'},
+  },
   dependentRequired:{a:['b'],b:['a']},
 };
 const publicMetadata = /^(?:utm_|(?:fbclid|gclid|msclkid|_|_?ts?|_?cb|nocache|cache[_-]?bust)$)/i;

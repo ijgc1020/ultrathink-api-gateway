@@ -179,6 +179,32 @@ export function renderCompareOgSvg(domA, domB, scoreAOpt = null, scoreBOpt = nul
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0d0e11"/><rect x="44" y="44" width="1112" height="542" rx="16" fill="#14161a" stroke="#2c303a" stroke-width="1.5"/><text x="600" y="102" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="14" font-weight="700" letter-spacing="2.4">GOOGLE UCP &amp; AI-SEARCH BENCHMARK COMPARISON</text><line x1="86" y1="126" x2="1114" y2="126" stroke="#252932"/><rect x="86" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sA)}" stroke-width="1.8"/><rect x="650" y="152" width="464" height="328" rx="12" fill="#101216" stroke="${col(sB)}" stroke-width="1.8"/><rect x="568" y="294" width="64" height="42" rx="8" fill="#f3f2ee"/><text x="600" y="321" text-anchor="middle" fill="#0d0e11" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="800">VS</text><text x="318" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameA}</text><text x="318" y="330" text-anchor="middle" fill="${col(sA)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sA !== null ? `${sA}/100` : '—'}</text><text x="318" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="16">${escHtml(sub(rowA, scoreAOpt))}</text><text x="882" y="220" text-anchor="middle" fill="#f3f2ee" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="34" font-weight="800">${nameB}</text><text x="882" y="330" text-anchor="middle" fill="${col(sB)}" font-family="ui-monospace,Consolas,monospace" font-size="72" font-weight="800">${sB !== null ? `${sB}/100` : '—'}</text><text x="882" y="406" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="16">${escHtml(sub(rowB, scoreBOpt))}</text><text x="600" y="544" text-anchor="middle" fill="#8e949f" font-family="ui-monospace,Consolas,monospace" font-size="15">eurocompliancestudio.com/compare · ${dateLabel}</text></svg>`;
 }
 
+/** Build a complete benchmark snapshot fallback comparison for curated /compare/<slug> when live probes are incomplete. */
+export function buildSnapshotComparison(domA, domB) {
+  const rowA = BENCHMARK_BY_DOMAIN.get(domA), rowB = BENCHMARK_BY_DOMAIN.get(domB);
+  if (!rowA || !rowB || rowA.partial || rowB.partial) return null;
+  const toSite = (r) => ({
+    domain: r.domain, url: `https://${r.domain}`, partial: false, unavailable: [],
+    agentic_commerce_score: r.score, has_ucp_manifest: r.has_ucp, ucp_valid: r.has_ucp,
+    ucp_version: r.ucp_version || '', ucp_capabilities: [],
+    has_llms_txt: r.has_llms_txt, has_a2a_agent_card: r.has_a2a,
+    supports_markdown_for_agents: false, blocked_ai_bots: r.blocked_ai_bots || [],
+  });
+  const a = toSite(rowA), b = toSite(rowB);
+  const sA = a.agentic_commerce_score, sB = b.agentic_commerce_score;
+  const winner = sA > sB ? domA : sB > sA ? domB : 'tie';
+  const margin = Math.abs(sA - sB);
+  const snapDate = UCP_BENCHMARK_META.measured_at_utc.slice(0, 10);
+  return {
+    status: 200, snapshot: true, snapshot_date: snapDate, compared_at_utc: UCP_BENCHMARK_META.measured_at_utc,
+    winner, score_margin: margin,
+    summary: winner === 'tie'
+      ? `${domA} and ${domB} tied at ${sA}/100 in the ${snapDate} UTC benchmark snapshot (live probes temporarily incomplete).`
+      : `${winner} led by +${margin} points (${Math.max(sA, sB)}/100 vs ${Math.min(sA, sB)}/100) in the ${snapDate} UTC benchmark snapshot (live probes temporarily incomplete).`,
+    domain_a: a, domain_b: b,
+  };
+}
+
 export function renderCompareHtml(origin, cmp, slug = '') {
   const a = cmp.domain_a, b = cmp.domain_b, domA = a.domain, domB = b.domain, sA = a.agentic_commerce_score, sB = b.agentic_commerce_score;
   if (cmp.partial || incompleteUcp(a) || incompleteUcp(b)) return incompleteReport(origin,[a,b],false,slug);
@@ -192,11 +218,14 @@ export function renderCompareHtml(origin, cmp, slug = '') {
   const row = (l, vA, vB) => `<tr><td><strong>${l}</strong></td><td>${vA}</td><td>${vB}</td></tr>`;
   const st = (ok, y, n) => `<span class="st ${ok ? 'g' : 'r'}">${ok ? y : n}</span>`;
   const col = (s) => (s >= 80 ? 'var(--ok)' : s >= 50 ? 'var(--warn)' : 'var(--bad)');
+  const snapBanner = cmp.snapshot
+    ? `<div class="box" style="border-left:3px solid var(--warn);margin-bottom:var(--s4)"><strong>Snapshot ${escHtml(cmp.snapshot_date)} UTC</strong> · Live probes were temporarily incomplete; showing the latest verified benchmark snapshot. <a href="${escHtml(canonical)}">Retry live check</a></div>`
+    : '';
 
   const bodyHtml = `<nav class="crumb" aria-label="Breadcrumb"><a href="/">Studio</a><span>/</span><a href="/compare">Compare</a><span>/</span><span>${escHtml(domA)} vs ${escHtml(domB)}</span></nav>
-<section class="spec-hd"><div class="kicker"><span class="dot"></span><span>Storefront discovery</span></div>
+<section class="spec-hd"><div class="kicker"><span class="dot"></span><span>${cmp.snapshot ? `Snapshot ${escHtml(cmp.snapshot_date)} UTC` : 'Storefront discovery'}</span></div>
 <h1>${escHtml(domA)} vs ${escHtml(domB)} — Google UCP &amp; AI-Search</h1><p class="sub">${escHtml(cmp.summary)}</p></section>
-<div class="vs-grid"><div class="side ${cmp.winner === domA ? 'win' : ''}"><span class="st ${cmp.winner === domA ? 'g' : 'w'}">${cmp.winner === domA ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domA)}</h2><div class="sc" style="color:${col(sA)}">${sA}/100</div><a class="btn" href="/audit/${encodeURIComponent(domA)}">Full Audit Report →</a></div><div class="vs-sep">VS</div><div class="side ${cmp.winner === domB ? 'win' : ''}"><span class="st ${cmp.winner === domB ? 'g' : 'w'}">${cmp.winner === domB ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domB)}</h2><div class="sc" style="color:${col(sB)}">${sB}/100</div><a class="btn" href="/audit/${encodeURIComponent(domB)}">Full Audit Report →</a></div></div>
+${snapBanner}<div class="vs-grid"><div class="side ${cmp.winner === domA ? 'win' : ''}"><span class="st ${cmp.winner === domA ? 'g' : 'w'}">${cmp.winner === domA ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domA)}</h2><div class="sc" style="color:${col(sA)}">${sA}/100</div><a class="btn" href="/audit/${encodeURIComponent(domA)}">Full Audit Report →</a></div><div class="vs-sep">VS</div><div class="side ${cmp.winner === domB ? 'win' : ''}"><span class="st ${cmp.winner === domB ? 'g' : 'w'}">${cmp.winner === domB ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domB)}</h2><div class="sc" style="color:${col(sB)}">${sB}/100</div><a class="btn" href="/audit/${encodeURIComponent(domB)}">Full Audit Report →</a></div></div>
 <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><strong>Discovery checks</strong><div class="row"><button class="pri sm" onclick="copyTxt(location.href,'Comparison link copied')">${IC.copy}Copy comparison link</button><a class="btn sm" href="${escHtml(xShare)}" target="_blank" rel="noopener">Post on X</a><a class="btn sm" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div>
 <div class="tbl-wrap"><table><thead><tr><th>2026 Agentic Signal</th><th>${escHtml(domA)}</th><th>${escHtml(domB)}</th></tr></thead><tbody>
 ${row('Google UCP (/.well-known/ucp)', st(a.ucp_valid, `Valid (${escHtml(a.ucp_version)})`, a.has_ucp_manifest ? 'Invalid' : 'Missing'), st(b.ucp_valid, `Valid (${escHtml(b.ucp_version)})`, b.has_ucp_manifest ? 'Invalid' : 'Missing'))}
@@ -246,14 +275,35 @@ ${lines}
 `;
   }
   if (extra.compare) {
-    const { domain_a: a, domain_b: b, summary } = extra.compare;
+    const { domain_a: a, domain_b: b, summary, snapshot, snapshot_date: snapDate } = extra.compare;
     if (extra.compare.partial || incompleteUcp(a) || incompleteUcp(b)) return incompleteReport(o,[a,b],true);
-    return `# ${a.domain} (${a.agentic_commerce_score}/100) vs ${b.domain} (${b.agentic_commerce_score}/100) — Google UCP & AI-Search Comparison\n\n> ${summary}\n\n| Signal | ${a.domain} | ${b.domain} |\n| :--- | :--- | :--- |\n| Score | ${a.agentic_commerce_score}/100 | ${b.agentic_commerce_score}/100 |\n| \`/.well-known/ucp\` | ${a.ucp_valid ? `VALID (${a.ucp_version})` : a.has_ucp_manifest ? 'INVALID' : 'MISSING'} | ${b.ucp_valid ? `VALID (${b.ucp_version})` : b.has_ucp_manifest ? 'INVALID' : 'MISSING'} |\n| \`/llms.txt\` | ${a.has_llms_txt} | ${b.has_llms_txt} |\n| A2A Agent Card | ${a.has_a2a_agent_card} | ${b.has_a2a_agent_card} |\n| Markdown for Agents | ${a.supports_markdown_for_agents} | ${b.supports_markdown_for_agents} |\n| Blocked AI Bots | ${a.blocked_ai_bots.join(', ') || 'None'} | ${b.blocked_ai_bots.join(', ') || 'None'} |\n\n- Live API: \`GET ${o}/v1/ucp-compare?a=${a.domain}&b=${b.domain}\`\n`;
+    const snapNote = snapshot ? `\n> **Snapshot ${snapDate} UTC:** Live probes were temporarily incomplete; showing the latest verified benchmark snapshot.\n` : '';
+    return `# ${a.domain} (${a.agentic_commerce_score}/100) vs ${b.domain} (${b.agentic_commerce_score}/100) — Google UCP & AI-Search Comparison\n\n> ${summary}\n${snapNote}\n| Signal | ${a.domain} | ${b.domain} |\n| :--- | :--- | :--- |\n| Score | ${a.agentic_commerce_score}/100 | ${b.agentic_commerce_score}/100 |\n| \`/.well-known/ucp\` | ${a.ucp_valid ? `VALID (${a.ucp_version})` : a.has_ucp_manifest ? 'INVALID' : 'MISSING'} | ${b.ucp_valid ? `VALID (${b.ucp_version})` : b.has_ucp_manifest ? 'INVALID' : 'MISSING'} |\n| \`/llms.txt\` | ${a.has_llms_txt} | ${b.has_llms_txt} |\n| A2A Agent Card | ${a.has_a2a_agent_card} | ${b.has_a2a_agent_card} |\n| Markdown for Agents | ${a.supports_markdown_for_agents} | ${b.supports_markdown_for_agents} |\n| Blocked AI Bots | ${a.blocked_ai_bots.join(', ') || 'None'} | ${b.blocked_ai_bots.join(', ') || 'None'} |\n\n- Live API: \`GET ${o}/v1/ucp-compare?a=${a.domain}&b=${b.domain}\`\n`;
   }
   if (extra.audit) {
     const { domain, ucp, eu } = extra.audit;
     if (incompleteUcp(ucp) || incompleteEu(eu)) return incompleteReport(o,[ucp],true,'',eu);
     return `# ${domain} — Live Google UCP, A2A & EU Compliance Scorecard\n\n- **Google UCP & Agentic Commerce Score:** ${ucp.agentic_commerce_score}/100\n- **EU BFSG / DSGVO / DMARC Score:** ${eu.compliance_score}/100\n- **\`/.well-known/ucp\`:** ${ucp.ucp_valid ? `VALID (${ucp.ucp_version})` : ucp.has_ucp_manifest ? 'INVALID' : 'MISSING'}\n- **\`/llms.txt\`:** ${ucp.has_llms_txt}\n- **Google A2A Agent Card:** ${ucp.has_a2a_agent_card}\n- **Markdown for Agents:** ${ucp.supports_markdown_for_agents}\n- **Blocked AI Bots:** ${(ucp.blocked_ai_bots || []).join(', ') || 'None'}\n- **Canonical Report:** ${o}/audit/${domain}\n`;
+  }
+  if (path === '/mcp-tools-directory' && Array.isArray(extra.mcpTools)) {
+    const pCfg = PSEO_PAGES[path];
+    const rows = extra.mcpTools.map((t) => {
+      const tierTag = t.tier === 'x402'
+        ? `\`x402 $${t.priceUsd} USDC\` · Free sandbox: ${t.demoExamples}`
+        : '`free` · read-only';
+      const params = (t.params || []).map((p) => `\`${p}\``).join(', ') || 'none';
+      return `- **\`${t.name}\`** (${tierTag}) — ${t.description}\n  - Parameters: ${params}`;
+    }).join('\n');
+    return `# ${pCfg.h1} (${extra.mcpTools.length} tools)\n\n> ${pCfg.capsule}\n\n- **Streamable HTTP MCP Endpoint:** \`POST ${o}/mcp\`\n- **SEP-1649 Server Card:** ${o}/.well-known/mcp/server-card.json\n- **OpenAPI 3.1 Spec (50 REST endpoints):** ${o}/openapi.json\n- **x402 v2 Catalog:** ${o}/.well-known/x402\n- **Free SEC Trial & Benchmarks:** ${o}/benchmarks\n\n## All ${extra.mcpTools.length} MCP Tools\n\n${rows}\n`;
+  }
+  if (path === '/integrations') {
+    return `# Ultrathink Data — Integrations & Setup Guide\n\n> Review SEC transactions in a spreadsheet, connect 41 remote MCP tools, audit pages in Chrome, screen Shopify catalogs, or schedule n8n and Apify workflows.\n\n## SEC Filing Research & CSV Export\n${SEC_EXPORT_GUIDE}\n\n## Remote MCP & Standalone CLI\n- **Streamable HTTP MCP Endpoint:** \`POST ${o}/mcp\`\n- **SEP-1649 Server Card:** ${o}/.well-known/mcp/server-card.json\n- **41 MCP Tools Directory:** ${o}/mcp-tools-directory\n- **npm CLI & Stdio Bridge:** \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)\n- **Verified Ecosystem:** [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway)\n\n## Chrome, Shopify, n8n & Apify\n- **Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor):** https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj\n- **Shopify App (GEO & Recall Shield):** https://app.eurocompliancestudio.com/\n- **Self-Hosted n8n Community Node (\`n8n-nodes-ultrathink-data@2.2.1\`):** https://www.npmjs.com/package/n8n-nodes-ultrathink-data\n- **Apify Actor Directory:** ${o}/actors (${o}/actors.json)\n\n## Support & Policies\n- **Support Issues:** https://github.com/ijgc1020/ultrathink-labs-hub/issues\n- **Privacy Policy:** ${o}/privacy · **Terms of Service:** ${o}/terms\n`;
+  }
+  if (path === '/privacy') {
+    return `# Privacy Policy — Ultrathink Labs & EuroCompliance Studio\n\n> Updated December 13, 2026 · Ultrathink Labs (Ian G.)\n\n## Zero-Storage Commitment\nEuroCompliance Studio, the GEO & llms.txt SEO Auditor Chrome Extension, the Shopify GEO & Recall Shield app, and the Ultrathink Edge Data API are engineered for stateless processing. We do not store, sell, log, or train AI models on uploaded XML invoices, GeoJSON plot polygons, scanned web pages, or merchant product catalogs.\n\n## 1. Chrome Extension (GEO & llms.txt SEO Auditor)\nInspects headings, metadata, links, and structured data locally in the active tab; requests five same-site discovery files without cookies. Version 1.3 clears the old activation flag and does not save optional keys to disk.\n\n## 2. Ultrathink Data for Sheets\nSends only formula arguments over HTTPS to \`api.eurocompliancestudio.com\`. Google Apps Script may cache complete results up to ten minutes. Optional direct keys can be removed via **Remove saved key**.\n\n## 3. EuroCompliance Studio & Edge API Gateway\n- E-Invoice XML (XRechnung / ZUGFeRD / Factur-X) and EUDR GeoJSON payloads are validated in volatile Cloudflare Worker memory and immediately discarded.\n- Zero invoice PDFs, XML documents, IBANs, or GeoJSON files are written to disk, KV, R2, or third-party storage.\n- Public registry endpoints query official government APIs (EU TED, TWSE, USITC, UK HMRC, INSEE/BODACC, BOE, EMA CTIS, CPSC, RappelConso).\n\n## 4. Payments & Billing\nCommercial subscriptions are processed exclusively by RapidAPI, Apify, Shopify Billing, or Stripe. Ultrathink Labs never sees or stores payment card details.\n\n## 5. GDPR / DSGVO & Contact\nUse your billing provider support channel or ${o}/integrations#help.\n`;
+  }
+  if (path === '/terms') {
+    return `# Terms of Service — Ultrathink Labs & EuroCompliance Studio\n\n> Effective Date: December 1, 2026 · Provider: Ultrathink Labs\n\n## 1. Scope of Automated Diagnostics\nEuroCompliance Studio, Ultrathink Edge Data APIs, Chrome Extension, Apify Actors, and Shopify tools provide deterministic automated pre-flight checks, format conversions, and public-registry normalization. Outputs do not constitute legal, tax, customs, or regulatory advice; users remain responsible for official filings.\n\n## 2. Acceptable Use\nDo not abuse rate limits, attempt SSRF against private networks, bypass access controls, or resell personal data in violation of GDPR/DSGVO or official open-data licenses.\n\n## 3. Pro Subscriptions & Refunds\nSubscriptions billed via RapidAPI, Apify, Shopify, or Stripe may be canceled anytime from the respective billing portal before the next renewal date.\n\n## 4. Disclaimer & Liability\nSoftware and APIs are provided "AS IS" without warranty of uninterrupted upstream availability. Aggregate liability is limited to fees paid in the prior 30 days.\n\n- Canonical page: ${o}/terms\n`;
   }
   const pCfg = PSEO_PAGES[path];
   if (pCfg) {

@@ -202,7 +202,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
 }
 
 /** 3. Google News RSS. Treat each query as a separate coverage obligation. */
-export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', country, lang = 'en', limit = 15 }) {
+export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', country, lang = 'en', limit = 15, shared = false }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const list = typeof queries === 'string' ? queries.split(',') : queries;
   if (!Array.isArray(list) || !list.length || list.length > 5 ||
@@ -224,6 +224,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
       maxBytes: 1_500_000, timeoutMs: 4500, retries: 0, redirect: 'manual', requireFull200: true,
+      ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     const type = r.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
     if (r.ok && (!type || /^(?:text\/(?:plain|xml)|application\/(?:xml|rss\+xml))$/.test(type))) {
@@ -336,11 +337,14 @@ function completePodcastRecord(record) {
     ['isPartial','partial','truncated','incomplete','hasMore','has_more'].every(key=>!(key in record) || record[key]===false);
 }
 
-export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6 }) {
+export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6, shared = false }) {
   const safeLimit = clampInt(limit, 6, 1, 15);
   const kws = toStringArray(keywords, ['SaaS founders']).slice(0, 3);
   const searchResults = await mapConcurrent(kws, 3, async (kw) => {
-    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, {requireFull200:true});
+    const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, {
+      requireFull200: true,
+      ...(shared === true ? { cfCacheTtl: 180 } : {}),
+    });
     if (!completeJson(r) || !completePodcastRecord(r.data) || !validPage(r.data.results, r.data.resultCount) ||
         r.data.results.some(p => !completePodcastRecord(p) || !hasText(p.collectionName))) {
       throw new FeedUnavailable('PODCASTS', r.status);

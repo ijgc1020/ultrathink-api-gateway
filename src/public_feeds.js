@@ -4,20 +4,36 @@ import { runEdgeCached } from './edge_cache.js';
 import { engineGoogleNews, enginePodcasts, FeedUnavailable, scanPurchases, engineSubstack, filingThreshold } from './engines_core.js';
 import { clampInt, parseCsv } from './utils.js';
 
+const FREE_FEED_STALE_IF_ERROR_SEC = 1800;
+
 // Only content selected entirely by the public feed coordinates is eligible.
 // Never share a user URL with a path/query, an empty feed or an error.
 async function publicRead(key, options, load, eligible = null, acceptRegional = null) {
   const ttl = Math.min(180,Number(options?.cacheSeconds)||0);
   if (!key || ttl<=0) return load();
-  const {data,cacheStatus} = await runEdgeCached(JSON.stringify(['feed-v1',ttl,...key]),ttl,async()=>{
-    const rows = await load();
-    const partial = !rows.length || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
-      rows.some(r=>r.partial || r.error || r.blocked_ssrf);
-    return {rows,partial,sourceIssues:rows.sourceIssues,fetched:new Date().toISOString()};
-  },options.ctx,acceptRegional);
+  const {data,cacheStatus,stale,fetchedAt} = await runEdgeCached(
+    JSON.stringify(['feed-v1',ttl,...key]),
+    ttl,
+    async()=>{
+      const rows = await load();
+      const partial = !rows.length || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
+        rows.some(r=>r.partial || r.error || r.blocked_ssrf);
+      return {rows,partial,sourceIssues:rows.sourceIssues,fetched:new Date().toISOString()};
+    },
+    options.ctx,
+    acceptRegional,
+    { staleIfErrorSec: FREE_FEED_STALE_IF_ERROR_SEC },
+  );
   const rows = data.rows;
   if (data.sourceIssues) rows.sourceIssues = data.sourceIssues;
-  if (!data.partial) rows.feed = {cache_status:cacheStatus, fetched_at:data.fetched, max_age_seconds:ttl};
+  if (stale || cacheStatus === 'STALE-IF-ERROR') {
+    const stamp = fetchedAt || data.fetched_at || data.fetched || new Date().toISOString();
+    rows.stale = true;
+    rows.fetchedAt = stamp;
+    rows.feed = { cache_status: 'STALE-IF-ERROR', fetched_at: stamp, max_age_seconds: 30, stale: true };
+  } else if (!data.partial) {
+    rows.feed = { cache_status: cacheStatus, fetched_at: data.fetched, max_age_seconds: ttl };
+  }
   return rows;
 }
 
@@ -54,14 +70,26 @@ export async function readFilings(input,options) {
   const ttl=options?.anonymous ? Math.min(180, Number(options.cacheSeconds)||0) : 0;
   // The scan is independent of the dollar threshold. Filter the complete
   // validated observation per caller, never a previously filtered response.
-  const {data,cacheStatus}=await runEdgeCached(JSON.stringify(['sec-scan-v2',ttl,limit]),ttl,async()=>{
-    const signal={stopped:false};
-    try { return await scanPurchases(limit,signal); }
-    finally { signal.stopped=true; }
-  },options?.ctx,hit=>validWindowHit(hit,limit));
+  const {data,cacheStatus,stale,fetchedAt}=await runEdgeCached(
+    JSON.stringify(['sec-scan-v2',ttl,limit]),
+    ttl,
+    async()=>{
+      const signal={stopped:false};
+      try { return await scanPurchases(limit,signal); }
+      finally { signal.stopped=true; }
+    },
+    options?.ctx,
+    hit=>validWindowHit(hit,limit),
+    ttl > 0 ? { staleIfErrorSec: FREE_FEED_STALE_IF_ERROR_SEC } : null,
+  );
   const rows=data.rows.filter(row=>row.total_usd>=minUsd);
   rows.scan={...data.scan,min_usd:minUsd,below_threshold:data.rows.length-rows.length};
-  if (ttl>0 && !data.partial && rows.length) {
+  if (stale || cacheStatus === 'STALE-IF-ERROR') {
+    const stamp = fetchedAt || data.fetched_at || data.scan?.checked_at || new Date().toISOString();
+    rows.stale = true;
+    rows.fetchedAt = stamp;
+    rows.feed = { cache_status: 'STALE-IF-ERROR', fetched_at: stamp, max_age_seconds: 30, stale: true };
+  } else if (ttl>0 && !data.partial && rows.length) {
     rows.feed={cache_status:cacheStatus,fetched_at:data.scan.checked_at,max_age_seconds:ttl};
   }
   return rows;
@@ -70,7 +98,7 @@ export async function readFilings(input,options) {
 // Only these single public examples cross REST/MCP. Inspect raw parameters
 // before applying defaults, splitting lists or clamping limits.
 function sampleAllowed(input, options, fields, max) {
-  if (!options?.anonymous || !options.cacheSeconds) return false;
+  if (!options?.anonymous || !(Number(options.cacheSeconds) > 0)) return false;
   const rest = input instanceof URLSearchParams;
   const seen = new Set();
   for (const [key,value] of rest ? input : Object.entries(input)) {
@@ -126,10 +154,11 @@ export async function readNews(input, options) {
       // The upstream RSS URL is independent of limit. Validate the whole
       // response once and slice an isolated view for each REST/MCP caller.
       const window = await publicRead(['news-v2',queries],options,
-        ()=>engineGoogleNews({...args,limit:50}),null,
-        hit=>validNewsWindow(hit,queries,options.cacheSeconds));
+        ()=>engineGoogleNews({...args,limit:50,shared:true}),null,
+        (hit,isStale)=>validNewsWindow(hit,queries,options.cacheSeconds,isStale ? Math.min(options.cacheSeconds,180) + FREE_FEED_STALE_IF_ERROR_SEC : null));
       data = window.slice(0,clampInt(rawLimit,15,1,50));
       if (window.feed) data.feed = window.feed;
+      if (window.stale) { data.stale = true; data.fetchedAt = window.fetchedAt; }
     } else {
       data = await engineGoogleNews(args);
     }
@@ -160,5 +189,5 @@ export function readPodcasts(input, options) {
   const shared = sampleAllowed(input,options,rest?['keywords','q','limit']:['keywords','limit'],15) &&
     !(rest && input.has('q') && input.has('keywords')) && (raw==='SaaS founders' || raw==='SaaS');
   const key = shared && ['podcasts',raw,clampInt(args.limit,6,1,15)];
-  return publicRead(key,options,()=>enginePodcasts(args),checkedPodcast);
+  return publicRead(key,options,()=>enginePodcasts({...args,shared}),checkedPodcast);
 }

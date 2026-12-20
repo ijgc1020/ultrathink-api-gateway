@@ -38,7 +38,7 @@ const API_LINKS = [
   ['', '/widget.js', 'Embed /widget.js'],
   ['', 'https://app.eurocompliancestudio.com/', 'Shopify GEO &amp; Recall Shield'],
 ];
-const API_LINKS_HTML = API_LINKS.map(([cls, href, txt]) => `<a class="btn ${cls}" href="${href}" target="_blank" rel="noopener">${txt}</a>`).join('');
+const API_LINKS_HTML = API_LINKS.map(([cls, href, txt]) => `<a class="btn ${cls}" href="${href}" target="_blank" rel="${href.startsWith('/v1/') ? 'noopener nofollow' : 'noopener'}">${txt}</a>`).join('');
 
 const STUDIO_CLIENT_JS = `${CLIENT_UTIL_JS}
 let lastAudit=null,lastUcp=null;

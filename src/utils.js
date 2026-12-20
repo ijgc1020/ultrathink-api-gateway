@@ -83,6 +83,77 @@ export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
 export function isTagBoundaryChar(ch) {
   return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 }
+/** ASCII-only lowercasing (plus Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
+export function foldAsciiLower(str) {
+  const s = String(str ?? '');
+  const len = s.length;
+  let out = '';
+  let start = 0;
+  for (let i = 0; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || c === 0x0130) {
+      if (i > start) out += s.slice(start, i);
+      out += c === 0x0130 ? 'i' : String.fromCharCode(c + 32);
+      start = i + 1;
+    }
+  }
+  if (start === 0) return s;
+  return start < len ? out + s.slice(start) : out;
+}
+/** Quote-aware tag closing '>' scanner (ignores '<' and '>' inside quoted attribute values, capped scan). */
+export function findTagEnd(html, startPos = 0, maxScan = 16_384) {
+  const s = String(html ?? '');
+  const len = s.length;
+  let i = startPos < 0 ? 0 : startPos;
+  if (i < len && s.charCodeAt(i) === 60) i++;
+  const limit = Math.min(len, i + maxScan);
+  let quote = 0;
+  for (; i < limit; i++) {
+    const c = s.charCodeAt(i);
+    if (quote !== 0) {
+      if (c === quote) quote = 0;
+    } else if (c === 34 || c === 39) {
+      quote = c;
+    } else if (c === 62) {
+      return i;
+    } else if (c === 60) {
+      return -1;
+    }
+  }
+  return -1;
+}
+/** Emit 1-line structured JSON error log without ever logging headers, API keys, VAT IDs, or query params. */
+export function logGatewayError({ path = '', status = 500, code = '', source = '', upstream_status = null, error = '' } = {}) {
+  try {
+    const safePath = String(path || '').split('?', 1)[0].slice(0, 120);
+    const safeErr = String(error || '').slice(0, 200);
+    console.error(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'error',
+      path: safePath,
+      status: Number(status) || 500,
+      ...(code ? { code: String(code).slice(0, 64) } : {}),
+      ...(source ? { source: String(source).slice(0, 64) } : {}),
+      ...(upstream_status != null ? { upstream_status } : {}),
+      ...(safeErr ? { error: safeErr } : {}),
+    }));
+  } catch { /* Never fail a response on logging */ }
+}
+/** Bounded FIFO concurrency gate to stay within Cloudflare Workers' 6-socket outbound cap. */
+export function createConcurrencyGate(maxConcurrent = 4) {
+  const cap = Math.max(1, Math.trunc(Number(maxConcurrent) || 4));
+  let active = 0;
+  const queue = [];
+  return async function run(fn) {
+    if (active >= cap) await new Promise((resolve) => queue.push(resolve));
+    active++;
+    try { return await fn(); }
+    finally {
+      active--;
+      if (queue.length) queue.shift()();
+    }
+  };
+}
 export function stripCommentLinear(html) {
   const s = String(html || '');
   let out = '';
@@ -101,7 +172,7 @@ export function stripCommentLinear(html) {
 export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'template']) {
   const s = String(html || '');
   const tags = tagNames instanceof Set ? tagNames : new Set(tagNames);
-  const low = s.replaceAll('\u0130', 'i').toLowerCase();
+  const low = foldAsciiLower(s);
   const len = s.length;
   let out = '';
   let i = 0;
@@ -109,12 +180,10 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
     const lt = s.indexOf('<', i);
     if (lt === -1) { out += s.slice(i); break; }
     if (lt > i) out += s.slice(i, lt);
-    const gt = s.indexOf('>', lt + 1);
-    if (gt === -1) { out += s.slice(lt); break; }
-    const nextLt = s.indexOf('<', lt + 1);
-    if (nextLt !== -1 && nextLt < gt) {
-      out += s.slice(lt, nextLt);
-      i = nextLt;
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) {
+      out += '<';
+      i = lt + 1;
       continue;
     }
     let p = lt + 1;
@@ -138,7 +207,7 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
           searchClose = cIdx + closeNeedle.length;
           continue;
         }
-        const cEnd = s.indexOf('>', cIdx + closeNeedle.length);
+        const cEnd = findTagEnd(s, cIdx);
         closedAt = cEnd === -1 ? len : cEnd + 1;
         break;
       }

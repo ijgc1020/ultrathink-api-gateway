@@ -72,9 +72,10 @@ function article(item) {
 }
 
 // Check the identity and shape before promoting a regional snapshot to L1.
-export function validNewsWindow(hit, query, ttl) {
+export function validNewsWindow(hit, query, ttl, maxAgeSec = null) {
   const age = Date.now() - Date.parse(hit.fetched);
-  if (!(age>=0 && age<Math.min(ttl,180)*1000) || hit.sourceIssues || !Array.isArray(hit.rows) ||
+  const maxMs = maxAgeSec != null ? maxAgeSec * 1000 : Math.min(ttl, 180) * 1000;
+  if (!(age>=0 && age<maxMs) || hit.sourceIssues || !Array.isArray(hit.rows) ||
       !hit.rows.length || hit.rows.length>50) return false;
   const seen = new Set();
   for (const row of hit.rows) {

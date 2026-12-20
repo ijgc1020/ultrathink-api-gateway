@@ -22,13 +22,14 @@ import { renderIntegrationsHtml } from './integrations_html.js';
 import { renderPrivacyHtml, renderTermsHtml } from './legal_html.js';
 import { documents } from './document_schemas.js';
 import { buildOpenApi, DUTY_NUMBERS, knownQueryName, OPENAPI_PATHS } from './openapi.js';
-import { buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
+import { buildFaqJsonLdObj, buildLlmsFullTxt, buildSitemapXml, INDEXNOW_KEY, PSEO_PAGES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement } from './reddit_gap_tools.js';
-import { cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG } from './ssr_kit.js';
+import { renderMcpDirectoryHtml } from './directory.js';
+import { cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG, renderPage } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
-import { BASE_HEADERS, checkAuth, checkNotModified, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, fnv1aEtag, hasProEntitlement, jsonResponse, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
-import { buildA2aAgentCard, buildAgenticLinkHeader, compareTwoDomainsUcp, CURATED_MAP, markdownAgentResponse, normalizePublicDomain, renderCompareHtml, renderCompareOgSvg, renderEmbedWidgetJs, renderPageMarkdown, pageFormat, wantsMarkdownForAgents } from './viral_agentic.js';
+import { BASE_HEADERS, checkAuth, checkNotModified, clampInt, corsPreflightResponse, DEFAULT_PRO_CHECKOUT_URL, fnv1aEtag, hasProEntitlement, jsonResponse, logGatewayError, parseCsv, parseOptionalNumber, readBoundedText, safeDecodeUri, textResponse } from './utils.js';
+import { buildA2aAgentCard, buildAgenticLinkHeader, buildSnapshotComparison, compareTwoDomainsUcp, CURATED_MAP, markdownAgentResponse, normalizePublicDomain, renderCompareHtml, renderCompareOgSvg, renderEmbedWidgetJs, renderPageMarkdown, pageFormat, wantsMarkdownForAgents } from './viral_agentic.js';
 import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBundle } from './wave2_gap_tools.js';
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
 import { wordpressArchive } from './wordpress_archive.js';
@@ -47,9 +48,8 @@ function suppliedScore(params, field) {
 
 function pendingReport(origin, sites, markdown, slug = '', eu = null) {
   const headers = { 'cache-control': 'no-store', vary: 'Accept' };
-  if (slug) headers['retry-after'] = '60';
   return {noCache:true, response:textResponse(incompleteReport(origin, sites, markdown, slug, eu),
-    markdown ? 'text/markdown' : 'text/html', slug ? 503 : 200, headers)};
+    markdown ? 'text/markdown' : 'text/html', 200, headers)};
 }
 const STUDIO_MAP = new Map([
   ['/studio', { lang: 'en', tab: 1 }], ['/en', { lang: 'en', tab: 1 }], ['/de', { lang: 'de', tab: 1 }],
@@ -64,52 +64,55 @@ const MCP_INSTRUCTIONS = 'Ultrathink Labs Edge MCP offers 41 read-only stateless
 
 /** [name, desc, handler, properties, openWorldHint] */
 const MCP_TOOL_DEFS = [
-  ['ats_direct_jobs', 'Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs' }, keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a, renderOwnHomepage), { urls: { type: 'string', description: 'Public HTTPS URL(s) to audit' } }, true],
+  ['ats_direct_jobs', 'Pull live open jobs from Greenhouse, Ashby & Lever ATS APIs.', (a) => engineAtsJobs(a), { companies: { type: 'string', description: 'Comma-separated ats:slug pairs (e.g. greenhouse:stripe,ashby:linear).' }, keywords: { type: 'string', description: 'Optional comma-separated title or location keywords.' }, limit: { type: 'integer', description: 'Maximum job rows to return (1-100).' } }, true],
+  ['seo_geo_audit', 'Audit URLs for 0-100 Technical SEO & llms.txt AI-Search (GEO) readiness.', (a) => engineSeoGeo(a, renderOwnHomepage), { urls: { type: 'string', description: 'Comma-separated public HTTPS URL(s) to audit.' } }, true],
   ['ucp_commerce_audit', 'Check public UCP profile structure, A2A, Markdown, /llms.txt and AI crawler access. Missing measurements are null. Omit url only for the EuroCompliance Studio example, identified by example_url.', siteAudit, SITE_AUDIT_INPUT, true],
   ['ucp_compare', 'Compare two public domains on UCP, A2A, /llms.txt and AI crawler access. Supply both a and b, or omit both for the Allbirds and Amazon example identified by example_domains. Partial comparisons have no winner or margin.', compareSites, SITE_COMPARE_INPUT, true],
   ['google_news_intel', 'Use queries for one to five comma-separated searches. Omit queries for the NVIDIA example. Inspect partial and coverage. MCP returns at most 25 of up to 50 matched rows.', readNews, {
     type:'object',additionalProperties:false,properties:{
-      queries:{type:'string',minLength:1},when:{type:'string',default:'7d'},
-      country:{type:'string'},lang:{type:'string'},limit:{type:'integer',minimum:1,maximum:100,default:15},
+      queries:{type:'string',minLength:1,description:'One to five comma-separated search queries.'},
+      when:{type:'string',default:'7d',description:'Recency window such as 12h, 7d, or any.'},
+      country:{type:'string',description:'Two-letter country edition code (e.g. US, DE).'},
+      lang:{type:'string',description:'Language code (e.g. en, fr-CA).'},
+      limit:{type:'integer',minimum:1,maximum:100,default:15,description:'Maximum articles to return (up to 50 available).'},
     },
   }, true],
-  ['enrich_domain_tech', 'Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string' } }, true],
-  ['appstore_reviews', 'Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a), { appIds: { type: 'string' }, countries: { type: 'string' } }, true],
-  ['podcast_host_leads', 'Search Apple Podcasts and report public feed contacts when supplied.', readPodcasts, { keywords: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['shopify_catalog_apps', 'Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a), { stores: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['substack_archive', 'Read up to three public newsletter archives. Inspect coverage and source_issues before using partial results.', readNewsletter, { publications: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['sec_form4_cash_buys', 'Scan up to 40 distinct recent SEC Form 4 and 4/A filings for priced non-derivative code P purchases, including private trades. Read scan for filing coverage and threshold exclusions.', readFilings, { limit: { type: 'integer', default:20, minimum:1, maximum:40 }, minUsd: { type: 'number', default:10000, minimum:0, maximum:100000000, multipleOf:0.01 } }, true],
-  ['biotech_phase3_catalysts', 'Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a), { condition: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['taiwan_monthly_revenue', 'Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a), { symbols: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['tariff_hts_lookup', 'Search the dated USITC schedule and UK HMRC codes. Check edition and Chapter 99 references. Suggestions require classification review.', (a, opts) => engineTariffLookup(a, opts.tariffs, opts.assets), { keyword: { type: 'string' }, country: { type: 'string', enum: ['US', 'UK'] }, limit: { type: 'integer' } }, true],
-  ['eu_ted_tenders', 'Search official EU TED v3 public procurement tenders across 27 countries.', (a) => engineEuTedTenders(a), { countries: { type: 'string' }, keyword: { type: 'string' }, daysBack: { type: 'integer' }, limit: { type: 'integer' } }, true],
-  ['eu_latam_kyb_registry', 'Use query for registry lookup or vatNumber and vatCountry for EU VIES. VAT validation does not match the company name.', registryRows, { country: { type: 'string' }, query: { type: 'string' }, vatCountry: { type: 'string' }, vatNumber: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, true],
-  ['france_bodacc_events', 'Fetch real-time French BODACC insolvency, M&A and liquidation notices.', (a) => engineFranceBodacc(a), { query: { type: 'string' }, family: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['spain_boe_gazette', 'Fetch Spain Official State Gazette (BOE) daily laws, grants and tenders.', (a) => engineSpainBoe(a), { dateYmd: { type: 'string' }, keyword: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['china_modelscope_radar', 'Track newly updated open-weights AI models on China Alibaba ModelScope.', (a) => engineChinaModelScope(a), { query: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['eu_ctis_clinical_trials', 'Search official EU CTIS public clinical trials.', (a) => engineEuCtisTrials(a), { keyword: { type: 'string' }, limit: { type: 'integer' } }, true],
-  ['global_product_recalls', 'Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a) => engineGlobalProductRecalls(a), { query: { type: 'string' }, gtin: { type: 'string' }, source: { type: 'string', enum: ['ALL', 'FR', 'US', 'EU'] }, limit: { type: 'integer' } }, true],
+  ['enrich_domain_tech', 'Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string', description: 'Comma-separated public domains to enrich.' } }, true],
+  ['appstore_reviews', 'Extract live 2026 Apple App Store reviews with bug/paywall tags.', (a) => engineAppStore(a), { appIds: { type: 'string', description: 'Comma-separated numeric Apple App Store IDs.' }, countries: { type: 'string', description: 'Comma-separated ISO storefront country codes (e.g. us,de).' } }, true],
+  ['podcast_host_leads', 'Search Apple Podcasts and report public feed contacts when supplied.', readPodcasts, { keywords: { type: 'string', description: 'Comma-separated podcast topic keywords.' }, limit: { type: 'integer', description: 'Maximum podcasts per keyword (1-15).' } }, true],
+  ['shopify_catalog_apps', 'Extract Shopify products, pricing & installed app stacks.', (a) => engineShopify(a), { stores: { type: 'string', description: 'Comma-separated public Shopify store domains.' }, limit: { type: 'integer', description: 'Maximum products per store (1-50).' } }, true],
+  ['substack_archive', 'Read up to three public newsletter archives. Inspect coverage and source_issues before using partial results.', readNewsletter, { publications: { type: 'string', description: 'Comma-separated public Substack publication URLs (up to 3).' }, limit: { type: 'integer', description: 'Maximum posts per publication (1-30).' } }, true],
+  ['sec_form4_cash_buys', 'Scan up to 40 distinct recent SEC Form 4 and 4/A filings for priced non-derivative code P purchases, including private trades. Read scan for filing coverage and threshold exclusions.', readFilings, { limit: { type: 'integer', default:20, minimum:1, maximum:40, description:'Distinct Form 4 or 4/A accessions to inspect (1-40).' }, minUsd: { type: 'number', default:10000, minimum:0, maximum:100000000, multipleOf:0.01, description:'Minimum total purchase value per filing in USD.' } }, true],
+  ['biotech_phase3_catalysts', 'Surface US ClinicalTrials.gov Phase-3 clinical trial catalysts.', (a) => engineBiotech(a), { condition: { type: 'string', description: 'Optional medical condition or therapeutic area filter.' }, limit: { type: 'integer', description: 'Maximum Phase-3 trials to return (1-50).' } }, true],
+  ['taiwan_monthly_revenue', 'Fetch Taiwan TWSE monthly revenue (TSMC/Foxconn/AI supply chain) in English JSON.', (a) => engineTaiwanRevenue(a), { symbols: { type: 'string', description: 'Comma-separated TWSE stock codes (e.g. 2330,2317).' }, limit: { type: 'integer', description: 'Maximum company rows to return (1-100).' } }, true],
+  ['tariff_hts_lookup', 'Search the dated USITC schedule and UK HMRC codes. Check edition and Chapter 99 references. Suggestions require classification review.', (a, opts) => engineTariffLookup(a, opts.tariffs, opts.assets), { keyword: { type: 'string', description: 'Product keyword or 4-to-10-digit HTS/commodity code.' }, country: { type: 'string', enum: ['US', 'UK'], description: 'Destination tariff schedule (US or UK).' }, limit: { type: 'integer', description: 'Maximum tariff rows to return (1-50).' } }, true],
+  ['eu_ted_tenders', 'Search official EU TED v3 public procurement tenders across 27 countries.', (a) => engineEuTedTenders(a), { countries: { type: 'string', description: 'Comma-separated ISO-3 EU country codes (e.g. DEU,FRA).' }, keyword: { type: 'string', description: 'Optional tender title or CPV search keyword.' }, daysBack: { type: 'integer', description: 'Lookback window in days (1-90).' }, limit: { type: 'integer', description: 'Maximum tender notices to return (1-50).' } }, true],
+  ['eu_latam_kyb_registry', 'Use query for registry lookup or vatNumber and vatCountry for EU VIES. VAT validation does not match the company name.', registryRows, { country: { type: 'string', description: 'Registry country code (FR, PL, CZ, NO, BR, GLOBAL).' }, query: { type: 'string', description: 'Company name, SIREN, NIP, ICO, CNPJ, or LEI.' }, vatCountry: { type: 'string', description: 'Two-letter EU country code for VIES VAT lookup.' }, vatNumber: { type: 'string', description: 'EU VAT registration number to validate via VIES.' }, limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum registry rows to return (1-20).' } }, true],
+  ['france_bodacc_events', 'Fetch real-time French BODACC insolvency, M&A and liquidation notices.', (a) => engineFranceBodacc(a), { query: { type: 'string', description: 'Company name or SIREN filter.' }, family: { type: 'string', description: 'Optional BODACC notice family (e.g. collective, vente).' }, limit: { type: 'integer', description: 'Maximum notices to return (1-50).' } }, true],
+  ['spain_boe_gazette', 'Fetch Spain Official State Gazette (BOE) daily laws, grants and tenders.', (a) => engineSpainBoe(a), { dateYmd: { type: 'string', description: 'Publication date in YYYYMMDD format (defaults to latest).' }, keyword: { type: 'string', description: 'Optional keyword filter over BOE titles.' }, limit: { type: 'integer', description: 'Maximum gazette entries to return (1-50).' } }, true],
+  ['china_modelscope_radar', 'Track newly updated open-weights AI models on China Alibaba ModelScope.', (a) => engineChinaModelScope(a), { query: { type: 'string', description: 'Optional model or organization search term.' }, limit: { type: 'integer', description: 'Maximum model records to return (1-40).' } }, true],
+  ['eu_ctis_clinical_trials', 'Search official EU CTIS public clinical trials.', (a) => engineEuCtisTrials(a), { keyword: { type: 'string', description: 'Condition, sponsor, or trial keyword.' }, limit: { type: 'integer', description: 'Maximum clinical trials to return (1-30).' } }, true],
+  ['global_product_recalls', 'Search global product safety recalls across FR RappelConso (GTIN), US CPSC & EU RASFF.', (a, opts) => engineGlobalProductRecalls({ ...a, shared: Boolean(opts?.anonymous && opts?.cacheSeconds > 0), ctx: opts?.ctx || null }), { query: { type: 'string', description: 'Product or brand keyword.' }, gtin: { type: 'string', description: 'Exact 8, 12, 13, or 14-digit GTIN/EAN barcode (FR RappelConso).' }, source: { type: 'string', enum: ['ALL', 'FR', 'US', 'EU'], description: 'Recall feed scope (ALL, FR, US, or EU).' }, limit: { type: 'integer', description: 'Maximum recall rows to return (1-50).' } }, true],
   ['eu_site_compliance', 'Review EU accessibility and privacy signals, DMARC, SPF and llms.txt. Omit url only for the Apify example, identified by example_url. Unavailable signals are null. Check partial before using the score.', euSiteAudit, SITE_AUDIT_INPUT, true],
-  ['validate_einvoice_xml', 'Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export a review CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string' } }, false],
-  ['repair_eudr_geojson', 'Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons.', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object' }, input: { type: 'string' } }, false],
-  ['generate_bfsg_statement', 'Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES).', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)], { url: { type: 'string' }, company: { type: 'string' }, email: { type: 'string' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'] } }, true],
-  ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs, opts.assets), { hts: { type: 'string' }, keyword: { type: 'string' }, ...DUTY_NUMBERS, origin: { type: 'string' }, dest: { type: 'string', enum: ['US', 'UK'] } }, true],
-  ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform === 'manual' ? 'woocommerce' : a.platform })], { url: { type: 'string' }, name: { type: 'string' }, platform: { type: 'string', enum: ['woocommerce', 'manual', 'custom', 'nextjs', 'magento'] } }, false],
+  ['validate_einvoice_xml', 'Validate XRechnung 3.0.2 / ZUGFeRD / Factur-X EN 16931 XML and export a review CSV + EPC GiroCode.', async (a) => [validateEinvoiceXml(a.xml || '')], { xml: { type: 'string', description: 'Raw UBL 2.1 or CII EN 16931 e-invoice XML document.' } }, false],
+  ['repair_eudr_geojson', 'Convert & auto-repair EU EUDR TRACES-NT CSV, Google Earth KML, or GeoJSON polygons.', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)], { geojson: { type: 'object', description: 'GeoJSON Feature, FeatureCollection, or Geometry object.' }, input: { type: 'string', description: 'Raw CSV, KML, or GeoJSON text payload.' } }, false],
+  ['generate_bfsg_statement', 'Scan a live URL and generate a localized EU EAA / German BFSG Accessibility Statement (DE/EN/FR/ES).', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)], { url: { type: 'string', description: 'Public website URL to scan.' }, company: { type: 'string', description: 'Legal company name for the statement.' }, email: { type: 'string', description: 'Accessibility feedback contact email.' }, lang: { type: 'string', enum: ['en', 'de', 'fr', 'es'], description: 'Statement language (en, de, fr, es).' } }, true],
+  ['calculate_import_duty', 'Estimate US Column 1 base duty on a ten-digit code and positive valueUsd. UK estimates require a manual baseRatePct. Check origin and warnings. Fees and other duties are excluded.', (a, opts) => dutyRows(a, opts.tariffs, opts.assets), { hts: { type: 'string', description: '10-digit US HTS or UK commodity code.' }, keyword: { type: 'string', description: 'Product keyword when code is unknown.' }, ...DUTY_NUMBERS, origin: { type: 'string', description: 'ISO alpha-2 country of origin (defaults to CN).' }, dest: { type: 'string', enum: ['US', 'UK'], description: 'Import destination country (US or UK).' } }, true],
+  ['generate_woocommerce_ucp_pack', 'Preview plugin_manifest for the WooCommerce filtered catalog. The separate manual ucp_manifest points to the existing Store API, which can include protected product names. No checkout or payments.', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform === 'manual' ? 'woocommerce' : a.platform })], { url: { type: 'string', description: 'Public storefront base URL.' }, name: { type: 'string', description: 'Storefront display name.' }, platform: { type: 'string', enum: ['woocommerce', 'manual', 'custom', 'nextjs', 'magento'], description: 'Ecommerce platform profile.' } }, false],
   ['generate_eu_gpsr_safety_block', 'Generate EU GPSR (Reg. 2023/988) Manufacturer & EU Responsible Person safety blocks (HTML, Liquid, Markdown).', async (a) => [buildEuGpsrBlock(a)], documents.get('/v1/gpsr-generator'), false],
-  ['sanitize_shopify_hts_csv', 'Audit & sanitize Shopify products_export.csv for stripped leading zeros and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string' } }, false],
-  ['check_eudr_forest_risk', 'Pre-screen farm CSV/KML/GeoJSON plots against live Copernicus Sentinel-2 (2020 vs 2026) & EU 2025/1093 tier.', async (a) => [await screenEudrDeforestationRisk(a.input || a.geojson || a, a.commodity || 'coffee', a.operator || 'EU Operator GmbH')], { input: { type: 'string' }, commodity: { type: 'string' }, operator: { type: 'string' } }, true],
+  ['sanitize_shopify_hts_csv', 'Audit & sanitize Shopify products_export.csv for stripped leading zeros and 6-digit HTS truncations.', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')], { csv: { type: 'string', description: 'Raw Shopify products_export.csv contents.' } }, false],
+  ['check_eudr_forest_risk', 'Pre-screen farm CSV/KML/GeoJSON plots against live Copernicus Sentinel-2 (2020 vs 2026) & EU 2025/1093 tier.', async (a) => [await screenEudrDeforestationRisk(a.input || a.geojson || a, a.commodity || 'coffee', a.operator || 'EU Operator GmbH')], { input: { type: 'string', description: 'Farm plot coordinates as GeoJSON, KML, or CSV text.' }, commodity: { type: 'string', description: 'EUDR commodity (e.g. coffee, cocoa, soy, cattle, palm, wood, rubber).' }, operator: { type: 'string', description: 'EU operator legal entity name.' } }, true],
   ['validate_cbam_xml', 'Check EU CBAM Annex I CN-code scope, compute embedded emissions (tCO2e) & build CBAM Quarterly XML.', async (a) => [buildEuCbamReport(a)], documents.get('/v1/cbam-validate'), false],
   ['generate_eu_dpp', 'Validate GS1 GTIN Mod-10, build GS1 Digital Link URI & generate EU ESPR Digital Product Passport JSON-LD.', async (a) => [buildEuDppPassport(a)], documents.get('/v1/dpp-generate'), false],
   ['generate_einvoice_xml', 'Generate and check a draft UBL 2.1 XRechnung 3.0.2 or CII Factur-X 1.0 XML with § 19 UStG / FR Art. 293 B.', async (a) => [generateEn16931Invoice(a)], documents.get('/v1/einvoice-generate'), false],
-  ['get_ai_attribution_kit', 'Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string' } }, false],
+  ['get_ai_attribution_kit', 'Generate GA4 AI-Shopping custom channel regex, Cloudflare Worker AI-bot logger & Nginx AI-crawler filter.', async (a) => [buildAiAttributionKit(a.domain || 'yourstore.com')], { domain: { type: 'string', description: 'Public storefront domain for attribution snippets.' } }, false],
   ['generate_cpsc_cpc', "Prepare a draft US CPSC Children's Product Certificate (16 CFR 1110) & CPSIA Sec. 103 tracking label.", async (a) => [buildCpscCpc(a)], documents.get('/v1/cpsc-cpc'), false],
-  ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer' }, paperCardboardGrams: { type: 'number' }, plasticGrams: { type: 'number' }, glassGrams: { type: 'number' }, aluminumGrams: { type: 'number' }, woodGrams: { type: 'number' }, shipsToGermany: { type: 'boolean' }, shipsToFrance: { type: 'boolean' } }, false],
-  ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 purchase clusters including private transactions, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox)' }, limit: { type: 'integer', minimum: 1, maximum: 8 }, transaction_type: { type: 'string' }, form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'] } }, true],
-  ['prediction_market_edge', 'Polymarket CLOB Slippage & Kalshi Edge (FREE sandbox for bitcoin/eth/fed/ai; any market $0.015 x402 Base/Solana or Pro): 5-size VWAP curve ($100-$10k), orderbook imbalance, dynamic taker fee & Kalshi match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market keyword (bitcoin/eth/fed/ai free in sandbox)' }, slug: { type: 'string' }, market_id: { type: 'string' } }, true],
-  ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'] } }, true],
-  ['company_compliance_dd', 'Pan-EU / LATAM / Global KYB + Site Regulatory Dossier (FREE sandbox for mistral/sap/spotify; any company $0.05 x402 Base/Solana or Pro): FR INSEE/BODACC insolvency, GLEIF LEI, VIES VAT, BFSG/DSGVO & UCP.', async (a) => [await engineCompanyComplianceDd({ renderOwnHomepage, q: a.q || a.query || a.company || '', country: a.country || '', url: a.url || a.domain || '', vatCountry: a.vat_country || a.vatCountry || '', vatNumber: a.vat_number || a.vatNumber || a.vat || '' })], { q: { type: 'string', description: 'Company name, SIREN, or LEI (mistral/sap/spotify free in sandbox)' }, country: { type: 'string', description: 'Name/ID search in FR, PL, CZ, NO, BR or GLOBAL. Use vat_country for VAT lookup.' }, url: { type: 'string' }, vat_country: { type: 'string' }, vat_number: { type: 'string' } }, true],
-  ['safe_web_extract', 'Injection-screened URL to Clean Markdown (FREE sandbox up to 12000 characters for eurocompliancestudio.com/example.com; any URL $0.015 x402 Base/Solana or Pro): SSRF-hardened Markdown, headings, OpenGraph, JSON-LD, tokens & injection scan.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract' }, max_chars: { type: 'integer', minimum:500, maximum:50000, default:12000 } }, true],
+  ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer', description: 'Annual parcel shipments into the EU.' }, paperCardboardGrams: { type: 'number', description: 'Paper/cardboard weight per order in grams.' }, plasticGrams: { type: 'number', description: 'Plastic packaging weight per order in grams.' }, glassGrams: { type: 'number', description: 'Glass packaging weight per order in grams.' }, aluminumGrams: { type: 'number', description: 'Aluminum packaging weight per order in grams.' }, woodGrams: { type: 'number', description: 'Wood packaging weight per order in grams.' }, shipsToGermany: { type: 'boolean', description: 'Whether shipments enter Germany (VerpackG LUCID).' }, shipsToFrance: { type: 'boolean', description: 'Whether shipments enter France (AGEC/CITEO).' } }, false],
+  ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 purchase clusters including private transactions, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox).' }, limit: { type: 'integer', minimum: 1, maximum: 8, description: 'Number of recent ownership filings to inspect (1-8).' }, transaction_type: { type: 'string', description: 'Optional SEC transaction code filter (e.g. P, S, F).' }, form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC ownership form filter.' } }, true],
+  ['prediction_market_edge', 'Polymarket CLOB Slippage & Kalshi Edge (FREE sandbox for bitcoin/eth/fed/ai; any market $0.015 x402 Base/Solana or Pro): 5-size VWAP curve ($100-$10k), orderbook imbalance, dynamic taker fee & Kalshi match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market keyword (bitcoin/eth/fed/ai free in sandbox).' }, slug: { type: 'string', description: 'Exact Polymarket market slug.' }, market_id: { type: 'string', description: 'Exact Polymarket condition or market ID.' } }, true],
+  ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address.' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'], description: 'Blockchain network for the token contract.' } }, true],
+  ['company_compliance_dd', 'Pan-EU / LATAM / Global KYB + Site Regulatory Dossier (FREE sandbox for mistral/sap/spotify; any company $0.05 x402 Base/Solana or Pro): FR INSEE/BODACC insolvency, GLEIF LEI, VIES VAT, BFSG/DSGVO & UCP.', async (a) => [await engineCompanyComplianceDd({ renderOwnHomepage, q: a.q || a.query || a.company || '', country: a.country || '', url: a.url || a.domain || '', vatCountry: a.vat_country || a.vatCountry || '', vatNumber: a.vat_number || a.vatNumber || a.vat || '' })], { q: { type: 'string', description: 'Company name, SIREN, or LEI (mistral/sap/spotify free in sandbox).' }, country: { type: 'string', description: 'Name/ID search in FR, PL, CZ, NO, BR or GLOBAL. Use vat_country for VAT lookup.' }, url: { type: 'string', description: 'Optional public website URL for BFSG/DSGVO and UCP audit.' }, vat_country: { type: 'string', description: 'Two-letter EU country prefix for VIES VAT validation.' }, vat_number: { type: 'string', description: 'EU VAT registration number to validate via VIES.' } }, true],
+  ['safe_web_extract', 'Injection-screened URL to Clean Markdown (FREE sandbox up to 12000 characters for eurocompliancestudio.com/example.com; any URL $0.015 x402 Base/Solana or Pro): SSRF-hardened Markdown, headings, OpenGraph, JSON-LD, tokens & injection scan.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract.' }, max_chars: { type: 'integer', minimum:500, maximum:50000, default:12000, description: 'Maximum extracted Markdown characters (500-50000).' } }, true],
 ];
 
 const PAID_MCP_TOOLS = new Map([
@@ -122,14 +125,28 @@ const PAID_MCP_TOOLS = new Map([
 
 const MCP_TOOL_MAP = new Map(MCP_TOOL_DEFS.map((d) => [d[0], d]));
 const MCP_TOOLS_LIST_JSON = JSON.stringify(MCP_TOOL_DEFS.map(([name, description, , properties, openWorld]) => ({
-  name, description, inputSchema: properties?.type === 'object' ? properties : {
-    type:'object', properties:properties || {}, ...(name === 'calculate_import_duty' ? {required:['valueUsd'],additionalProperties:false} : {}),
+  name, description, inputSchema: properties?.type === 'object' ? { additionalProperties: false, ...properties } : {
+    type:'object', additionalProperties:false, properties:properties || {},
+    ...(name === 'calculate_import_duty' ? {required:['valueUsd']} : {}),
     ...(name === 'token_safety_verdict' ? {required:['address']} : {}),
     ...(name === 'safe_web_extract' ? {required:['url']} : {}),
   },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: openWorld },
 })));
 const MCP_DISCOVERY_TOOLS = MCP_TOOL_DEFS.map(([name, description]) => ({ name, description }));
+const MCP_DIRECTORY_TOOLS = MCP_TOOL_DEFS.map(([name, description, , properties]) => {
+  const paidMeta = PAID_MCP_TOOLS.get(name);
+  const spec = paidMeta ? X402_ROUTE_MAP.get(paidMeta.path) : null;
+  const propsObj = properties?.type === 'object' ? (properties.properties || {}) : (properties || {});
+  return {
+    name,
+    description,
+    params: Object.keys(propsObj),
+    tier: paidMeta ? 'x402' : 'free',
+    priceUsd: spec?.priceUsd ?? 0,
+    demoExamples: paidMeta?.demoExamples || '',
+  };
+});
 
 const dutyFields = new Map([
   ['hts','hts'],['keyword','keyword'],['q','keyword'],['origin','origin'],['dest','dest'],
@@ -202,7 +219,7 @@ const GET_API_MAP = new Map([
   ['/v1/spain-boe-gazette', (sp) => ['spain-boe-regulatory-gazette', engineSpainBoe({ dateYmd: sp.get('date') || '', keyword: sp.get('keyword') || sp.get('q') || '', limit: clampInt(sp.get('limit'), 25, 1, 50) })]],
   ['/v1/china-modelscope-radar', (sp) => ['china-modelscope-ai-radar', engineChinaModelScope({ query: sp.get('q') || '', sortBy: sp.get('sort') || 'GmtModified', limit: clampInt(sp.get('limit'), 15, 1, 40) })]],
   ['/v1/eu-ctis-trials', (sp) => ['eu-ctis-clinical-trials', engineEuCtisTrials({ keyword: sp.get('keyword') || sp.get('q') || 'oncology', limit: clampInt(sp.get('limit'), 15, 1, 30) })]],
-  ['/v1/global-recalls', (sp) => ['global-gtin-product-recalls', engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
+  ['/v1/global-recalls', (sp, opts) => ['global-gtin-product-recalls', engineGlobalProductRecalls({ query: sp.get('q') || '', gtin: sp.get('gtin') || '', source: sp.get('source') || 'ALL', limit: clampInt(sp.get('limit'), 15, 1, 50), shared: Boolean(opts?.anonymous && opts?.cacheSeconds > 0), ctx: opts?.ctx || null })]],
   ['/v1/eu-site-compliance', (sp) => ['eu-site-compliance-auditor', euSiteAudit(sp)]],
   ['/v1/ucp-audit', (sp) => ['google-ucp-agentic-commerce-auditor', siteAudit(sp)]],
   ['/v1/ucp-leaderboard', (_,opts) => ['google-ucp-2026-global-benchmark', Promise.resolve([opts.benchmark])]],
@@ -368,7 +385,7 @@ async function handleMcp(request, env, origin, ctx) {
   if (method === 'ping') return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: {} });
   if (method === 'initialize') {
     const reqVer = String(params?.protocolVersion || '');
-    const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-03-26';
+    const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-11-25';
     return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { protocolVersion, serverInfo: { name: 'ultrathink-labs-edge-mcp', version: release.version }, instructions: MCP_INSTRUCTIONS, capabilities: { tools: {}, resources: {} } } });
   }
   if (method==='resources/list' || method==='resources/templates/list' || method==='resources/read') {
@@ -485,9 +502,13 @@ async function handleMcp(request, env, origin, ctx) {
 }
 
 const documentResponse = data => jsonResponse(data, 200, { 'cache-control': 'private, no-store' });
-async function handleComplianceBatch(request, env) {
+async function handleComplianceBatch(request, env, origin = SITE_ORIGIN) {
   if (!hasProEntitlement(request, env)) {
-    return jsonResponse({ error: 'Pro API Key or RapidAPI subscription required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).', checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL }, 402);
+    return jsonResponse({ error: 'Pro API Key or RapidAPI subscription required for multi-file batch processing (up to 25 invoices or GeoJSON plots per call).', checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL }, 402, {
+      'cache-control': 'no-store',
+      'x-robots-tag': 'noindex, nofollow',
+      link: `<${origin}/.well-known/x402>; rel="service-desc", <${origin}/benchmarks>; rel="alternate"`,
+    });
   }
   const { body, err } = await readJsonObject(request);
   if (err) return err;
@@ -553,7 +574,7 @@ function renderOwnHomepage(value) {
 }
 
 const AI_CRAWLERS = ['OAI-SearchBot', 'GPTBot', 'ChatGPT-User', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'Google-Extended', 'Applebot-Extended'];
-const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\n\n${AI_CRAWLERS.map((a) => `User-agent: ${a}\nAllow: /\nDisallow: /mcp\nDisallow: /v1/`).join('\n\n')}\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
+const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\nDisallow: /audit/\nDisallow: /compare?\n\n${AI_CRAWLERS.map((a) => `User-agent: ${a}\nAllow: /\nDisallow: /mcp\nDisallow: /v1/\nDisallow: /audit/\nDisallow: /compare?`).join('\n\n')}\n\nSitemap: ${o}/sitemap.xml\nLLMS-Txt: ${o}/llms.txt\n`;
 const CC_HTML = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
 function catalogKey(origin,env,route) {
   const custom=Boolean(env?.X402_FACILITATOR_URL?.trim());
@@ -562,7 +583,11 @@ function catalogKey(origin,env,route) {
 }
 let wooArchive;
 const CC_ASSET = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
-const SITEMAP_EXTRA = [...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']);
+const SITEMAP_EXTRA = [
+  ...[...GAP_TOOLS.keys()].map((p) => [p, '0.9', 'weekly']),
+  ['/.well-known/mcp/server-card.json', '0.75', 'weekly'],
+  ['/.well-known/ucp', '0.75', 'weekly'],
+];
 
 export default {
   async fetch(request, env, ctx) {
@@ -598,16 +623,17 @@ export default {
         const execute = route ? async args => (await route.entry[2](args))[0] :
           args => engineEquityDd({ticker:args.ticker,limit:args.limit,transactionType:args.transaction_type,
             formType:args.form_type,engineName:'x402-insider-trades'});
-        return handleX402Request(request,env,url.origin,x402Spec,execute,{cacheTtlSec:route ? PAID_TTL[route.demoKind] : 180,ctx});
+        return await handleX402Request(request,env,url.origin,x402Spec,execute,{cacheTtlSec:route ? PAID_TTL[route.demoKind] : 180,ctx});
       }
       if (path.startsWith('/v1/demo/')) {
         if (request.method !== 'GET') return methodNotAllowed('GET');
         const dCfg = DEMOS.get(path);
-        if (!dCfg) return jsonResponse({error:'Unknown demo endpoint.',available_demos:[...DEMOS.keys()]},404);
+        if (!dCfg) return jsonResponse({error:'Unknown demo endpoint.',available_demos:[...DEMOS.keys()]},404,{'cache-control':'no-store','x-robots-tag':'noindex, nofollow'});
         const paidSpec = X402_ROUTE_MAP.get(dCfg.path);
         const {args,error} = decisionInput(paidSpec,url.searchParams,'demo');
         if (error) return jsonResponse({error,charged:false,settled:false},400,{'cache-control':'no-store'});
-        if (!isFreeDemoAllowed(dCfg.demoKind,args)) {
+        const isPro = hasProEntitlement(request, env);
+        if (!isPro && !isFreeDemoAllowed(dCfg.demoKind,args)) {
           return jsonResponse({
             provider: 'ultrathink-labs',
             tier: 'free_sandbox_limit',
@@ -617,40 +643,52 @@ export default {
             x402_catalog: `${url.origin}/.well-known/x402`,
             price_usdc: paidSpec?.priceUsd,
             checkout_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL,
-          }, 402, { 'cache-control': 'no-store' });
+          }, 402, {
+            'cache-control': 'no-store',
+            'x-robots-tag': 'noindex, nofollow',
+            link: `<${url.origin}/.well-known/x402>; rel="service-desc", <${url.origin}/benchmarks>; rel="alternate"`,
+          });
         }
         try {
-          const cached = await publicToolSample(dCfg.entry,args,dCfg.demoKind,ctx,requestOptions(request,env,ctx).anonymous);
+          const share = !isPro && requestOptions(request,env,ctx).anonymous;
+          const cached = await publicToolSample(dCfg.entry,args,dCfg.demoKind,ctx,share);
           const stamped = await stampReceipt({
             ...cached.data,
-            ...(dCfg.demoKind === 'equity' ? {engine:'demo-equity-dd'} : {}),
-            tier: 'free_sandbox_demo',
+            ...(dCfg.demoKind === 'equity' ? {engine: isPro ? 'x402-equity-dd' : 'demo-equity-dd'} : {}),
+            tier: isPro ? 'pro' : 'free_sandbox_demo',
             cache_status: cached.cacheStatus,
             latency_ms: cached.computeMs,
-            upgrade_x402_endpoint: `${url.origin}${dCfg.path}`,
-            upgrade_hint: `Free sandbox covers ${dCfg.demoExamples}. Call ${url.origin}${dCfg.path} for any custom query with Base or Solana USDC x402 v2.`,
+            ...(isPro ? {} : {
+              upgrade_x402_endpoint: `${url.origin}${dCfg.path}`,
+              upgrade_hint: `Free sandbox covers ${dCfg.demoExamples}. Call ${url.origin}${dCfg.path} for any custom query with Base or Solana USDC x402 v2.`,
+            }),
           });
           return jsonResponse(stamped, 200, {
-            'cache-control': cached.cacheStatus!=='BYPASS' && isCacheablePayload(cached.data) ? 'public, max-age=0, must-revalidate' : 'no-store',
+            'cache-control': isPro ? 'private, no-store' : (cached.cacheStatus!=='BYPASS' && isCacheablePayload(cached.data) ? 'public, max-age=0, must-revalidate' : 'no-store'),
             'server-timing': `engine;dur=${cached.computeMs}, cache;desc="${cached.cacheStatus}"`,
             'x-ultrathink-cache': cached.cacheStatus,
             'x-ultrathink-version': release.version,
             'x-feedback-code': `ut-${stamped.receipt_sha256.slice(0, 12)}`,
           });
         } catch (err) {
+          const status = err?.statusCode === 400 ? 400 : 503;
+          const details = providerDetails(err);
+          if (status >= 500) {
+            logGatewayError({ path, status, code: details?.code || 'DEMO_UNAVAILABLE', source: details?.source || dCfg.demoKind, upstream_status: details?.upstream_status ?? null, error: err?.message });
+          }
           return jsonResponse({ provider:'ultrathink-labs', error:err?.message || 'Demo upstream temporarily unavailable.',
-            ...providerDetails(err) },err?.statusCode===400 ? 400 : 503,unavailableHeaders(err));
+            ...details }, status, unavailableHeaders(err));
         }
       }
       if (path === '/mcp' || path.startsWith('/v1/')) {
         const authErr = checkAuth(request, env);
         if (authErr) return authErr;
-        if (path === '/mcp') return request.method === 'POST' ? handleMcp(request, env, url.origin, ctx) : methodNotAllowed('POST');
+        if (path === '/mcp') return request.method === 'POST' ? await handleMcp(request, env, url.origin, ctx) : methodNotAllowed('POST');
         if (path === '/v1/auth-check') {
           if (request.method !== 'GET') return methodNotAllowed('GET');
           return jsonResponse({ valid: hasProEntitlement(request, env), pricing_url: env?.STRIPE_CHECKOUT_URL || DEFAULT_PRO_CHECKOUT_URL }, 200, { 'cache-control': 'no-store' });
         }
-        if (path === '/v1/compliance-batch') return request.method === 'POST' ? handleComplianceBatch(request, env) : methodNotAllowed('POST');
+        if (path === '/v1/compliance-batch') return request.method === 'POST' ? await handleComplianceBatch(request, env, url.origin) : methodNotAllowed('POST');
         if (path === '/v1/compliance-validate') {
           if (request.method !== 'POST') return methodNotAllowed('POST');
           const mode = (url.searchParams.get('mode') || 'einvoice').toLowerCase();
@@ -685,7 +723,7 @@ export default {
         }
         if (request.method !== 'GET') return methodNotAllowed('GET');
         const getHandler = GET_API_MAP.get(path);
-        if (!getHandler) return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404);
+        if (!getHandler) return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404, { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' });
         const ttl = clampInt(env?.CACHE_TTL_SEC, 180, 0, 3600);
         const opts = requestOptions(request,env,ctx);
         // Pin the immutable weekly file before consulting the response cache.
@@ -712,13 +750,31 @@ export default {
             }
             const details = providerDetails(err);
             if (!details) throw err;
+            logGatewayError({ path, status: 503, code: details.code, source: details.source || engine, upstream_status: details.upstream_status ?? null, error: err?.message });
             return {noCache:true,response:jsonResponse({provider:'ultrathink-labs',engine,
               error:err.message,...details},503,unavailableHeaders(err))};
           }
           if (path === '/v1/ucp-compare' && rows[0]?.status === 400) return { noCache: true, response: jsonResponse({ provider: 'ultrathink-labs', engine, blocked_ssrf: true, error: rows[0].error }, 400, {'cache-control':'no-store'}) };
           const failure=readFailure(rows);
-          if (failure) return {noCache:true,response:jsonResponse({provider:'ultrathink-labs',engine,example_url:rows.exampleUrl,...failure},
-            failure.code==='INVALID_INPUT'?400:503,{'cache-control':'no-store'})};
+          if (failure) {
+            const st = failure.code === 'INVALID_INPUT' ? 400 : 503;
+            if (st >= 500) logGatewayError({ path, status: st, code: failure.code, source: engine, upstream_status: failure.upstream_status ?? null, error: failure.error });
+            return {noCache:true,response:jsonResponse({provider:'ultrathink-labs',engine,example_url:rows.exampleUrl,...failure},
+              st,{'cache-control':'no-store'})};
+          }
+          if (rows.stale) {
+            const body = JSON.stringify({ provider: 'ultrathink-labs', engine,
+              ...coverageFields(rows), stale: true, fetched_at: rows.fetchedAt, count: rows.length, latency_ms: Date.now() - t0, data: rows });
+            return {
+              noCache: true,
+              preserveCacheControl: true,
+              response: jsonResponse(body, 200, {
+                'cache-control': 'public, max-age=30',
+                warning: '110 - "Response is Stale"',
+                'x-ultrathink-cache': 'STALE-IF-ERROR',
+              }),
+            };
+          }
           const hasSsrf = Array.isArray(rows) && rows.some((r) => r?.blocked_ssrf);
           const body = JSON.stringify({ provider: 'ultrathink-labs', engine,
             ...coverageFields(rows), count: rows.length, latency_ms: Date.now() - t0, data: rows });
@@ -736,7 +792,7 @@ export default {
         return new Response(body,{status:406,headers:{...BASE_HEADERS,'content-type':'text/plain; charset=utf-8',vary:'Accept','cache-control':'no-store'}});
       }
       if (path==='/ucp-leaderboard' || path==='/feed.xml' || path==='/og/ucp-leaderboard.svg' ||
-          path==='/og/vs.svg' || path.startsWith('/og/compare-')) await refreshBenchmark(ctx);
+          path==='/og/vs.svg' || path.startsWith('/og/compare-') || path.startsWith('/compare/')) await refreshBenchmark(ctx);
       const snapshot=UCP_BENCHMARK_META.measured_at_utc;
       const wantMd = format ? format==='md' : wantsMarkdownForAgents(request, url);
       if (path==='/actors.json' || path==='/actors') {
@@ -746,13 +802,22 @@ export default {
         if (wantMd) return cachedStatic(request,`actors-md:${origin}`,actorsMarkdown,'text/markdown',CC_HTML,headers);
         return cachedStatic(request,`actors-html:${origin}`,()=>renderActorsHtml(origin),'text/html',CC_HTML,headers);
       }
-      const isWebRoot = path === '/' && ((!url.hostname.startsWith('api.') && (wantMd || (request.headers.get('accept') || '').includes('text/html'))) || ((url.hostname === 'eurocompliancestudio.com' || url.hostname === 'www.eurocompliancestudio.com') && !(request.headers.get('accept') || '').startsWith('application/json')));
+      const rootFmt = path === '/' ? pageFormat(request, url, true) : null;
+      const isWebRoot = path === '/' && !url.hostname.startsWith('api.') && (
+        rootFmt === 'md' || (rootFmt === 'html' && (
+          url.hostname === 'eurocompliancestudio.com' ||
+          url.hostname === 'www.eurocompliancestudio.com' ||
+          /text\/html/i.test(request.headers.get('accept') || '') ||
+          url.searchParams.get('format') === 'html'
+        ))
+      );
 
       if (isWebRoot) {
-        if (wantMd) return cachedStatic(request, `home-md:${origin}`, () => renderPageMarkdown('/', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        if (rootFmt === 'md' || wantMd) return cachedStatic(request, `home-md:${origin}`, () => renderPageMarkdown('/', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `home:${origin}`, () => renderStudioHtml('en', origin, 1, '/'), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
-      if (path === '/' || path === '/health') return cachedStatic(request, `health:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { link: linkHdr });
+      if (path === '/') return cachedStatic(request, `health-root:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { vary: 'Accept', link: linkHdr });
+      if (path === '/health') return cachedStatic(request, `health:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { link: linkHdr });
       if (path === '/openapi.json') return cachedStatic(request, `oa:${origin}`, () => JSON.stringify(buildOpenApi(origin)), 'application/json', CC_HTML);
       if (path === '/ucp-leaderboard') {
         if (wantMd) return cachedStatic(request, `lb-md:${snapshot}:${origin}`, () => renderPageMarkdown('/ucp-leaderboard', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
@@ -762,14 +827,28 @@ export default {
         if (wantMd) return cachedStatic(request, `gap-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
         return cachedStatic(request, `gap:${origin}:${path}`, () => renderGapToolPage(origin, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
+      if (path === '/mcp-tools-directory') {
+        const mcpPageCfg = PSEO_PAGES['/mcp-tools-directory'];
+        if (wantMd) return cachedStatic(request, `mcpdir-md:${origin}`, () => renderPageMarkdown(path, origin, { mcpTools: MCP_DIRECTORY_TOOLS }), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `mcpdir:${origin}`, () => renderMcpDirectoryHtml(origin, MCP_DIRECTORY_TOOLS, mcpPageCfg, buildFaqJsonLdObj(mcpPageCfg.faqs)), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+      }
       const studioCfg = STUDIO_MAP.get(path);
       if (studioCfg) {
         if (wantMd) return cachedStatic(request, `st-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path, path === '/mcp-tools-directory' ? MCP_DISCOVERY_TOOLS : []), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
       }
-      if (path === '/integrations') return cachedStatic(request, `integrations:${origin}`, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
-      if (path === '/privacy') return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
-      if (path === '/terms') return cachedStatic(request, `term:${origin}`, () => renderTermsHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
+      if (path === '/integrations') {
+        if (wantMd) return cachedStatic(request, `integrations-md:${origin}`, () => renderPageMarkdown('/integrations', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `integrations:${origin}`, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/privacy') {
+        if (wantMd) return cachedStatic(request, `priv-md:${origin}`, () => renderPageMarkdown('/privacy', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+      }
+      if (path === '/terms') {
+        if (wantMd) return cachedStatic(request, `term-md:${origin}`, () => renderPageMarkdown('/terms', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return cachedStatic(request, `term:${origin}`, () => renderTermsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+      }
       if (path === '/llms.txt') return cachedStatic(request, `llms:${origin}`, () => renderLlmsTxt(origin), 'text/plain', CC_HTML);
       if (path === '/llms-full.txt') return cachedStatic(request, `llmsf:${origin}`, () => buildLlmsFullTxt(origin), 'text/plain', CC_HTML);
       if (path === '/agents.md' || path === '/AGENTS.md') return cachedStatic(request, `agents:${origin}`, () => buildLlmsFullTxt(origin), 'text/markdown', CC_HTML);
@@ -839,7 +918,18 @@ export default {
         return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB);
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
-          if (cmp.partial) return pendingReport(origin, [cmp.domain_a,cmp.domain_b], wantMd, slug);
+          if (cmp.partial) {
+            const snap = slug ? buildSnapshotComparison(domA, domB) : null;
+            if (snap) {
+              const snapHeaders = { 'cache-control': 'public, max-age=60', vary: 'Accept', link: linkHdr };
+              if (wantMd) {
+                const md = renderPageMarkdown(path, origin, { compare: snap });
+                return { noCache: true, preserveCacheControl: true, response: textResponse(md, 'text/markdown', 200, { ...snapHeaders, 'x-markdown-tokens': String(Math.max(1, Math.ceil(md.length / 4))), 'content-signal': 'ai-train=yes, search=yes, ai-input=yes' }) };
+              }
+              return { noCache: true, preserveCacheControl: true, response: textResponse(renderCompareHtml(origin, snap, slug), 'text/html', 200, snapHeaders) };
+            }
+            return pendingReport(origin, [cmp.domain_a, cmp.domain_b], wantMd, slug);
+          }
           if (wantMd) {
             const md = renderPageMarkdown(path, origin, { compare: cmp });
             return { status: 200, body: md, headers: { 'content-type': 'text/markdown; charset=utf-8', vary: 'Accept', link: linkHdr, 'x-markdown-tokens': String(Math.max(1, Math.ceil(md.length / 4))), 'content-signal': 'ai-train=yes, search=yes, ai-input=yes' } };
@@ -900,9 +990,39 @@ export default {
           return { status: 200, body: renderPublicAuditReportHtml(origin, rawDomain, ucpRes, euRes), headers: { 'content-type': 'text/html; charset=utf-8', vary: 'Accept', link: linkHdr } };
         }, ctx, !requestOptions(request,env,ctx).anonymous, true);
       }
-      return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404);
-    } catch {
-      return jsonResponse({ error: 'Internal Gateway Error' }, 500);
+      const acceptHdr = request.headers.get('accept') || '';
+      const prefersHtml404 = /text\/html/i.test(acceptHdr) && pageFormat(request, url, true) === 'html';
+      if (prefersHtml404) {
+        const html404 = renderPage({
+          origin, canonical: `${origin}/`, robots: 'noindex, nofollow',
+          title: '404 — Page Not Found | EuroCompliance Studio',
+          desc: 'The requested page could not be found on EuroCompliance Studio.',
+          bodyHtml: `<section class="spec-hd"><div class="kicker"><span>HTTP 404</span></div><h1>Page not found</h1><p class="sub">This URL does not match a EuroCompliance Studio tool, benchmark, or discovery endpoint.</p></section>
+<div class="card"><div class="row"><a class="btn pri" href="/">Open Studio Home</a><a class="btn" href="/benchmarks">SEC Trial &amp; Benchmarks</a><a class="btn" href="/mcp-tools-directory">41 MCP Tools</a><a class="btn" href="/actors">Apify Actors</a><a class="btn" href="/ucp-leaderboard">Top-100 UCP Leaderboard</a><button type="button" onclick="document.getElementById('cmdBtn')?.click()">Search Tools (⌘K)</button></div></div>`,
+        });
+        return new Response(request.method === 'HEAD' ? null : html404, {
+          status: 404,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            ...BASE_HEADERS,
+            'x-frame-options': 'DENY',
+            'cache-control': 'no-store',
+            'x-robots-tag': 'noindex, nofollow',
+            vary: 'Accept',
+            link: linkHdr,
+          },
+        });
+      }
+      return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404, {
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        vary: 'Accept',
+      });
+    } catch (err) {
+      let safePath = '/';
+      try { safePath = new URL(request.url).pathname; } catch { /* ignore */ }
+      logGatewayError({ path: safePath, status: 500, code: 'INTERNAL_ERROR', source: 'gateway', error: err?.message || String(err) });
+      return jsonResponse({ error: 'Internal Gateway Error' }, 500, { 'cache-control': 'no-store' });
     }
   },
 };

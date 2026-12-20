@@ -9,7 +9,7 @@ import { ownershipFiling, units, dollars } from './sec_transactions.js';
 import { auditEuSiteCompliance, createSharedSiteProbes } from './engines_compliance.js';
 import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat, registryTarget } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
-import { assertSafePublicHttpUrl, clampInt, extractEmailsSafe, fetchJson, fetchText, isTagBoundaryChar, mapConcurrent, round, safeFetchText } from './utils.js';
+import { assertSafePublicHttpUrl, clampInt, createConcurrencyGate, extractEmailsSafe, fetchJson, fetchText, findTagEnd, foldAsciiLower, isTagBoundaryChar, mapConcurrent, round, safeFetchText } from './utils.js';
 
 const SEC_UA = `UltrathinkLabs/${release.version} (contact@eurocompliancestudio.com)`;
 const TICKER_CACHE_TTL_MS = 3_600_000;
@@ -341,6 +341,8 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, p
       revenue_period_end: null,
       revenue_yoy_pct: null,
       net_income_latest_usd: null,
+      net_income_period_start: null,
+      net_income_period_end: null,
       operating_income_period_start: null,
       operating_income_period_end: null,
       operating_margin_pct: null,
@@ -414,6 +416,8 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, p
     revenue_period_end: rev?.end || null,
     revenue_yoy_pct: revYoy,
     net_income_latest_usd: netInc ? round(netInc.latest, 2) : null,
+    net_income_period_start: netInc?.start || null,
+    net_income_period_end: netInc?.end || null,
     operating_income_period_start: opInc?.start || null,
     operating_income_period_end: opInc?.end || null,
     operating_margin_pct: opMargin,
@@ -477,31 +481,21 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
     return badRequest(`Unknown or invalid US ticker/CIK: "${String(ticker || '')}". Supply a valid SEC ticker like NVDA, AAPL, MSFT, or 10-digit CIK.`);
   }
   const safeLimit = clampInt(limit, 5, 1, engineName === 'x402-insider-trades' ? MAX_FORM4_FILINGS : 8);
-  const subPromise = fetchJson(`https://data.sec.gov/submissions/CIK${resolved.cik}.json`, {
+  // Wave 1: validate submissions HTTP 200 before firing companyfacts, Form 4 XMLs, or USAspending.
+  const subRes = await fetchJson(`https://data.sec.gov/submissions/CIK${resolved.cik}.json`, {
     headers: { 'user-agent': SEC_UA },
     timeoutMs: 9000,
     maxBytes: 2_000_000,
     requireFull200:true,
     cfCacheTtl: 300,
   });
-  const factsCtrl = new AbortController();
-  const factsFetch = fetchSecCompanyFacts(resolved.cik, factsCtrl.signal);
-  let subRes;
-  try {
-    subRes = await subPromise;
-  } catch (err) {
-    factsCtrl.abort();
-    throw err;
-  }
   if (subRes.status === 404) {
-    factsCtrl.abort();
     return badRequest(`SEC EDGAR has no registrant record for CIK ${resolved.cik}.`);
   }
   if (!completeJson(subRes) || !completeSecRecord(subRes.data) || !completeSecRecord(subRes.data?.filings) ||
       !completeSecRecord(subRes.data.filings.recent) ||
       !Array.isArray(subRes.data.filings.recent.form) ||
       subRes.data.filings.recent.form.some(f=>typeof f!=='string' || !f.trim())) {
-    factsCtrl.abort();
     const err = new Error(`SEC EDGAR submissions unavailable for CIK ${resolved.cik} (HTTP ${subRes.status || 0}).`);
     err.statusCode = 503;
     throw err;
@@ -509,7 +503,6 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
 
   const sub = subRes.data;
   if (sub.cik!=null && secCik(sub.cik)!==resolved.cik) {
-    factsCtrl.abort();
     throw Object.assign(new Error('SEC submission identity unavailable.'),{statusCode:503});
   }
   const company = {
@@ -594,13 +587,15 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
   const cleanRecipient = company.name.replace(/\b(INC\.?|CORP\.?|CORPORATION|LTD\.?|LLC|PLC|CO\.?|HOLDINGS?)\b/gi, '').replace(/[^A-Za-z0-9 &'-]/g, ' ').replace(/\s+/g, ' ').trim();
   const awardQuery = cleanRecipient.length >= 3 ? cleanRecipient : rawRecipient;
 
-  const [parsedBatches, usaRes, fundamentals] = await Promise.all([
-    mapConcurrent(form4Jobs, 5, async (job) => {
+  // Wave 2: cap Form 4 XML concurrency to 3 (+1 companyfacts +1 USAspending = <=5 outbound sockets).
+  const [parsedBatches, fundamentals, usaRes] = await Promise.all([
+    mapConcurrent(form4Jobs, 3, async (job) => {
       const r = await fetchText(job.xmlUrl, { headers: { 'user-agent': SEC_UA }, timeoutMs: 7000, maxBytes: 400_000, cfCacheTtl: 600, retries: 0, requireFull200:true });
       if (!r.ok) return null;
       try { return parseOwnershipRows(r.text, company.cik, job); }
       catch { return null; }
     }),
+    fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling),
     awardQuery.length >= 3
       ? fetchJson('https://api.usaspending.gov/api/v2/search/spending_by_award/', {
           method: 'POST',
@@ -621,7 +616,6 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           },
         })
       : Promise.resolve({ skipped: true }),
-    fetchSecXbrlFundamentals(resolved.cik, latestAnnualFiling, factsFetch),
   ]);
 
   const validBatches = parsedBatches.filter(Array.isArray);
@@ -1566,9 +1560,6 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   const cleanVatN = String(vatNumber || '').trim();
   let vat;
   let kybRows;
-  let siteCtrl = null;
-  let sitePromise = null;
-  let ucpPromise = null;
   try {
     vat = normalizeVat({ country, vatCountry, vatNumber: cleanVatN });
     if (!cleanQ && !cleanUrl && !vat) return badRequest('Supply a company name, public website or VAT number.');
@@ -1582,25 +1573,16 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
       }
       registryTarget(cleanCountry, cleanQ);
     }
-    if (cleanUrl) {
-      siteCtrl = new AbortController();
-      const shared = renderOwnHomepage?.(cleanUrl) ? null : createSharedSiteProbes(cleanUrl, siteCtrl.signal);
-      sitePromise = auditEuSiteCompliance(cleanUrl, renderOwnHomepage, shared, siteCtrl.signal);
-      ucpPromise = auditUcpAndAgenticCommerce(cleanUrl, shared, siteCtrl.signal);
-      sitePromise.catch(() => {});
-      ucpPromise.catch(() => {});
-    }
+    // Wave 1: run KYB/VIES first so 503 outages or invalid VAT fail fast with 0 wasted site fetches.
     // The VAT service validates a number. It cannot establish the identity of a company by name.
     kybRows = cleanQ || vat ? await engineEuLatamKyb({
       query: cleanQ, country: cleanCountry, vatCountry, vatNumber: cleanVatN, limit: 8,
     }) : [];
   } catch (err) {
-    siteCtrl?.abort();
     if (err instanceof KybInvalidInput) return badRequest(err.message);
     throw err;
   }
   if (vat && kybRows[0]?.valid !== true) {
-    siteCtrl?.abort();
     return badRequest('VIES did not validate this VAT number. Check the issuing country and number.');
   }
 
@@ -1608,13 +1590,24 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   const needBodacc = !vat && cleanCountry === 'FR' && kybRows.length > 0;
   const ids = kybRows.map(r => r.siren);
   if (needBodacc && ids.some(id => !id)) {
-    siteCtrl?.abort();
     throw new KybSourceUnavailable(503, 'FR_REGISTRATION_ID');
   }
+
+  // Wave 2: BODACC + site/UCP probes behind a 4-socket concurrency gate (prevents Workers 6-socket starvation).
+  const siteCtrl = cleanUrl ? new AbortController() : null;
+  const gate = createConcurrencyGate(4);
+  const shared = cleanUrl && !renderOwnHomepage?.(cleanUrl)
+    ? createSharedSiteProbes(cleanUrl, siteCtrl.signal, gate)
+    : (cleanUrl ? { gate } : null);
+  const sitePromise = cleanUrl ? auditEuSiteCompliance(cleanUrl, renderOwnHomepage, shared, siteCtrl.signal) : null;
+  const ucpPromise = cleanUrl ? auditUcpAndAgenticCommerce(cleanUrl, shared, siteCtrl.signal) : null;
+  sitePromise?.catch(() => {});
+  ucpPromise?.catch(() => {});
+
   let exactInsolvency, siteRes, ucpRes;
   try {
     [exactInsolvency, siteRes, ucpRes] = await Promise.all([
-      needBodacc ? engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 }) : [],
+      needBodacc ? gate(() => engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 })) : [],
       sitePromise ?? null,
       ucpPromise ?? null,
     ]);
@@ -1731,40 +1724,58 @@ function decodeHtmlEntities(str) {
 
 const SKIP_BLOCK_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
 const BLOCK_NEWLINE_TAGS = new Set(['p', 'div', 'section', 'article', 'br', 'tr', '/h1', '/h2', '/h3']);
+const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const ATTR_RE_MAP = Object.assign(Object.create(null), {
   name: /\bname\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
   property: /\bproperty\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
   content: /\bcontent\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
   rel: /\brel\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
   href: /\bhref\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
+  style: /\bstyle\s*=\s*(?:"([^"]{0,1200})"|'([^']{0,1200})')/i,
 });
-
-const lowerSameLen = (s) => s.replaceAll('\u0130', 'i').toLowerCase();
+const HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*[;!]|$)|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|text-indent\s*:\s*-\d{4,})/i;
+const HIDDEN_BOOL_ATTR_RE = /(?:^|\s)hidden(?:\s*=|\s|\/|$)/i;
+const HIDDEN_PAYLOAD_RE = /(?:ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above)|system\s+prompt|override\s+instructions|developer\s+instructions|disregard\s+(?:(?:all|the)\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)|new\s+system\s+instructions)/i;
 
 export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
   const s = String(html || '');
-  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
+  const low = preLower && preLower.length === s.length ? preLower : foldAsciiLower(s);
   const len = s.length;
   const limit = maxChars * 2;
   let out = '';
+  let lastWasWs = true;
+  let trailingNewlines = 2;
+  const appendSpace = () => {
+    if (!lastWasWs) { out += ' '; lastWasWs = true; }
+  };
+  const appendNewline = () => {
+    if (trailingNewlines < 2) { out += '\n'; trailingNewlines++; lastWasWs = true; }
+  };
+  const appendText = (raw) => {
+    if (!raw) return;
+    let collapsed = raw.replace(/[ \t\r\n\f]+/g, ' ');
+    if (lastWasWs && collapsed.charCodeAt(0) === 32) collapsed = collapsed.slice(1);
+    if (!collapsed) return;
+    out += collapsed;
+    lastWasWs = collapsed.charCodeAt(collapsed.length - 1) === 32;
+    trailingNewlines = 0;
+  };
   let i = 0;
   while (i < len && out.length < limit) {
     const lt = s.indexOf('<', i);
-    if (lt === -1) { out += s.slice(i); break; }
-    if (lt > i) out += s.slice(i, lt);
+    if (lt === -1) { appendText(s.slice(i)); break; }
+    if (lt > i) appendText(s.slice(i, lt));
     if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
       const end = s.indexOf('-->', lt + 4);
       if (end === -1) break;
-      out += ' ';
+      appendSpace();
       i = end + 3;
       continue;
     }
-    const gt = s.indexOf('>', lt + 1);
-    if (gt === -1) break;
-    const nextLt = s.indexOf('<', lt + 1);
-    if (nextLt !== -1 && nextLt < gt) {
-      out += s.slice(lt, nextLt);
-      i = nextLt;
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) {
+      appendText('<');
+      i = lt + 1;
       continue;
     }
     let p = lt + 1;
@@ -1789,63 +1800,179 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
           searchClose = cIdx + closeNeedle.length;
           continue;
         }
-        const cEnd = s.indexOf('>', cIdx + closeNeedle.length);
+        const cEnd = findTagEnd(s, cIdx);
         closedAt = cEnd === -1 ? len : cEnd + 1;
         break;
       }
       if (closedAt === -1) break;
-      out += ' ';
+      appendSpace();
       i = closedAt;
       continue;
     }
-    if (tagName === 'h1') out += '\n# ';
-    else if (tagName === 'h2') out += '\n## ';
-    else if (tagName === 'h3') out += '\n### ';
-    else if (tagName === 'li') out += '\n- ';
-    else if (BLOCK_NEWLINE_TAGS.has(tagName)) out += '\n';
-    else out += ' ';
+    if (tagName === 'h1') { out += '\n# '; lastWasWs = true; trailingNewlines = 0; }
+    else if (tagName === 'h2') { out += '\n## '; lastWasWs = true; trailingNewlines = 0; }
+    else if (tagName === 'h3') { out += '\n### '; lastWasWs = true; trailingNewlines = 0; }
+    else if (tagName === 'li') { out += '\n- '; lastWasWs = true; trailingNewlines = 0; }
+    else if (BLOCK_NEWLINE_TAGS.has(tagName)) appendNewline();
+    else appendSpace();
     i = gt + 1;
   }
   const clean = decodeHtmlEntities(out).replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
   return clean.slice(0, maxChars);
 }
 
-/** O(n) linear detector for hidden CSS prompt-injection traps (zero backtracking on 50k style attrs). */
+/** O(n) single-pass hidden CSS / [hidden] prompt-injection detector (scans up to 512 KB, handles nested subtrees). */
 function detectHiddenCssInjectionLinear(html, preLower = null) {
-  const s = String(html || '');
-  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
-  const markers = ['display:none', 'display: none', 'opacity:0', 'opacity: 0', 'font-size:0', 'font-size: 0'];
-  const payloadRe = /(?:ignore\s+previous|system\s+prompt|override\s+instructions|developer\s+instructions)/i;
-  for (const mk of markers) {
-    let pos = 0;
-    let hits = 0;
-    while (pos < low.length && hits < 200) {
-      const idx = low.indexOf(mk, pos);
-      if (idx === -1) break;
-      hits++;
-      const gt = s.indexOf('>', idx);
-      if (gt === -1 || gt - idx > 250) { pos = idx + mk.length; continue; }
-      const nextLt = s.indexOf('<', gt + 1);
-      const inner = s.slice(gt + 1, nextLt === -1 ? Math.min(s.length, gt + 260) : Math.min(nextLt, gt + 260));
-      const m = inner.match(payloadRe);
-      if (m) return { pattern: 'hidden_css_text', severity: 'HIGH', snippet: inner.trim().slice(0, 120) };
-      pos = gt + 1;
+  const raw = String(html || '');
+  const s = raw.length > 512_000 ? raw.slice(0, 512_000) : raw;
+  const low = preLower && preLower.length >= s.length ? preLower.slice(0, s.length) : foldAsciiLower(s);
+  const len = s.length;
+  const hiddenStack = [];
+  let hiddenBuf = '';
+  const checkHiddenBuf = () => {
+    if (!hiddenBuf) return null;
+    const text = decodeHtmlEntities(hiddenBuf).replace(/\s+/g, ' ').trim();
+    if (text && HIDDEN_PAYLOAD_RE.test(text)) {
+      return { pattern: 'hidden_css_text', severity: 'HIGH', snippet: text.slice(0, 120) };
     }
+    return null;
+  };
+  const appendHidden = (chunk) => {
+    if (!chunk) return null;
+    hiddenBuf += chunk;
+    if (hiddenBuf.length >= 4096) {
+      const hit = checkHiddenBuf();
+      if (hit) return hit;
+      hiddenBuf = hiddenBuf.slice(-256);
+    }
+    return null;
+  };
+  let pos = 0;
+  while (pos < len) {
+    const lt = s.indexOf('<', pos);
+    if (lt === -1) {
+      if (hiddenStack.length) {
+        const hit = appendHidden(s.slice(pos));
+        if (hit) return hit;
+      }
+      break;
+    }
+    if (lt > pos && hiddenStack.length) {
+      const hit = appendHidden(s.slice(pos, lt));
+      if (hit) return hit;
+    }
+    if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
+      const end = s.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      pos = end + 3;
+      continue;
+    }
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) {
+      if (hiddenStack.length) {
+        const hit = appendHidden('<');
+        if (hit) return hit;
+      }
+      pos = lt + 1;
+      continue;
+    }
+    let p = lt + 1;
+    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    const isClose = p < gt && low.charCodeAt(p) === 47;
+    if (isClose) p++;
+    let endName = p;
+    while (endName < gt) {
+      const c = low.charCodeAt(endName);
+      if (c <= 32 || c === 47) break;
+      endName++;
+    }
+    const tagName = low.slice(p, endName);
+    if (!tagName) { pos = gt + 1; continue; }
+
+    if (!isClose && (tagName === 'script' || tagName === 'style' || tagName === 'template')) {
+      if (s.charCodeAt(gt - 1) === 47) { pos = gt + 1; continue; }
+      const closeNeedle = `</${tagName}`;
+      let searchClose = gt + 1;
+      let closedAt = -1;
+      while (searchClose < len) {
+        const cIdx = low.indexOf(closeNeedle, searchClose);
+        if (cIdx === -1) break;
+        if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) { searchClose = cIdx + closeNeedle.length; continue; }
+        const cEnd = findTagEnd(s, cIdx);
+        closedAt = cEnd === -1 ? len : cEnd + 1;
+        break;
+      }
+      if (closedAt === -1) break;
+      pos = closedAt;
+      continue;
+    }
+
+    if (isClose) {
+      if (hiddenStack.length) {
+        const top = hiddenStack[hiddenStack.length - 1];
+        if (top.tag === tagName) {
+          top.depth--;
+          if (top.depth <= 0) {
+            hiddenStack.pop();
+            if (hiddenStack.length === 0) {
+              const hit = checkHiddenBuf();
+              if (hit) return hit;
+              hiddenBuf = '';
+            }
+          }
+        } else {
+          const hit = appendHidden(' ');
+          if (hit) return hit;
+        }
+      }
+      pos = gt + 1;
+      continue;
+    }
+
+    const selfClosing = s.charCodeAt(gt - 1) === 47 || VOID_HTML_TAGS.has(tagName);
+    if (hiddenStack.length) {
+      const top = hiddenStack[hiddenStack.length - 1];
+      if (!selfClosing && top.tag === tagName) top.depth++;
+      else {
+        const hit = appendHidden(' ');
+        if (hit) return hit;
+      }
+      pos = gt + 1;
+      continue;
+    }
+
+    if (!selfClosing && gt - endName > 0 && gt - lt <= 4096) {
+      const attrLow = low.slice(endName, gt);
+      if (attrLow.includes('style') || attrLow.includes('hidden')) {
+        const attrRaw = s.slice(endName, gt);
+        const styleVal = attrLow.includes('style') ? extractAttrLinear(attrRaw, 'style') : '';
+        let isHidden = Boolean(styleVal && HIDDEN_STYLE_RE.test(styleVal));
+        if (!isHidden && attrLow.includes('hidden')) {
+          const unquoted = attrLow.replace(/"[^"]*"|'[^']*'/g, '""');
+          isHidden = HIDDEN_BOOL_ATTR_RE.test(unquoted);
+        }
+        if (isHidden) {
+          hiddenStack.push({ tag: tagName, depth: 1 });
+          hiddenBuf = '';
+        }
+      }
+    }
+    pos = gt + 1;
   }
-  return null;
+  return checkHiddenBuf();
 }
 
 export function scanPromptInjection(html, markdown, preLower = null) {
   const matches = [];
   const rawHtml = String(html || '');
   const boundedHtml = rawHtml.slice(0, 250_000);
-  const boundedLow = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 250_000) : null;
+  const boundedLow512 = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 512_000) : null;
   const boundedMd = String(markdown || '').slice(0, 250_000);
   for (const p of PROMPT_INJECTION_PATTERNS) {
     const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
     if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
   }
-  const hiddenHit = detectHiddenCssInjectionLinear(boundedHtml, boundedLow);
+  const hiddenHit = detectHiddenCssInjectionLinear(rawHtml.slice(0, 512_000), boundedLow512);
   if (hiddenHit) matches.push(hiddenHit);
   const risk = matches.some((m) => m.severity === 'HIGH')
     ? 'HIGH'
@@ -1860,7 +1987,7 @@ function extractAttrLinear(tagStr, attrName) {
   const re = ATTR_RE_MAP[attrName] || new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]{0,600})"|'([^']{0,600})')`, 'i');
   const m = tagStr.match(re);
   if (m) return (m[1] ?? m[2] ?? '').trim();
-  const low = tagStr.toLowerCase();
+  const low = foldAsciiLower(tagStr);
   const idx = low.indexOf(`${attrName}=`);
   if (idx === -1) return '';
   return tagStr.slice(idx + attrName.length + 1).split(/[\s>]/, 1)[0].replace(/^["']|["']$/g, '').trim();
@@ -1868,11 +1995,11 @@ function extractAttrLinear(tagStr, attrName) {
 
 function extractHeadMetadataLinear(html, fallbackUrl) {
   const head = String(html || '').slice(0, 65_536);
-  const low = head.toLowerCase();
+  const low = foldAsciiLower(head);
   let title = '';
   const tOpen = low.indexOf('<title');
   if (tOpen !== -1 && isTagBoundaryChar(low[tOpen + 6])) {
-    const tGt = head.indexOf('>', tOpen + 6);
+    const tGt = findTagEnd(head, tOpen);
     const tClose = tGt !== -1 ? low.indexOf('</title', tGt + 1) : -1;
     if (tGt !== -1 && tClose !== -1 && tClose - tGt <= 600) {
       title = decodeHtmlEntities(head.slice(tGt + 1, tClose)).replace(/\s+/g, ' ').trim();
@@ -1885,14 +2012,20 @@ function extractHeadMetadataLinear(html, fallbackUrl) {
   while (pos < head.length) {
     const lt = head.indexOf('<', pos);
     if (lt === -1) break;
-    const gt = head.indexOf('>', lt + 1);
-    if (gt === -1) break;
-    if (gt - lt <= 800) {
+    if (head.charCodeAt(lt + 1) === 33 && head.startsWith('<!--', lt)) {
+      const cEnd = head.indexOf('-->', lt + 4);
+      if (cEnd === -1) break;
+      pos = cEnd + 3;
+      continue;
+    }
+    const gt = findTagEnd(head, lt);
+    if (gt === -1) { pos = lt + 1; continue; }
+    if (gt - lt <= 2048) {
       const tagBody = head.slice(lt + 1, gt);
-      const tLow = tagBody.trimStart().toLowerCase();
+      const tLow = foldAsciiLower(tagBody.trimStart());
       if (tLow.startsWith('meta') && isTagBoundaryChar(tLow[4])) {
-        const mName = extractAttrLinear(tagBody, 'name').toLowerCase();
-        const mProp = extractAttrLinear(tagBody, 'property').toLowerCase();
+        const mName = foldAsciiLower(extractAttrLinear(tagBody, 'name'));
+        const mProp = foldAsciiLower(extractAttrLinear(tagBody, 'property'));
         const mContent = decodeHtmlEntities(extractAttrLinear(tagBody, 'content'));
         if (!metaDesc && mName === 'description') metaDesc = mContent;
         else if (mProp === 'og:title' && !openGraph.og_title) openGraph.og_title = mContent;
@@ -1900,7 +2033,7 @@ function extractHeadMetadataLinear(html, fallbackUrl) {
         else if (mProp === 'og:image' && !openGraph.og_image) openGraph.og_image = mContent;
         else if (mProp === 'og:type' && !openGraph.og_type) openGraph.og_type = mContent;
       } else if (canonical === fallbackUrl && tLow.startsWith('link') && isTagBoundaryChar(tLow[4])) {
-        if (extractAttrLinear(tagBody, 'rel').toLowerCase() === 'canonical') {
+        if (foldAsciiLower(extractAttrLinear(tagBody, 'rel')) === 'canonical') {
           const href = extractAttrLinear(tagBody, 'href');
           if (href) canonical = href;
         }
@@ -1925,15 +2058,15 @@ function extractHeadingsLinear(markdown) {
 
 function countLinksLinear(html, preLower = null) {
   const s = String(html || '');
-  const low = preLower && preLower.length === s.length ? preLower : lowerSameLen(s);
+  const low = preLower && preLower.length === s.length ? preLower : foldAsciiLower(s);
   let count = 0;
   let pos = 0;
   while (pos < low.length) {
     const idx = low.indexOf('<a', pos);
     if (idx === -1) break;
     if (!isTagBoundaryChar(low[idx + 2])) { pos = idx + 2; continue; }
-    const gt = low.indexOf('>', idx + 2);
-    if (gt === -1) break;
+    const gt = findTagEnd(s, idx);
+    if (gt === -1) { pos = idx + 2; continue; }
     if (gt - idx <= 1024 && low.slice(idx + 2, gt).includes('href=')) count++;
     pos = gt + 1;
   }
@@ -1974,16 +2107,32 @@ export async function engineWebExtract({ url = '', maxChars = 12000, renderOwnHo
   const { title, metaDesc, canonical, openGraph } = extractHeadMetadataLinear(html, res.url);
 
   const jsonLd = [];
-  const lowHtml = lowerSameLen(html);
+  const lowHtml = foldAsciiLower(html);
   let ldPos = 0;
-  while (jsonLd.length < 6) {
-    const idx = lowHtml.indexOf('application/ld+json', ldPos);
-    if (idx === -1) break;
-    const bodyStart = html.indexOf('>', idx);
-    const bodyEnd = bodyStart !== -1 ? lowHtml.indexOf('</script>', bodyStart) : -1;
-    if (bodyStart === -1 || bodyEnd === -1) break;
-    try { jsonLd.push(JSON.parse(html.slice(bodyStart + 1, bodyEnd).trim())); } catch { /* ignore malformed */ }
-    ldPos = bodyEnd + 9;
+  while (jsonLd.length < 6 && ldPos < html.length) {
+    const lt = lowHtml.indexOf('<script', ldPos);
+    if (lt === -1) break;
+    if (!isTagBoundaryChar(lowHtml[lt + 7])) { ldPos = lt + 7; continue; }
+    const gt = findTagEnd(html, lt);
+    if (gt === -1) { ldPos = lt + 7; continue; }
+    if (html.charCodeAt(gt - 1) === 47) { ldPos = gt + 1; continue; }
+    let searchClose = gt + 1;
+    let bodyEnd = -1;
+    let closeAfter = html.length;
+    while (searchClose < html.length) {
+      const cIdx = lowHtml.indexOf('</script', searchClose);
+      if (cIdx === -1) break;
+      if (!isTagBoundaryChar(lowHtml[cIdx + 8])) { searchClose = cIdx + 8; continue; }
+      const cEnd = findTagEnd(html, cIdx);
+      bodyEnd = cIdx;
+      closeAfter = cEnd === -1 ? html.length : cEnd + 1;
+      break;
+    }
+    if (bodyEnd === -1) break;
+    if (lowHtml.slice(lt, gt + 1).includes('application/ld+json')) {
+      try { jsonLd.push(JSON.parse(html.slice(gt + 1, bodyEnd).trim())); } catch { /* ignore malformed */ }
+    }
+    ldPos = closeAfter;
   }
 
   const emails = extractEmailsSafe(html, 15);

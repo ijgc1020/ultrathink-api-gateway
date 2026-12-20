@@ -167,10 +167,10 @@ export function secDiscoveryGuide(origin) {
   return `## SEC filing research
 
 ${SEC_EXPORT_GUIDE}
-- [Free NVDA sample](${origin}/v1/demo/equity-dd?ticker=NVDA&limit=5) or MCP tool \`equity_dd_verdict\`. Free tickers are NVDA, AAPL, MSFT, GOOGL and TSLA.
-- For other issuers, use an eligible Pro key or request a quote from [equity research](${origin}/v1/x402/equity-dd?ticker=NVDA&limit=5) or [insider trades](${origin}/v1/x402/insider-trades?ticker=NVDA&limit=5). Both quote 0.020 USDC. Limits count ownership filings, up to 8 for equity and 10 for insider trades.
+- Free NVDA sample: \`GET ${origin}/v1/demo/equity-dd?ticker=NVDA&limit=5\` or MCP tool \`equity_dd_verdict\`. Free tickers are NVDA, AAPL, MSFT, GOOGL and TSLA.
+- For other issuers, use an eligible Pro key or request a quote from \`GET ${origin}/v1/x402/equity-dd?ticker=NVDA&limit=5\` or \`GET ${origin}/v1/x402/insider-trades?ticker=NVDA&limit=5\`. Both quote 0.020 USDC. Limits count ownership filings, up to 8 for equity and 10 for insider trades.
 - REST returns one SEC record. In MCP, check result.isError before parsing result.content[0].text. Successful calls return JSON with the record at data[0]. Tool errors can be plain text.
-- The separate [recent purchase feed](${origin}/v1/sec-form4-buys?filings=20&min_usd=10000) scans up to 100 recent Atom entries for distinct Form 4 and 4/A filings. Review scan.complete before interpreting an empty result. This feed aggregates priced non-derivative Code P purchases by filing.
+- The separate recent purchase feed (\`GET ${origin}/v1/sec-form4-buys?filings=20&min_usd=10000\`) scans up to 100 recent Atom entries for distinct Form 4 and 4/A filings. Review scan.complete before interpreting an empty result. This feed aggregates priced non-derivative Code P purchases by filing.
 - A demo HTTP 402 or MCP payment_required message points to a separate endpoint. Send an unsigned GET without credentials to request_url, or reuse your arguments on x402_endpoint. Review the PAYMENT-REQUIRED challenge before authorizing that URL and amount. Reconcile uncertain settlement before retrying.
 - Check reporting periods, missing filings and risk flags. Purchase and sale codes can include private transactions.`;
 }
@@ -211,7 +211,7 @@ ${actorGuide}
 ## Dated site benchmarks and domain comparisons
 - [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Dated benchmark of Google UCP, /llms.txt and A2A adoption across 100 global brands.
 - Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
-- Benchmark snapshot and domain comparison · ${origin}/v1/ucp-leaderboard · ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com
+- Benchmark snapshot and domain comparison: \`GET ${origin}/v1/ucp-leaderboard\` · \`GET ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com\`
 - Live Shareable Domain Scorecards: ${origin}/audit/{domain}
 
 ## ${GAP_TOOLS.size} standalone compliance and commerce tools
