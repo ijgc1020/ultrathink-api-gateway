@@ -77,6 +77,29 @@ test('expiry invalidates cached confirmation and returns explicit incomplete cov
     assert.equal(body.partial,true);
   }
 });
+test('stale Data.gov (>14d) falls back to authoritative USITC archive in same year and still fails closed on Revision 25', async t => {
+  clearHtsScheduleCache();
+  const afterDec22 = Date.UTC(2026, 11, 22, 12, 0);
+  t.mock.method(Date, 'now', () => afterDec22);
+  let archiveHtml = `2026 HTS Revision 24 (December 7, 2026) <a href="${item.contentUrl}">JSON</a>`;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) return new Response(catalog());
+    if (u.includes('usitc.gov/harmonized_tariff_information/hts/archive/list')) return new Response(archiveHtml);
+    return new Response('not found', { status: 404 });
+  });
+  const okReport = await duty('8471300100');
+  assert.equal(okReport.schedule.status, 'confirmed');
+  assert.equal(okReport.estimate_available, true);
+
+  // Now simulate USITC publishing Revision 25 -> must immediately mark superseded!
+  clearHtsScheduleCache();
+  archiveHtml = `2026 HTS Revision 25 (December 22, 2026) <a href="${item.contentUrl.replace('_24_', '_25_')}">JSON</a>`;
+  const supReport = await duty('8471300100');
+  assert.equal(supReport.schedule.status, 'superseded');
+  assert.equal(supReport.estimate_available, false);
+  clearHtsScheduleCache();
+});
 test('MCP discloses limits and keeps count equal to delivered rows',async t=>{
   t.mock.method(globalThis,'fetch',async()=>new Response('unavailable',{status:503}));
   const rpc = await call('/mcp',{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:5,method:'tools/call',

@@ -74,7 +74,8 @@ test('share the same complete observation across thresholds and protocols, prese
     if(url.endsWith('output=atom')) return new Response(bytes);
     return new Response(url.includes(second)?submission({acc:second,form:'4/A',quantity:4}):submission());
   });
-  const [a,b,c]=await Promise.all([rest('filings=2&min_usd=1000.01').then(r=>r.json()),
+  const a=await rest('filings=2&min_usd=1000.01').then(r=>r.json());
+  const [b,c]=await Promise.all([
     tool({limit:2,minUsd:80}).then(r=>JSON.parse(r.content[0].text)),rest('filings=2&min_usd=1000').then(r=>r.json())]);
   assert.deepEqual([a.count,b.count,c.count],[0,2,1]);
   assert.deepEqual([a,b,c].map(r=>r.scan.below_threshold),[2,0,1]);

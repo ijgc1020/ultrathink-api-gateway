@@ -83,9 +83,10 @@ for(const spec of [news,podcasts]) {
     }
   });
 
-  test(spec.tool+' shares in-flight reads only for an eligible sample',async t=>{
+  test(spec.tool+' reuses warm reads only for an eligible sample without cross-request promise sharing',async t=>{
     const requests=source(t,spec);
-    const results=await Promise.all([rest(spec),tool(spec),rest(spec),tool(spec)]);
+    const first=await rest(spec);
+    const results=[first, ...(await Promise.all([tool(spec),rest(spec),tool(spec)]))];
     assert.equal(requests.length,1);
     assert.equal(results.filter(r=>r.feed?.cache_status==='MISS').length,1);
     assert.ok(results.every(r=>r.feed?.fetched_at===results[0].feed.fetched_at && r.count===1));
@@ -321,9 +322,10 @@ test('only direct channel and channel owner contact fields identify the podcast 
   }
 });
 
-test('a shared Google rejection preserves per-request example labels without retaining the error',async t=>{
-  const requests=source(t,news,n=>n===1 ? new Response('Wait',{status:429,headers:{'retry-after':'90'}}) : news.reply(n));
-  const [implicit,explicit]=await Promise.all([rest(news,''),rest(news,'q=NVIDIA')]);
+test('a Google rejection preserves per-request example labels without retaining the error',async t=>{
+  const requests=source(t,news,n=>n<=2 ? new Response('Wait',{status:429,headers:{'retry-after':'90'}}) : news.reply(n));
+  const implicit=await rest(news,'');
+  const explicit=await rest(news,'q=NVIDIA');
   for(const failure of [implicit,explicit]) {
     assert.equal(failure.status,503);
     assert.equal(failure.retry_after_seconds,90);
@@ -331,9 +333,9 @@ test('a shared Google rejection preserves per-request example labels without ret
   }
   assert.equal(implicit.example_query,'NVIDIA');
   assert.equal(explicit.example_query,undefined);
-  assert.equal(requests.length,1);
-  assert.equal((await rest(news,'')).count,1);
   assert.equal(requests.length,2);
+  assert.equal((await rest(news,'')).count,1);
+  assert.equal(requests.length,3);
 });
 
 test('a partial multi-query news batch never substitutes for the complete single-query sample',async t=>{
@@ -371,8 +373,9 @@ const fullFeed = '<rss><channel>'+Array.from({length:64},(_,i)=>
 
 test('one fresh news window serves every requested size without crossing the MCP transport cap',async t=>{
   const calls=source(t,news,n=>n===1 ? new Response(fullFeed) : new Response('',{status:503}));
-  const [first,large,small,long]=await Promise.all([
-    rest(news,'q=commerce&limit=1'),rest(news,'q=commerce&limit=50'),
+  const first=await rest(news,'q=commerce&limit=1');
+  const [large,small,long]=await Promise.all([
+    rest(news,'q=commerce&limit=50'),
     tool(news,{queries:'commerce',limit:2}),tool(news,{queries:'commerce',limit:37}),
   ]);
   assert.deepEqual([first.count,large.count,small.count,long.count],[1,50,2,25]);

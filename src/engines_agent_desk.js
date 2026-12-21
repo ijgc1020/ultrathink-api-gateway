@@ -7,6 +7,7 @@ import { ownershipFiling, units, dollars } from './sec_transactions.js';
  */
 
 import { auditEuSiteCompliance, createSharedSiteProbes } from './engines_compliance.js';
+import { runEdgeCached } from './edge_cache.js';
 import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat, registryTarget } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { assertSafePublicHttpUrl, clampInt, createConcurrencyGate, extractEmailsSafe, fetchJson, fetchText, findTagEnd, foldAsciiLower, isTagBoundaryChar, mapConcurrent, round, safeFetchText } from './utils.js';
@@ -93,9 +94,12 @@ const PROMPT_INJECTION_PATTERNS = [
 ];
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
-let loadingTickerMap = null;
 let kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
-let loadingKalshi = null;
+let goplusBackoffUntil = 0;
+
+export function clearTokenBackoff() {
+  goplusBackoffUntil = 0;
+}
 
 function badRequest(error) {
   return { __httpError: true, status: 400, error };
@@ -174,10 +178,8 @@ async function resolveSecTicker(rawInput) {
   }
   const now = Date.now();
   if (now > tickerMapCache.expires || tickerMapCache.byTicker.size === 0) {
-    if (!loadingTickerMap) {
-      loadingTickerMap = fetchSecTickerDirectory().finally(() => { loadingTickerMap = null; });
-    }
-    const { byTicker, complete } = await loadingTickerMap;
+    // IoContext-safe: never share in-flight I/O Promises across Cloudflare Worker requests.
+    const { byTicker, complete } = await fetchSecTickerDirectory();
     // Do not cache a damaged directory or interpret its omissions as invalid symbols.
     if (!complete || !byTicker.size) {
       return tickerLookup(byTicker, clean) ?? unavailableTickerMap();
@@ -884,7 +886,6 @@ function normalizedTitle(s) {
 
 export function clearKalshiCache() {
   kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
-  loadingKalshi = null;
 }
 
 function parseKalshiPrice(dollars, cents) {
@@ -942,10 +943,8 @@ async function matchKalshiMarket(question, polyYesMid, endMs) {
   const now = Date.now();
   let cache = kalshiCache;
   if (now >= cache.expires || !cache.markets.length) {
-    if (!loadingKalshi) {
-      loadingKalshi = fetchKalshiMarkets().finally(() => { loadingKalshi = null; });
-    }
-    cache = await loadingKalshi;
+    // IoContext-safe: each request owns its own fetch I/O context.
+    cache = await fetchKalshiMarkets();
     if (!cache) return { ...empty, status: 'unavailable' };
   }
   const title = normalizedTitle(question);
@@ -1374,22 +1373,55 @@ function poolTotal(pairs, read, count = false) {
 /**
  * FLAGSHIP 3: /v1/x402/token-verdict
  */
-export async function engineTokenVerdict({ chain = '', address = '' }) {
+export async function engineTokenVerdict({ chain = '', address = '', shared = false, ctx = null, goplusToken = '' }) {
   const addr = String(address || '').trim();
   if (!addr) return badRequest('Supply a token address (Solana base58 mint or EVM 0x40-hex address).');
   const {cfg:chainCfg,error} = tokenTarget(chain, addr);
   if (error) return badRequest(error);
   const isSol = chainCfg.canonical === 'solana';
   const lookupAddr = isSol ? addr : addr.toLowerCase();
-  const [gpRes, dexRes, rcRes] = await Promise.all([
-    // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.
-    fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual' }),
-    fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 }),
-    isSol ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { requireFull200: true, timeoutMs: 5500, cfCacheTtl: 60 }) : Promise.resolve({ ok: false, data: null }),
-  ]);
-
   // Network and address are both part of identity. Solana mints are case-sensitive.
   const matches = value => typeof value === 'string' && (isSol ? value : value.toLowerCase()) === lookupAddr;
+  const gpHeaders = goplusToken ? { authorization: `Bearer ${goplusToken}` } : undefined;
+  const fetchGoPlus = () => fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { headers: gpHeaders, requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual' });
+  const fetchDex = () => fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 });
+  const fetchRug = () => isSol
+    ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { requireFull200: true, timeoutMs: 5500, cfCacheTtl: 60 })
+    : Promise.resolve({ ok: false, data: null });
+
+  const unwrapCached = (entry) => (entry?.data?.__raw ? entry.data.__raw : entry?.data);
+  const [gpRes, dexRes, rcRes] = shared ? await Promise.all([
+    runEdgeCached(`gp-v1:${chainCfg.canonical}:${lookupAddr}`, 180, async () => {
+      if (Date.now() < goplusBackoffUntil) {
+        return { partial: true, __raw: { ok: false, status: 429, data: { code: 4029, message: 'GoPlus rate-limit backoff active' } } };
+      }
+      const res = await fetchGoPlus();
+      const parsed = goPlusEvidence(res, matches, isSol);
+      const gpCode = Number(res?.data?.code);
+      if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 20_000;
+      return parsed.status.status === 'ok' ? { ok: true, status: 200, data: res.data } : { partial: true, __raw: res };
+    }, ctx).then(unwrapCached),
+    runEdgeCached(`dex-v1:${chainCfg.dexChain}:${lookupAddr}`, 90, async () => {
+      const res = await fetchDex();
+      return completeJson(res) && Array.isArray(res.data?.pairs)
+        ? { ok: true, status: 200, data: res.data }
+        : { partial: true, __raw: res };
+    }, ctx).then(unwrapCached),
+    isSol
+      ? runEdgeCached(`rc-v1:${lookupAddr}`, 180, async () => {
+          const res = await fetchRug();
+          return rugCheckStatus(res, matches, true).status === 'ok'
+            ? { ok: true, status: 200, data: res.data }
+            : { partial: true, __raw: res };
+        }, ctx).then(unwrapCached)
+      : Promise.resolve({ ok: false, data: null }),
+  ]) : await Promise.all([
+    // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.
+    fetchGoPlus(),
+    fetchDex(),
+    fetchRug(),
+  ]);
+
   const { status: gpStatus, gp, contractKnown = false, taxesKnown = false, buyTaxPct = null, sellTaxPct = null }
     = goPlusEvidence(gpRes, matches, isSol);
   const rcStatus = rugCheckStatus(rcRes, matches, isSol);

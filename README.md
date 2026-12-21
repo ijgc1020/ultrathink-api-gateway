@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.8.0
+# Ultrathink API Gateway · 4.9.0
 
 [![Checked by What Agents Buy](https://whatagentsbuy.com/badge/api.eurocompliancestudio.com.svg)](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) [![npm version](https://img.shields.io/npm/v/ultrathink-decision-desk.svg)](https://www.npmjs.com/package/ultrathink-decision-desk) [![Glama MCP server](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk/badges/score.svg)](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk) [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1) [![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ultrathink%20Decision%20Desk&connectorUrl=https%3A%2F%2Fapi.eurocompliancestudio.com%2Fmcp)
 
@@ -37,7 +37,7 @@ The response is a single JSON object. Compare `fundamentals.period_end` with `fu
 | Open a demo | Scope | What to inspect |
 | --- | --- | --- |
 | [SEC filings](https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA) | NVDA, AAPL, MSFT, GOOGL, TSLA | Annual facts and a sample of 1–8 recent Form 4 filings, default 5 |
-| [Prediction market](https://api.eurocompliancestudio.com/v1/demo/prediction-edge?q=bitcoin) | bitcoin, btc, ethereum, eth, fed, ai | A matching market, both order books and size-dependent average prices |
+| [Prediction market](https://api.eurocompliancestudio.com/v1/demo/prediction-edge?query=bitcoin) | bitcoin, btc, ethereum, eth, fed, ai | A matching market, both order books and size-dependent average prices |
 | [Token observations](https://api.eurocompliancestudio.com/v1/demo/token-verdict?address=So11111111111111111111111111111111111111112&chain=solana) | Wrapped SOL, Solana USDC, Base USDC, Base WETH | Chain, contract, provider coverage, risk flags and liquidity |
 | [Company records](https://api.eurocompliancestudio.com/v1/demo/company-compliance-dd?q=Mistral&country=FR) | Try Mistral in France | Registry candidates and the SIRENs checked against BODACC |
 | [Web extraction](https://api.eurocompliancestudio.com/v1/demo/web-extract?url=https%3A%2F%2Feurocompliancestudio.com%2F&max_chars=6000) | eurocompliancestudio.com, example.com | Markdown, page metadata and injection indicators. `max_chars` accepts 500–12,000 in the demo |
@@ -145,9 +145,9 @@ Check `partial` and `estimate_available`. A base-duty estimate omits additional 
 
 ## Public MCP sample cache
 
-The five free decision tools share identical computations for up to 15 seconds for market quotes, 45 seconds for token checks, 120 seconds for web extraction, 180 seconds for equity and 300 seconds for company checks. Inspect `cache_status` on the MCP tool payload. Each call receives its own JSON-RPC envelope. Pro calls, document data and VAT numbers are excluded from this sample cache.
+The five free decision tools share identical computations for up to 15 seconds for market quotes, 180 seconds for token checks, 120 seconds for web extraction, 180 seconds for equity and 300 seconds for company checks. Inspect `cache_status` on the MCP tool payload. Each call receives its own JSON-RPC envelope. Pro calls, document data and VAT numbers are excluded from this sample cache.
 
-## Review invoices with 4.2.0
+## Review invoices with 4.9.0
 
 Run the [local round trip](examples/invoice-review.mjs) from the repository root. It generates one fictional draft, sends the XML to the local review handler and checks the gross amount. Both requests stay in process.
 

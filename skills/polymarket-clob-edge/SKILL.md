@@ -4,7 +4,7 @@ description: Inspect Polymarket order books, size-dependent average prices and a
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.8.0"
+  version: "4.9.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 
@@ -15,7 +15,7 @@ Identify the precise question, outcomes and end date. A topic query can select a
 ## Try the free example
 
 ```bash
-curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/v1/demo/prediction-edge?q=bitcoin"
+curl --fail-with-body --silent --show-error "https://api.eurocompliancestudio.com/v1/demo/prediction-edge?query=bitcoin"
 ```
 
 For MCP, send this request to `https://api.eurocompliancestudio.com/mcp` with `Content-Type: application/json`.

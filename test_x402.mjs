@@ -174,7 +174,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.8.0');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.9.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -383,10 +383,12 @@ test('x402 verify->execute->settle lifecycle: never settles on error, withholds 
   }
   calls.length = 0;
   let computed = 0;
-  const requests = await Promise.all([1,2,3].map(() => paid(async () => {
+  const runPaid = () => paid(async () => {
     computed++;
     return spec.outputExample;
-  },mockOkFetch,'payment-incomplete')));
+  }, mockOkFetch, 'payment-incomplete');
+  const firstPaid = await runPaid();
+  const requests = [firstPaid, ...(await Promise.all([2, 3].map(runPaid)))];
   assert.equal(computed,1);
   assert.equal(calls.filter(c => c.endsWith('/verify')).length,3);
   assert.equal(calls.filter(c => c.endsWith('/settle')).length,3);

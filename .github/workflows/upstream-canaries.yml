@@ -1,0 +1,38 @@
+name: Upstream HTS & Feed Canaries
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  hts-canary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check USITC HTS archive & Data.gov freshness vs data/hts_meta.json
+        run: |
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs';
+          import { newestEdition, archiveURL } from './src/usitc_release.js';
+
+          const meta = JSON.parse(readFileSync('./data/hts_meta.json', 'utf8'));
+          const res = await fetch(archiveURL, { headers: { 'user-agent': 'Ultrathink-Canary/4.9.0' } });
+          if (!res.ok) throw new Error(`USITC archive HTTP ${res.status}`);
+          const html = await res.text();
+          const latest = newestEdition(html);
+          console.log('Bundled edition:', meta.edition);
+          console.log('USITC latest edition:', latest);
+          const nowYear = new Date().getUTCFullYear();
+          const bundledYear = Number(String(meta.edition).slice(0, 4));
+          if (nowYear > bundledYear) {
+            throw new Error(`Calendar year rollover! Bundled ${bundledYear}, current UTC year ${nowYear}. Run scripts/build_hts.mjs.`);
+          }
+          if (!latest || latest.edition !== meta.edition) {
+            throw new Error(`HTS revision drift detected! Bundled=${meta.edition}, USITC=${latest?.edition}. Run scripts/build_hts.mjs.`);
+          }
+          console.log('PASS: USITC HTS archive matches bundled edition.');
+          EOF

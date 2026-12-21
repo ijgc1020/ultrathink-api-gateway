@@ -21,8 +21,8 @@ export const SEC_HEADERS = {
 export const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, PAYMENT-SIGNATURE, X-PAYMENT',
-  'access-control-expose-headers': 'Mcp-Session-Id, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE',
+  'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, PAYMENT-SIGNATURE, X-PAYMENT',
+  'access-control-expose-headers': 'Mcp-Session-Id, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt',
 };
 export const BASE_HEADERS = { ...SEC_HEADERS, ...CORS_HEADERS };
 

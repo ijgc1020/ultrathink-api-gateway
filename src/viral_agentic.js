@@ -44,10 +44,12 @@ export function buildAgenticLinkHeader(origin) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return [
     `<${o}/llms.txt>; rel="describedby"; type="text/markdown"`,
+    `<${o}/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"`,
     `<${o}/.well-known/ucp>; rel="https://ucp.dev/rel/manifest"; type="application/json"`,
     `<${o}/.well-known/x402>; rel="https://x402.org/rel/catalog"; type="application/json"`,
     `<${o}/.well-known/mcp.json>; rel="https://modelcontextprotocol.io/rel/server"; type="application/json"`,
     `<${o}/.well-known/mcp/server-card.json>; rel="https://modelcontextprotocol.io/rel/server-card"; type="application/json"`,
+    `<${o}/mcp/server-card>; rel="https://modelcontextprotocol.io/rel/server-card"; type="application/mcp-server-card+json"`,
     `<${o}/.well-known/agent-card.json>; rel="https://a2a-protocol.org/rel/agent-card"; type="application/json"`,
     `<${o}/openapi.json>; rel="service-desc"; type="application/openapi+json"`,
   ].join(', ');
@@ -116,7 +118,7 @@ export function buildA2aAgentCard(origin, mcpToolCount = 41) {
     authentication: { schemes: ['none', 'apiKey', 'x402'] },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/markdown'],
-    interfaces: { actors: `${o}/actors.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, mcp_server_card: `${o}/.well-known/mcp/server-card.json`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: SEC_TRIAL_URL, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
+    interfaces: { actors: `${o}/actors.json`, api_catalog: `${o}/.well-known/api-catalog`, ai_catalog: `${o}/.well-known/ai-catalog.json`, agent_skills: `${o}/.well-known/agent-skills/index.json`, mcp: `${o}/mcp`, mcp_discovery: `${o}/.well-known/mcp.json`, mcp_server_card: `${o}/.well-known/mcp/server-card.json`, mcp_strict_server_card: `${o}/mcp/server-card`, ucp_manifest: `${o}/.well-known/ucp`, x402_catalog: `${o}/.well-known/x402`, skill_md: `${o}/skill.md`, benchmarks: SEC_TRIAL_URL, openapi: `${o}/openapi.json`, llms_txt: `${o}/llms.txt` },
     ecosystem: {
       whatagentsbuy_grade_a: 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com',
       glama_connector: 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway',

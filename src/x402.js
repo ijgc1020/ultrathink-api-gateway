@@ -1,6 +1,7 @@
 import release from '../server.json' with { type:'json' };
 import { TokenSourceUnavailable } from './engines_agent_desk.js';
 import { decisionInput, decisionKey } from './decision_input.js';
+import { hasRepeatedJsonKeys } from './site_inputs.js';
 /**
  * Dual-chain x402 v2 Protocol Middleware, Bazaar Schema Registry & Fail-Closed Facilitator Client.
  * Supports Base Mainnet USDC (eip155:8453) and Solana Mainnet USDC (solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp).
@@ -10,6 +11,7 @@ import { decisionInput, decisionKey } from './decision_input.js';
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
 import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
+import { buildMppChallengeHeader, extractMppCredentialHeader, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
 export const X402_VERSION = 2;
 export const BASE_NETWORK = 'eip155:8453';
@@ -38,7 +40,7 @@ const MAX_PAYMENT_HEADER_BYTES = 32_768;
 const FACILITATOR_VERIFY_TIMEOUT_MS = 5_000;
 const FACILITATOR_TIMEOUT_MS = 12_000;
 const MAX_TIMEOUT_SECONDS = 300;
-const PAYMENT_HEADERS_ALLOW = 'Link, Mcp-Session-Id, X-Markdown-Tokens, ETag, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
+const PAYMENT_HEADERS_ALLOW = 'Link, Mcp-Session-Id, X-Markdown-Tokens, ETag, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
 
 const RECEIPT_SCHEMA_PROPS = {
   receipt_sha256: { type: 'string' },
@@ -239,7 +241,14 @@ export const X402_ENDPOINTS = [
       provider: 'ultrathink-labs',
       engine: 'x402-token-verdict',
       verdict: 'CLEAR',
+      partial: false,
+      source_status: {
+        goplus: { status: 'ok', reason: null, upstream_status: 200 },
+        rugcheck: { status: 'ok', reason: null, upstream_status: 200 },
+        dexscreener: { status: 'ok', reason: null, upstream_status: 200 },
+      },
       safety_score: 96,
+      risk_breakdown: { contract_score: 100, liquidity_score: 100, holder_score: 90, tax_score: 100 },
       chain: 'solana',
       address: 'So11111111111111111111111111111111111111112',
       token: { name: 'Wrapped SOL', symbol: 'SOL', price_usd: 150.0, fdv_usd: 85000000000, holder_count: 1000000 },
@@ -254,7 +263,7 @@ export const X402_ENDPOINTS = [
       fields_guaranteed: true,
       timestamp_utc: '2026-12-13T00:00:00.000Z',
     },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'safety_score', 'chain', 'address', 'token', 'security', 'liquidity', 'hard_vetoes', 'warnings', 'positive_signals', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
+    requiredOutputKeys: ['provider', 'engine', 'verdict', 'partial', 'source_status', 'safety_score', 'risk_breakdown', 'chain', 'address', 'token', 'security', 'liquidity', 'hard_vetoes', 'warnings', 'positive_signals', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
   },
   {
     path: '/v1/x402/company-compliance-dd',
@@ -359,14 +368,19 @@ export function toBase64Utf8(str) {
   return btoa(bin);
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function fromBase64Utf8(b64) {
-  const clean = String(b64 || '').trim().replace(/-/g, '+').replace(/_/g, '/');
-  if (!clean || clean.length > MAX_PAYMENT_HEADER_BYTES) return null;
+  const trimmed = String(b64 || '').trim();
+  if (!trimmed || trimmed.length > MAX_PAYMENT_HEADER_BYTES || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(trimmed)) return null;
+  const clean = trimmed.replace(/-/g, '+').replace(/_/g, '/');
+  if (clean.replace(/=+$/, '').length % 4 === 1) return null;
+  const padded = clean.length % 4 ? clean + '='.repeat(4 - (clean.length % 4)) : clean;
   try {
-    const bin = atob(clean);
+    const bin = atob(padded);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return decodeUtf8(bytes);
+    return FATAL_UTF8_DECODER.decode(bytes);
   } catch {
     return null;
   }
@@ -537,6 +551,7 @@ function isCanonicalUintString(v) {
 export function parseAndMatchPaymentHeader(rawHeader, accepts) {
   const decoded = fromBase64Utf8(rawHeader);
   if (!decoded) return { ok: false, reason: 'invalid_base64_payment_header' };
+  if (hasRepeatedJsonKeys(decoded)) return { ok: false, reason: 'duplicate_json_keys' };
   let paymentPayload;
   try {
     paymentPayload = JSON.parse(decoded);
@@ -691,14 +706,25 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
   return { ok: false, status: 503, facilitator: 'none', data: { isValid: false, success: false, invalidReason: lastErr } };
 }
 
+async function dualPaymentRequiredResponse(spec, origin, env, errorMessage, extra) {
+  const baseRes = errorMessage === undefined && extra === undefined
+    ? paymentRequiredResponse(spec, origin, env)
+    : paymentRequiredResponse(spec, origin, env, errorMessage, extra);
+  const mppHeader = await buildMppChallengeHeader(spec, origin, env, getPayToConfig(env).base);
+  if (!mppHeader) return baseRes;
+  const headers = new Headers(baseRes.headers);
+  headers.set('www-authenticate', mppHeader);
+  return new Response(baseRes.body, { status: baseRes.status, headers });
+}
+
 /**
- * Full x402 v2 guarded execution flow:
+ * Full dual-protocol x402 v2 + MPP (Tempo Mainnet USDC.e) guarded execution flow:
  * 1) Pro API key entitlement -> execute directly (charged_usdc: '0.0000')
- * 2) Missing PAYMENT-SIGNATURE / X-PAYMENT -> HTTP 402 with Bazaar challenge
- * 3) Local strict validation + Facilitator /verify -> fail closed on invalid
+ * 2) Missing PAYMENT-SIGNATURE / X-PAYMENT / Authorization: Payment -> HTTP 402 with x402 + MPP challenge
+ * 3) Local strict validation + Facilitator /verify (x402) or HMAC pre-flight (MPP) -> fail closed on invalid
  * 4) Execute engine -> never settle on 4xx/5xx error (agents never pay for outages!)
- * 5) Facilitator /settle -> fail closed if settlement fails
- * 6) Return HTTP 200 + PAYMENT-RESPONSE header + SHA-256 cryptographic receipt
+ * 5) Facilitator /settle (x402) or Tempo RPC broadcast/receipt verify (MPP) -> fail closed if settlement fails
+ * 6) Return HTTP 200 + PAYMENT-RESPONSE / Payment-Receipt header + SHA-256 cryptographic receipt
  */
 export async function handleX402Request(request, env, origin, spec, executor, opts = {}) {
   if (request.method !== spec.method) {
@@ -707,25 +733,36 @@ export async function handleX402Request(request, env, origin, spec, executor, op
 
   const proEntitled = hasProEntitlement(request, env);
   const rawSig = request.headers.get('payment-signature') || request.headers.get('x-payment') || '';
+  const rawMpp = !rawSig ? extractMppCredentialHeader(request) : null;
 
-  const {args, error:queryError} = decisionInput(spec, new URL(request.url).searchParams, proEntitled || rawSig ? 'execute' : 'quote');
+  const {args, error:queryError} = decisionInput(spec, new URL(request.url).searchParams, proEntitled || rawSig || rawMpp ? 'execute' : 'quote');
   if (queryError) {
     return jsonResponse({ error: queryError, code: spec.inputSchema.ticker ? 'INVALID_SEC_QUERY' : 'INVALID_DECISION_QUERY', charged: false, settled: false }, 400, { 'cache-control': 'no-store' });
   }
-  if (!proEntitled && !rawSig) {
-    return paymentRequiredResponse(spec, origin, env);
+  if (!proEntitled && !rawSig && !rawMpp) {
+    return await dualPaymentRequiredResponse(spec, origin, env);
   }
 
   const fetchImpl = opts.fetchImpl || fetch;
   const facilitators = getFacilitatorList(env);
   let matched = null;
+  let mppVerified = null;
   let verifyPayer = null, verifiedBy = null;
 
-  if (!proEntitled) {
+  if (!proEntitled && rawMpp) {
+    const mppCheck = await verifyMppCredentialPreFlight(rawMpp.token, spec, origin, env, getPayToConfig(env).base);
+    if (!mppCheck.ok) {
+      if (mppCheck.status === 503) {
+        return jsonResponse({ code: 'MPP_UNAVAILABLE', charged: false, settled: false, error: 'MPP payment verification unavailable.' }, 503, { 'cache-control': 'no-store' });
+      }
+      return await dualPaymentRequiredResponse(spec, origin, env, `Invalid MPP credential: ${mppCheck.reason}`, { invalidReason: mppCheck.reason });
+    }
+    mppVerified = mppCheck;
+  } else if (!proEntitled) {
     const accepts = buildAccepts(spec, env);
     const parsed = parseAndMatchPaymentHeader(rawSig, accepts);
     if (!parsed.ok) {
-      return paymentRequiredResponse(spec, origin, env, `Invalid payment header: ${parsed.reason}`, { invalidReason: parsed.reason });
+      return await dualPaymentRequiredResponse(spec, origin, env, `Invalid payment header: ${parsed.reason}`, { invalidReason: parsed.reason });
     }
     matched = parsed;
     // For Solana, only route to facilitators whose feePayer matches the signed requirement
@@ -749,7 +786,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }
     if (!vRes.data.isValid) {
       const reason = vRes.data?.invalidReason || vRes.data?.error || 'payment_verification_failed';
-      return paymentRequiredResponse(spec, origin, env, `Payment verification rejected: ${reason}`, { invalidReason: reason, facilitator: vRes.facilitator });
+      return await dualPaymentRequiredResponse(spec, origin, env, `Payment verification rejected: ${reason}`, { invalidReason: reason, facilitator: vRes.facilitator });
     }
     verifyPayer = vRes.data.payer || null;
     verifiedBy = activeFacs.find(f => f.name === vRes.facilitator);
@@ -808,12 +845,12 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }, result.status || 400, { 'cache-control': 'no-store' });
   }
 
-  if (matched && !isCacheablePayload(result)) {
+  if ((matched || mppVerified) && !isCacheablePayload(result)) {
     const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
     logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
-    return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: false, settled: false,
+    return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, code, charged: false, settled: false,
       ...(spec.id==='x402TokenVerdict' && result.source_status ?
-        {code:'TOKEN_COVERAGE_INCOMPLETE',source_status:result.source_status} : {}),
+        {source_status:result.source_status} : {}),
       error: 'Incomplete source coverage. Settlement skipped.' }, 503, { 'cache-control': 'no-store' });
   }
   const engineMs = Date.now() - t0;
@@ -829,7 +866,19 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     'x-feedback-code': feedbackCode,
   };
 
-  if (!proEntitled && matched) {
+  if (!proEntitled && mppVerified) {
+    const mppSettle = await settleMppCredential(mppVerified, env, fetchImpl);
+    if (!mppSettle.ok) {
+      if (mppSettle.status === 502) {
+        logGatewayError({ path: spec.path, status: 502, code: 'SETTLEMENT_UNKNOWN', source: 'tempo-mpp', upstream_status: 502, error: mppSettle.reason });
+        return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
+          code: 'SETTLEMENT_UNKNOWN', error: 'Check the Tempo transaction before retrying.' },
+          502, { 'cache-control': 'no-store', 'x-feedback-code': feedbackCode });
+      }
+      return await dualPaymentRequiredResponse(spec, origin, env, `MPP settlement failed: ${mppSettle.reason}`, { invalidReason: mppSettle.reason });
+    }
+    extraHeaders['payment-receipt'] = mppSettle.receiptHeader;
+  } else if (!proEntitled && matched) {
     // A network failure after submission does not establish whether funds moved.
     // Never automatically resubmit to a different facilitator.
     const settleBody = {
@@ -855,7 +904,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     }
     if (!sRes.ok || !sRes.data.success) {
       const reason = sRes.data?.errorReason || sRes.data?.invalidReason || sRes.data?.error || 'payment_settlement_failed';
-      return paymentRequiredResponse(spec, origin, env, `Payment settlement failed: ${reason}`, { invalidReason: reason, facilitator: sRes.facilitator });
+      return await dualPaymentRequiredResponse(spec, origin, env, `Payment settlement failed: ${reason}`, { invalidReason: reason, facilitator: sRes.facilitator });
     }
     const paymentResp = {
       success: true,

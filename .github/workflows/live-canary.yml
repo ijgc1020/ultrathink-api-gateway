@@ -1,0 +1,82 @@
+name: Live Production Canary
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify live edge endpoints, MCP, x402, MPP, and PayAI feePayer parity
+        run: |
+          node -e '
+          const ORIGIN = "https://api.eurocompliancestudio.com";
+          const fail = (msg) => { console.error("CANARY FAIL:", msg); process.exit(1); };
+
+          (async () => {
+            // 1. /health
+            const hRes = await fetch(ORIGIN + "/health");
+            if (hRes.status !== 200) fail("/health HTTP " + hRes.status);
+            const h = await hRes.json();
+            if (h.status !== "ok" || h.mcp_tools !== 41 || h.x402_endpoints !== 6) fail("Unexpected /health: " + JSON.stringify(h));
+            console.log("OK /health v" + h.version);
+
+            // 2. MCP initialize + tools/list + batch + {} probe
+            const mcpCall = (body) => fetch(ORIGIN + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+            const initRes = await mcpCall({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } });
+            if (initRes.status !== 200) fail("MCP initialize HTTP " + initRes.status);
+            const listRes = await mcpCall({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+            const listJson = await listRes.json();
+            if ((listJson.result?.tools || []).length !== 41) fail("MCP tools count mismatch");
+            const probeRes = await mcpCall({});
+            if (probeRes.status !== 200) fail("MCP {} probe returned HTTP " + probeRes.status);
+            const batchRes = await mcpCall([{ jsonrpc: "2.0", id: 1, method: "ping" }]);
+            if (batchRes.status !== 200) fail("MCP batch returned HTTP " + batchRes.status);
+            console.log("OK /mcp (41 tools, {} probe 200, batch 200)");
+
+            // 3. SEP-1649 server card + /.well-known/x402 + /openapi.json x-payment-info
+            const cardRes = await fetch(ORIGIN + "/.well-known/mcp/server-card.json");
+            if (cardRes.status !== 200) fail("SEP-1649 server-card HTTP " + cardRes.status);
+            const x402Res = await fetch(ORIGIN + "/.well-known/x402");
+            const x402 = await x402Res.json();
+            if (x402.endpoints?.length !== 6) fail("/.well-known/x402 endpoints count mismatch");
+            const oaRes = await fetch(ORIGIN + "/openapi.json");
+            const oa = await oaRes.json();
+            if (!oa["x-service-info"] || !oa.paths["/v1/x402/equity-dd"]?.get?.["x-payment-info"]) fail("OpenAPI missing MPP x-service-info or x-payment-info");
+            console.log("OK discovery manifests & OpenAPI x-payment-info");
+
+            // 4. Dual-protocol 402 check (x402 PAYMENT-REQUIRED + MPP WWW-Authenticate)
+            for (const p of ["/v1/x402/equity-dd?ticker=NVDA", "/v1/x402/web-extract?url=https://example.com"]) {
+              const r = await fetch(ORIGIN + p);
+              if (r.status !== 402) fail(p + " expected 402 got " + r.status);
+              if (!r.headers.get("payment-required")) fail(p + " missing PAYMENT-REQUIRED");
+              if (!(r.headers.get("www-authenticate") || "").startsWith("Payment ")) fail(p + " missing MPP WWW-Authenticate");
+            }
+            console.log("OK dual-protocol x402 + MPP HTTP 402 challenges");
+
+            // 5. PayAI Solana feePayer live parity check
+            const supRes = await fetch("https://facilitator.payai.network/supported");
+            if (supRes.ok) {
+              const sup = await supRes.json();
+              const solKind = (sup.kinds || []).find(k => String(k.network || "").startsWith("solana:"));
+              const advertised = x402.networks?.find(n => String(n.network || "").startsWith("solana:"))?.feePayer;
+              if (solKind?.extra?.feePayer && advertised && solKind.extra.feePayer !== advertised) {
+                fail("PayAI Solana feePayer drifted! Live=" + solKind.extra.feePayer + " Gateway=" + advertised);
+              }
+              console.log("OK PayAI Solana feePayer parity:", advertised);
+            }
+
+            // 6. Free sandbox live check (NVDA equity-dd)
+            const demoRes = await fetch(ORIGIN + "/v1/demo/equity-dd?ticker=NVDA");
+            if (demoRes.status !== 200) fail("Demo equity-dd HTTP " + demoRes.status);
+            const demo = await demoRes.json();
+            if (demo.company?.ticker !== "NVDA" || !demo.receipt_sha256) fail("Demo equity-dd malformed");
+            console.log("OK free sandbox NVDA equity-dd (receipt=" + demo.receipt_sha256.slice(0, 12) + ")");
+          })().catch(e => fail(String(e)));
+          '

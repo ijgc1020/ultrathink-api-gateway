@@ -14,3 +14,7 @@ run_worker_first = true
 GATEWAY_AUTH_MODE = "open"
 CACHE_TTL_SEC = "180"
 US_TARIFF_SOURCE = "published"
+
+[[kv_namespaces]]
+binding = "MPP_REPLAY_KV"
+id = "fddda5eac82c4bcca2a34e7ec07e866c"

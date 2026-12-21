@@ -22,7 +22,7 @@ def _sample(route, **params):
     query = urllib.parse.urlencode(params)
     url = f"https://api.eurocompliancestudio.com/v1/demo/{route}?{query}"
     request = urllib.request.Request(url, headers={
-        "Accept": "application/json", "User-Agent": "Ultrathink-Example/4.2.5 (Python)",
+        "Accept": "application/json", "User-Agent": "Ultrathink-Example/4.9.0 (Python)",
     })
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:

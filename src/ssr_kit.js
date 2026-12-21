@@ -293,7 +293,6 @@ export const THEME_INIT_JS = '(function(){try{var t=localStorage.getItem("ec-the
 const STATIC_MEMO = new Map();
 const DYNAMIC_OG_MEMO = new Map();
 const EDGE_MEMO = new Map();
-const API_FILLS = new Map();
 
 export const hasStaticMemoKey = (key) => STATIC_MEMO.has(key);
 
@@ -413,34 +412,23 @@ export async function cachedDynamic(request, cacheKey, ttlSec, swrSec, builder, 
       return new Response(request?.method === 'HEAD' ? null : m.bytes, { status: m.status, headers: m.hitHeaders });
     }
   }
-  // Only public, anonymous API reads may share work. The promise never contains
-  // a Response stream. Every caller gets independent headers, bytes and ETag handling.
-  const share = publicApi && !isPrivate && ttlSec>0 && request.method==='GET';
-  const key = share ? JSON.stringify([cacheKey,ttlSec,swrSec]) : null;
-  let task = share && API_FILLS.get(key);
-  const joined = !!task;
-  if (!joined) {
-    task = buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share);
-    if (share && API_FILLS.size<128) API_FILLS.set(key,task);
-  }
-  try {
-    const item = await task;
-    if (item.response) {
-      if (request?.method === 'HEAD') {
-        item.response.body?.cancel?.().catch(() => {});
-        return new Response(null, { status: item.response.status, headers: item.response.headers });
-      }
-      return item.response;
+  // Each request owns its own I/O context (never share live Promises across Workers
+  // requests). Warm hits are served zero-copy from EDGE_MEMO or L2 caches.default.
+  const share = publicApi && !isPrivate && ttlSec > 0 && request.method === 'GET';
+  const item = await buildDynamic(builder, cacheKey, ttlSec, swrSec, ctx, isPrivate, share);
+  if (item.response) {
+    if (request?.method === 'HEAD') {
+      item.response.body?.cancel?.().catch(() => {});
+      return new Response(null, { status: item.response.status, headers: item.response.headers });
     }
-    const headers = {...item.headers,'x-edge-cache': joined ? 'COALESCED' : item.state};
-    if (item.etag && request.headers.has('if-none-match')) {
-      const notMod = checkNotModified(request,item.etag,headers);
-      if (notMod) return notMod;
-    }
-    return new Response(request?.method === 'HEAD' ? null : item.bytes,{status:item.status,headers});
-  } finally {
-    if (share && !joined && API_FILLS.get(key)===task) API_FILLS.delete(key);
+    return item.response;
   }
+  const headers = { ...item.headers, 'x-edge-cache': item.state };
+  if (item.etag && request.headers.has('if-none-match')) {
+    const notMod = checkNotModified(request, item.etag, headers);
+    if (notMod) return notMod;
+  }
+  return new Response(request?.method === 'HEAD' ? null : item.bytes, { status: item.status, headers });
 }
 
 async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) {

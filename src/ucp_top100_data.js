@@ -79,6 +79,8 @@ export async function refreshBenchmark(ctx,now=Date.now()) {
   if (!ctx?.waitUntil || now<nextCheck) return;
   const recent = now-Date.parse(bundled.meta.measured_at_utc)<6*day;
   if (recent) return;
+  // IoContext-safe cooldown: claim this refresh slot synchronously without sharing an I/O Promise across requests.
+  nextCheck=now+600000;
   try {
     const {data}=await runEdgeCached(cacheKey,3600,async()=>{
       const result=await fetchText(source,{timeoutMs:1800,maxBytes:96000,retries:0,redirect:'manual',requireFull200:true});

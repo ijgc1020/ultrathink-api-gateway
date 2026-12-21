@@ -9,7 +9,6 @@ const UCP_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UCP_FETCH_TIMEOUT_MS = 5500;
 const LATEST_UCP_VERSION = '2026-08-25';
 const UCP_AUDIT_MEMO = new Map();
-const UCP_INFLIGHT = new Map();
 
 export function generateUcpManifest(origin) {
   const o = String(origin || 'https://example.com').replace(/\/+$/, '');
@@ -48,6 +47,100 @@ export function buildSelfUcpManifest(origin) {
       },
     },
     keys: [],
+  };
+}
+
+export function buildStrictMcpServerCard(origin, toolCount = 41) {
+  const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  return {
+    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    version: release.version,
+    protocolVersion: '2025-11-25',
+    serverInfo: {
+      name: 'io.github.ijgc1020/ultrathink-api-gateway',
+      title: 'Ultrathink Labs Edge MCP',
+      version: release.version,
+    },
+    description: `${toolCount} read-only MCP tools for SEC filings, market depth, token safety, EU statutory compliance, and storefront audits.`,
+    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
+    remotes: [{
+      type: 'streamable-http',
+      url: `${o}/mcp`,
+      supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'],
+    }],
+    authentication: { type: 'none_or_api_key' },
+    documentationUrl: `${o}/llms.txt`,
+    privacyPolicyUrl: `${o}/privacy`,
+    termsOfServiceUrl: `${o}/terms`,
+  };
+}
+
+export function buildAiCatalogJson(origin, toolCount = 41) {
+  const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  return {
+    schema_version: '2026-01',
+    provider: 'ultrathink-labs',
+    version: release.version,
+    mcp_server_card: `${o}/mcp/server-card`,
+    mcp_endpoint: `${o}/mcp`,
+    mcp_tool_count: toolCount,
+    x402_catalog: `${o}/.well-known/x402`,
+    a2a_agent_card: `${o}/.well-known/agent-card.json`,
+    ucp_manifest: `${o}/.well-known/ucp`,
+    api_catalog: `${o}/.well-known/api-catalog`,
+    agent_skills: `${o}/.well-known/agent-skills/index.json`,
+    openapi: `${o}/openapi.json`,
+    llms_txt: `${o}/llms.txt`,
+    skill_md: `${o}/skill.md`,
+  };
+}
+
+export function buildApiCatalogJson(origin) {
+  const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  return {
+    linkset: [
+      {
+        anchor: o,
+        'service-desc': [{ href: `${o}/openapi.json`, type: 'application/openapi+json' }],
+        'service-doc': [
+          { href: `${o}/llms.txt`, type: 'text/markdown' },
+          { href: `${o}/skill.md`, type: 'text/markdown' },
+        ],
+        status: [{ href: `${o}/health`, type: 'application/json' }],
+        describedby: [
+          { href: `${o}/mcp/server-card`, type: 'application/mcp-server-card+json' },
+          { href: `${o}/.well-known/x402`, type: 'application/json' },
+          { href: `${o}/.well-known/ucp`, type: 'application/json' },
+          { href: `${o}/.well-known/agent-card.json`, type: 'application/json' },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildAgentSkillsIndex(origin) {
+  const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
+  const rawBase = 'https://raw.githubusercontent.com/ijgc1020/ultrathink-api-gateway/main/skills';
+  const items = [
+    ['ultrathink-decision-desk', 'All 6 x402 v2 & 41 Remote MCP decision APIs + free sandbox onboarding.'],
+    ['sec-insider-due-diligence', 'SEC EDGAR Form 4 insider clusters, XBRL financials, 8-K Item 4.02 & USAspending leads.'],
+    ['polymarket-clob-edge', 'Polymarket 5-size CLOB VWAP slippage curves, dynamic taker fee & Kalshi cross-venue match.'],
+    ['solana-base-token-safety', 'Dual-chain Solana + Base/EVM token risk verdict fusing GoPlus, DexScreener & RugCheck.'],
+    ['eu-company-compliance-dd', 'Pan-EU/LATAM KYB, French BODACC insolvency, EU VIES VAT, BFSG/DSGVO & Google UCP audits.'],
+  ];
+  return {
+    schema_version: '2026-01',
+    provider: 'ultrathink-labs',
+    version: release.version,
+    install_command: 'npx skills add ijgc1020/ultrathink-api-gateway',
+    primary_skill_md: `${o}/skill.md`,
+    skills: items.map(([name, description]) => ({
+      name,
+      version: release.version,
+      description,
+      url: `${rawBase}/${name}/SKILL.md`,
+      gateway_skill_md: `${o}/skill.md`,
+    })),
   };
 }
 
@@ -278,39 +371,34 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
 
   const mem = UCP_AUDIT_MEMO.get(origin);
   if (mem && mem.exp > Date.now()) return mem.data;
-  if (!signal && UCP_INFLIGHT.has(origin)) return UCP_INFLIGHT.get(origin);
 
   const sharedHit = shared?.origin === origin ? shared : null;
   const runGate = typeof shared?.gate === 'function' ? shared.gate : (fn) => fn();
-  const run = (async () => {
-    const file = (path, maxBytes, timeoutMs, accept) => runGate(() => safeFetchText(origin + path, {
-      timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
-    }));
-    const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
-      file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
-      sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
-      sharedHit?.robots || file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
-      file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
-      file('/.well-known/agent.json', 65_536, 3800, 'application/json'),
-      // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
-      runGate(() => safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal })),
-    ]);
-    const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
-    if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
-    const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
-    const a2a = cards.includes(true) ? true : cards.includes(null) ? null : false;
-    const ucp = observe(ucpResp, false, manifest);
-    const llms = observe(llmsResp, false, r => plainFile(r) && isValidLlmsTxt(r) ? true : null);
-    const robots = observe(robResp, [], r => plainFile(r) && (!r.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text))
-      ? parseBlockedAiBots(r.text) : null);
-    const markdown = observe(mdResp, false, r => /^text\/markdown\b/i.test(r.headers.get('content-type') || ''));
-    const out = auditResult(origin, domain, ucpResp.status || 0, ucp, llms, robots, a2a, markdown, generateUcpManifest(origin));
-    if (out.partial) return out;
-    memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
-    return out;
-  })();
-  if (!signal) UCP_INFLIGHT.set(origin, run);
-  try { return await run; } finally { if (!signal) UCP_INFLIGHT.delete(origin); }
+  const file = (path, maxBytes, timeoutMs, accept) => runGate(() => safeFetchText(origin + path, {
+    timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
+  }));
+  const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
+    file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
+    sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
+    sharedHit?.robots || file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
+    file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
+    file('/.well-known/agent.json', 65_536, 3800, 'application/json'),
+    // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
+    runGate(() => safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal })),
+  ]);
+  const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
+  if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
+  const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
+  const a2a = cards.includes(true) ? true : cards.includes(null) ? null : false;
+  const ucp = observe(ucpResp, false, manifest);
+  const llms = observe(llmsResp, false, r => plainFile(r) && isValidLlmsTxt(r) ? true : null);
+  const robots = observe(robResp, [], r => plainFile(r) && (!r.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text))
+    ? parseBlockedAiBots(r.text) : null);
+  const markdown = observe(mdResp, false, r => /^text\/markdown\b/i.test(r.headers.get('content-type') || ''));
+  const out = auditResult(origin, domain, ucpResp.status || 0, ucp, llms, robots, a2a, markdown, generateUcpManifest(origin));
+  if (out.partial) return out;
+  memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
+  return out;
 }
 
 export function renderTrustBadgeSvg(label, value, colorHex = '#047857') {

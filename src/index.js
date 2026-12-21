@@ -12,7 +12,7 @@ import { TokenSourceUnavailable, engineCompanyComplianceDd, engineEquityDd, engi
 import { FeedUnavailable, engineAppStore, engineAtsJobs, engineBiotech, engineEnrichDomain, engineSeoGeo, engineShopify } from './engines_core.js';
 import { engineChinaModelScope, engineEuCtisTrials, engineEuLatamKyb, engineEuTedTenders, engineFranceBodacc, engineGlobalProductRecalls, engineSpainBoe, engineTaiwanRevenue, engineTariffLookup, KybSourceUnavailable, TariffSourceUnavailable } from './engines_global.js';
 import { auditEuSiteCompliance, createSharedSiteProbes, validateEinvoiceXml } from './engines_compliance.js';
-import { auditUcpAndAgenticCommerce, buildMcpDiscoveryJson, buildSelfUcpManifest, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
+import { auditUcpAndAgenticCommerce, buildAgentSkillsIndex, buildAiCatalogJson, buildApiCatalogJson, buildMcpDiscoveryJson, buildSelfUcpManifest, buildStrictMcpServerCard, renderOgCardSvg, renderTrustBadgeSvg } from './engines_ucp.js';
 import { publicSchemas } from './commerce_profiles.js';
 import { refreshBenchmark } from './ucp_top100_data.js';
 import { renderAtomFeedXml, renderPublicAuditReportHtml, renderUcpLeaderboardHtml, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './leaderboard_html.js';
@@ -74,7 +74,7 @@ const MCP_TOOL_DEFS = [
       when:{type:'string',default:'7d',description:'Recency window such as 12h, 7d, or any.'},
       country:{type:'string',description:'Two-letter country edition code (e.g. US, DE).'},
       lang:{type:'string',description:'Language code (e.g. en, fr-CA).'},
-      limit:{type:'integer',minimum:1,maximum:100,default:15,description:'Maximum articles to return (up to 50 available).'},
+      limit:{type:'integer',minimum:1,maximum:50,default:15,description:'Maximum articles to return (up to 50 available).'},
     },
   }, true],
   ['enrich_domain_tech', 'Extract domain emails, socials, and tech stack fingerprints.', (a) => engineEnrichDomain(a), { domains: { type: 'string', description: 'Comma-separated public domains to enrich.' } }, true],
@@ -110,7 +110,7 @@ const MCP_TOOL_DEFS = [
   ['calculate_eu_epr_lucid', 'Calculate annual EU packaging mass (kg) & obligations for Germany VerpackG (LUCID) and France AGEC/CITEO.', async (a) => [calculateEuEprLucid(a)], { annualOrders: { type: 'integer', description: 'Annual parcel shipments into the EU.' }, paperCardboardGrams: { type: 'number', description: 'Paper/cardboard weight per order in grams.' }, plasticGrams: { type: 'number', description: 'Plastic packaging weight per order in grams.' }, glassGrams: { type: 'number', description: 'Glass packaging weight per order in grams.' }, aluminumGrams: { type: 'number', description: 'Aluminum packaging weight per order in grams.' }, woodGrams: { type: 'number', description: 'Wood packaging weight per order in grams.' }, shipsToGermany: { type: 'boolean', description: 'Whether shipments enter Germany (VerpackG LUCID).' }, shipsToFrance: { type: 'boolean', description: 'Whether shipments enter France (AGEC/CITEO).' } }, false],
   ['equity_dd_verdict', 'SEC Equity DD & Insider Clusters (FREE sandbox for NVDA/AAPL/MSFT/GOOGL/TSLA; all US tickers $0.02 x402 Base/Solana or Pro): Form 4 purchase clusters including private transactions, SEC XBRL revenue/margin/cash/debt, 8-K Item 4.02 risk, 13D/13G, USAspending contracts & verdict.', async (a) => [await engineEquityDd({ ticker: a.ticker || 'NVDA', limit: a.limit || 5, transactionType: a.transaction_type || '', formType: a.form_type || '' })], { ticker: { type: 'string', description: 'US ticker symbol or SEC CIK (NVDA/AAPL/MSFT/GOOGL/TSLA free in sandbox).' }, limit: { type: 'integer', minimum: 1, maximum: 8, description: 'Number of recent ownership filings to inspect (1-8).' }, transaction_type: { type: 'string', description: 'Optional SEC transaction code filter (e.g. P, S, F).' }, form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC ownership form filter.' } }, true],
   ['prediction_market_edge', 'Polymarket CLOB Slippage & Kalshi Edge (FREE sandbox for bitcoin/eth/fed/ai; any market $0.015 x402 Base/Solana or Pro): 5-size VWAP curve ($100-$10k), orderbook imbalance, dynamic taker fee & Kalshi match.', async (a) => [await enginePredictionEdge({ query: a.query || '', slug: a.slug || '', marketId: a.market_id || '' })], { query: { type: 'string', description: 'Market keyword (bitcoin/eth/fed/ai free in sandbox).' }, slug: { type: 'string', description: 'Exact Polymarket market slug.' }, market_id: { type: 'string', description: 'Exact Polymarket condition or market ID.' } }, true],
-  ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address.' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'], description: 'Blockchain network for the token contract.' } }, true],
+  ['token_safety_verdict', 'Solana + Base/EVM Token Safety Verdict (FREE sandbox for SOL/USDC/WETH; any token $0.02 x402 Base/Solana or Pro): GoPlus + DexScreener + RugCheck fusion, risk breakdown & CLEAR/WARN/AVOID gate.', async (a, opts) => [await engineTokenVerdict({ chain: a.chain || '', address: a.address || '', shared: Boolean(opts?.anonymous), ctx: opts?.ctx || null, goplusToken: opts?.goplusToken || '' })], { address: { type: 'string', description: 'Solana base58 mint or EVM 0x token address.' }, chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'], description: 'Blockchain network for the token contract.' } }, true],
   ['company_compliance_dd', 'Pan-EU / LATAM / Global KYB + Site Regulatory Dossier (FREE sandbox for mistral/sap/spotify; any company $0.05 x402 Base/Solana or Pro): FR INSEE/BODACC insolvency, GLEIF LEI, VIES VAT, BFSG/DSGVO & UCP.', async (a) => [await engineCompanyComplianceDd({ renderOwnHomepage, q: a.q || a.query || a.company || '', country: a.country || '', url: a.url || a.domain || '', vatCountry: a.vat_country || a.vatCountry || '', vatNumber: a.vat_number || a.vatNumber || a.vat || '' })], { q: { type: 'string', description: 'Company name, SIREN, or LEI (mistral/sap/spotify free in sandbox).' }, country: { type: 'string', description: 'Name/ID search in FR, PL, CZ, NO, BR or GLOBAL. Use vat_country for VAT lookup.' }, url: { type: 'string', description: 'Optional public website URL for BFSG/DSGVO and UCP audit.' }, vat_country: { type: 'string', description: 'Two-letter EU country prefix for VIES VAT validation.' }, vat_number: { type: 'string', description: 'EU VAT registration number to validate via VIES.' } }, true],
   ['safe_web_extract', 'Injection-screened URL to Clean Markdown (FREE sandbox up to 12000 characters for eurocompliancestudio.com/example.com; any URL $0.015 x402 Base/Solana or Pro): SSRF-hardened Markdown, headings, OpenGraph, JSON-LD, tokens & injection scan.', async (a) => [await engineWebExtract({ url: a.url || 'https://eurocompliancestudio.com', maxChars: a.max_chars || 12000, renderOwnHomepage })], { url: { type: 'string', description: 'Public HTTPS URL to extract.' }, max_chars: { type: 'integer', minimum:500, maximum:50000, default:12000, description: 'Maximum extracted Markdown characters (500-50000).' } }, true],
 ];
@@ -255,18 +255,18 @@ async function readJsonObject(request) {
 
 // Share only the allowlisted public sample computation. Request IDs, upgrade
 // links, access checks, private inputs and Pro results never enter the cache.
-const DEMO_TTL = Object.freeze({equity:180, prediction:15, token:45, compliance:300, web:120});
-const PAID_TTL = {equity:180, prediction:12, token:30, compliance:300, web:60};
+const DEMO_TTL = Object.freeze({equity:180, prediction:15, token:180, compliance:300, web:120});
+const PAID_TTL = {equity:180, prediction:12, token:60, compliance:300, web:60};
 const DECISIONS = new Map(Array.from(PAID_MCP_TOOLS, ([name,meta]) =>
   [meta.path,{...meta,entry:MCP_TOOL_MAP.get(name)}]));
 const DEMOS = new Map(Array.from(DECISIONS, ([path,meta]) => [path.replace('/x402/','/demo/'),meta]));
-async function publicToolSample(entry,args,kind,ctx,share) {
+async function publicToolSample(entry,args,kind,ctx,share,env = null) {
   const fields = Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0);
   const eligible = share && fields.every(([,value]) => String(value).length <= 128) &&
     (!args.url || /^https?:\/\/[a-z0-9.-]+\/?$/i.test(args.url));
   const cacheKey = eligible ? JSON.stringify([kind === 'equity' ? 'public-sec-452' : kind === 'compliance' ? 'public-site-452' : 'public',entry[0],fields]) : '';
   return runEdgeCached(cacheKey,DEMO_TTL[kind],async()=>{
-    const [record] = await entry[2](args);
+    const [record] = await entry[2](args, { anonymous: Boolean(share), ctx, goplusToken: String(env?.GOPLUS_ACCESS_TOKEN || '').trim() });
     if (!record || record.error || record.__httpError) throw Object.assign(new Error(record?.error || 'No result.'), {statusCode:record?.status});
     return record;
   },ctx);
@@ -322,7 +322,7 @@ function requestOptions(request, env, ctx) {
   const anonymous = String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase()==='open' &&
     !/\bno-store\b/i.test(request.headers.get('cache-control')||'') &&
     !['authorization','cookie','x-api-key','x-rapidapi-proxy-secret','x-zyla-secret','x-zyla-proxy-secret','payment-signature','x-payment'].some(k=>Boolean(request.headers.get(k)?.trim()));
-  return { anonymous, tariffs:env?.US_TARIFF_SOURCE, assets:env?.ASSETS, cacheSeconds:anonymous ? (env?.CACHE_TTL_SEC ?? 180) : 0, ctx };
+  return { anonymous, tariffs:env?.US_TARIFF_SOURCE, assets:env?.ASSETS, goplusToken:String(env?.GOPLUS_ACCESS_TOKEN || '').trim(), cacheSeconds:anonymous ? (env?.CACHE_TTL_SEC ?? 180) : 0, ctx };
 }
 
 function providerDetails(err) {
@@ -373,11 +373,29 @@ function unmeasuredUcp(site) {
 async function handleMcp(request, env, origin, ctx) {
   const raw = await readBoundedText(request);
   if (raw === null) return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Payload exceeds 1 MB limit' } }, 413);
-  let body;
-  try { body = JSON.parse(raw || '{}'); }
+  let parsed;
+  try { parsed = JSON.parse(raw || '{}'); }
   catch { return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: invalid JSON' } }, 400); }
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0 || parsed.length > 10) {
+      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: batch must contain 1 to 10 JSON-RPC 2.0 objects' } }, 400, { 'cache-control': 'no-store' });
+    }
+    const items = [];
+    for (const item of parsed) {
+      const res = await handleMcpSingle(item, JSON.stringify(item), request, env, origin, ctx, true);
+      if (res.status === 202) continue;
+      items.push(await res.json());
+    }
+    if (!items.length) return new Response(null, { status: 202, headers: { 'access-control-allow-origin': '*' } });
+    return jsonResponse(items, 200, { 'cache-control': 'private, no-store' });
+  }
+  return await handleMcpSingle(parsed, raw, request, env, origin, ctx, false);
+}
+
+async function handleMcpSingle(body, raw, request, env, origin, ctx, isBatchItem = false) {
   if (!body || typeof body !== 'object' || Array.isArray(body) || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
-    return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: expected JSON-RPC 2.0 object with string method' } }, 400);
+    const isEmptyObjProbe = Boolean(body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0);
+    return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: expected JSON-RPC 2.0 object with string method' } }, (isBatchItem || isEmptyObjProbe) ? 200 : 400, { 'cache-control': 'no-store' });
   }
   const { id, method, params } = body;
   if (method.startsWith('notifications/') || (id === undefined && method === 'initialized')) return new Response(null, { status: 202, headers: { 'access-control-allow-origin': '*' } });
@@ -456,7 +474,7 @@ async function handleMcp(request, env, origin, ctx) {
         options.anonymous=false;
         options.cacheSeconds=0;
       }
-      const sample = freeSandbox ? await publicToolSample(entry,args,paidMeta.demoKind,ctx,options.anonymous) : null;
+      const sample = freeSandbox ? await publicToolSample(entry,args,paidMeta.demoKind,ctx,options.anonymous,env) : null;
       const rows = sample ? [sample.data] : await entry[2](args,options);
       const failure = rows.find(r => r?.__httpError) || (rows.length && rows.every(r => r?.error) ? rows[0] : null);
       // Validation-only tools can also emit an error row, without an HTTP read.
@@ -485,7 +503,7 @@ async function handleMcp(request, env, origin, ctx) {
         return jsonResponse({jsonrpc:'2.0',id:rpcId,result:{isError:true,structuredContent:report,
           content:[{type:'text',text:JSON.stringify(report)}]}},200,{'cache-control':'private, no-store'});
       }
-      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } },
+      return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload } },
         200, { 'cache-control': 'private, no-store' });
     } catch (err) {
       const link = err instanceof FeedUnavailable && err.source === 'GOOGLE_NEWS' ? err.searchUrl
@@ -545,6 +563,8 @@ function renderHealth(origin) {
     compare_url: `${origin}/compare`, widget_js_url: `${origin}/widget.js`, feed_url: `${origin}/feed.xml`,
     ucp_url: `${origin}/.well-known/ucp`, a2a_agent_card_url: `${origin}/.well-known/agent-card.json`,
     mcp_discovery_url: `${origin}/.well-known/mcp.json`, mcp_server_card_url: `${origin}/.well-known/mcp/server-card.json`,
+    mcp_strict_server_card_url: `${origin}/mcp/server-card`, api_catalog_url: `${origin}/.well-known/api-catalog`,
+    ai_catalog_url: `${origin}/.well-known/ai-catalog.json`, agent_skills_url: `${origin}/.well-known/agent-skills/index.json`,
     whatagentsbuy_url: 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com',
     glama_url: 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway',
     npm_cli_url: 'https://www.npmjs.com/package/ultrathink-decision-desk',
@@ -620,7 +640,7 @@ export default {
       if (x402Spec) {
         const route = DECISIONS.get(path);
         // Insider trades shares SEC parsing with equity, with a 10-filing limit.
-        const execute = route ? async args => (await route.entry[2](args))[0] :
+        const execute = route ? async args => (await route.entry[2](args, { anonymous: true, ctx, goplusToken: String(env?.GOPLUS_ACCESS_TOKEN || '').trim() }))[0] :
           args => engineEquityDd({ticker:args.ticker,limit:args.limit,transactionType:args.transaction_type,
             formType:args.form_type,engineName:'x402-insider-trades'});
         return await handleX402Request(request,env,url.origin,x402Spec,execute,{cacheTtlSec:route ? PAID_TTL[route.demoKind] : 180,ctx});
@@ -651,7 +671,7 @@ export default {
         }
         try {
           const share = !isPro && requestOptions(request,env,ctx).anonymous;
-          const cached = await publicToolSample(dCfg.entry,args,dCfg.demoKind,ctx,share);
+          const cached = await publicToolSample(dCfg.entry,args,dCfg.demoKind,ctx,share,env);
           const stamped = await stampReceipt({
             ...cached.data,
             ...(dCfg.demoKind === 'equity' ? {engine: isPro ? 'x402-equity-dd' : 'demo-equity-dd'} : {}),
@@ -726,14 +746,14 @@ export default {
         if (!getHandler) return jsonResponse({ error: 'Not found', studio: `${origin}/studio`, endpoints: OPENAPI_PATHS }, 404, { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' });
         const ttl = clampInt(env?.CACHE_TTL_SEC, 180, 0, 3600);
         const opts = requestOptions(request,env,ctx);
+        const sp = new URLSearchParams([...url.searchParams.entries()].filter(([k]) => !/^utm_|^fbclid$/i.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+        const isPrivate = !opts.anonymous || !publicCoordinates(path,sp);
         // Pin the immutable weekly file before consulting the response cache.
         // An unavailable signal is part of this dated record, not a live error.
         if (path==='/v1/ucp-leaderboard') {
-          await refreshBenchmark(ctx);
+          if (!isPrivate) await refreshBenchmark(ctx);
           opts.benchmark={...UCP_BENCHMARK_META,rows:UCP_BENCHMARK_ROWS};
         }
-        const sp = new URLSearchParams([...url.searchParams.entries()].filter(([k]) => !/^utm_|^fbclid$/i.test(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-        const isPrivate = !opts.anonymous || !publicCoordinates(path,sp);
         const revision=opts.benchmark ? 'ucp-v2-'+opts.benchmark.measured_at_utc.slice(0,19).replace(/[:-]/g,'') :
           ['/v1/ucp-audit','/v1/ucp-compare','/v1/eu-site-compliance'].includes(path) ? 'site-452' : 'v452';
         const cacheKey = isPrivate ? '' : `${origin}/${revision}${path}${sp.toString() ? `?${sp.toString()}` : ''}`;
@@ -868,6 +888,10 @@ export default {
       if (path === '/.well-known/ucp') return cachedStatic(request, `wkucp:${origin}`, () => JSON.stringify(buildSelfUcpManifest(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') return cachedStatic(request, `wka2a:${origin}`, () => JSON.stringify(buildA2aAgentCard(origin, MCP_TOOL_DEFS.length)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/mcp.json' || path === '/.well-known/mcp/server-card.json') return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, MCP_DISCOVERY_TOOLS)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/mcp/server-card') return cachedStatic(request, `mcpcard:${origin}`, () => JSON.stringify(buildStrictMcpServerCard(origin, MCP_TOOL_DEFS.length)), 'application/mcp-server-card+json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/ai-catalog.json') return cachedStatic(request, `aicat:${origin}`, () => JSON.stringify(buildAiCatalogJson(origin, MCP_TOOL_DEFS.length)), 'application/json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/api-catalog') return cachedStatic(request, `apicat:${origin}`, () => JSON.stringify(buildApiCatalogJson(origin)), 'application/linkset+json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/agent-skills/index.json') return cachedStatic(request, `askills:${origin}`, () => JSON.stringify(buildAgentSkillsIndex(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/robots.txt') return cachedStatic(request, `rob:${origin}`, () => ROBOTS_TXT(origin), 'text/plain', CC_ASSET);
       if (path === '/sitemap.xml') return cachedStatic(request, `sm:${origin}`, () => buildSitemapXml(origin, SITEMAP_EXTRA), 'application/xml', CC_HTML);
       if (path === '/feed.xml') return cachedStatic(request, `feed:${snapshot}:${origin}`, () => renderAtomFeedXml(origin), 'application/atom+xml', CC_HTML);

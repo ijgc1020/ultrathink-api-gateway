@@ -5,6 +5,7 @@ import release from '../server.json' with { type:'json' };
 import { SITE_VALUE } from './site_inputs.js';
 import { documents } from './document_schemas.js';
 import { X402_ROUTE_MAP } from './x402.js';
+import { TEMPO_USDC_ASSET } from './mpp.js';
 import { DEMO_COMPLIANCE_QUERIES, DEMO_EQUITY_TICKERS, DEMO_PREDICTION_QUERIES, DEMO_TOKEN_ADDRESSES } from './edge_cache.js';
 import { memoSet } from './utils.js';
 
@@ -28,7 +29,16 @@ export const DUTY_NUMBERS = {
 };
 
 const JSON_BODY = { required: true, content: { 'application/json': { schema: { type: 'object' } } } };
-const TEXT_BODY = { required: true, content: { 'text/plain': { schema: { type: 'string' } }, 'application/json': { schema: { type: 'object' } } } };
+const TEXT_BODY = {
+  required: true,
+  content: {
+    'text/plain': { schema: { type: 'string' } },
+    'application/json': { schema: { type: 'object' } },
+    'application/xml': { schema: { type: 'string' } },
+    'text/csv': { schema: { type: 'string' } },
+    'application/geo+json': { schema: { type: 'object' } },
+  },
+};
 const STD_RES = { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object' } } } }, 400: { description: 'Invalid request' }, 401: { description: 'Unauthorized' } };
 
 const ref = name => ({ $ref: '#/components/schemas/'+name });
@@ -332,10 +342,12 @@ function decisionResponses(paid, sec, token) {
   return {
     200: response('JSON record. Check source status and partial coverage.',result,paid ? {
       'PAYMENT-RESPONSE':encoded('Settlement receipt when paid via x402. Absent with Pro access.'),
+      'Payment-Receipt':encoded('Base64url MPP receipt when paid via Tempo MPP. Absent with x402 or Pro access.'),
     } : undefined),
     400: response('Invalid request. Correct the input before retrying.','DecisionError'),
     402: paid ? response('Unsigned quote or rejected authorization. Inspect the challenge before proceeding.','Challenge',{
       'PAYMENT-REQUIRED':encoded('x402 v2 payment challenge. Review the network, asset, amount and payee.'),
+      'WWW-Authenticate':{description:'MPP Payment challenge (Tempo Mainnet USDC.e charge intent) when MPP is enabled.',schema:text},
     }) : response('Outside the free demo. No PAYMENT-REQUIRED header. Request an unsigned quote on the indicated x402 route with the same arguments.','DemoLimit'),
     ...(paid ? {502:response('Settlement outcome unknown. Reconcile before retrying.','SettlementUnknown')} : {}),
     503: response(paid ? 'Verification or required data unavailable. Settlement skipped.' : 'Demo data unavailable.','DecisionError'),
@@ -395,7 +407,7 @@ const ENDPOINTS = [
   ['/v1/demo/equity-dd', 'get', 'getDemoEquityDd', 'Free SEC filing sample for five tickers', queryParameters(X402_ROUTE_MAP.get('/v1/x402/equity-dd'),true)],
   ['/v1/demo/prediction-edge', 'get', 'getDemoPredictionEdge', 'Free market depth and slippage sample', [p('query','string','bitcoin',[...DEMO_PREDICTION_QUERIES].filter(Boolean))]],
   ['/v1/demo/token-verdict', 'get', 'getDemoTokenVerdict', 'Free token risk sample for wrapped SOL, Solana USDC, Base USDC and Base WETH', [p('address','string','So11111111111111111111111111111111111111112',[...DEMO_TOKEN_ADDRESSES]),p('chain','string',undefined,['solana','base'])]],
-  ['/v1/demo/company-compliance-dd', 'get', 'getDemoCompanyComplianceDd', 'Free company lookup sample', [p('q','string','mistral',[...DEMO_COMPLIANCE_QUERIES]),p('country','string','FR',X402_ROUTE_MAP.get('/v1/x402/company-compliance-dd').inputSchema.country.enum)]],
+  ['/v1/demo/company-compliance-dd', 'get', 'getDemoCompanyComplianceDd', 'Free company lookup sample', [p('q','string','mistral',[...DEMO_COMPLIANCE_QUERIES]),p('country','string','FR',X402_ROUTE_MAP.get('/v1/x402/company-compliance-dd').inputSchema.country.enum),p('url','string',undefined,['https://eurocompliancestudio.com','https://example.com','https://mistral.ai'])]],
   ['/v1/demo/web-extract', 'get', 'getDemoWebExtract', 'Free extraction sample for eurocompliancestudio.com and example.com', queryParameters(X402_ROUTE_MAP.get('/v1/x402/web-extract'),true)],
 ];
 
@@ -460,7 +472,7 @@ export function buildOpenApi(origin) {
     }
     if (path==='/v1/google-news') {
       op.description+=' Use q in REST. Separate searches with commas or repeat q. Supply other fields once. Up to 50 articles can be returned.';
-      op.parameters=parameters.map(p=>p.name==='limit' ? {...p,schema:{...p.schema,minimum:1,maximum:100}} : p);
+      op.parameters=parameters.map(p=>p.name==='limit' ? {...p,schema:{...p.schema,minimum:1,maximum:50}} : p);
     }
     if (path==='/v1/eu-kyb-registry') {
       op.description='Use q for a company search (registry default FR). For VIES, supply an issuer-prefixed VAT number or both vat_country and vat_number. Validation alone cannot establish a company identity. Supply each field once.';
@@ -481,8 +493,17 @@ export function buildOpenApi(origin) {
       if (paid) {
         op.summary = summary+' · '+paid.priceUsd.toFixed(3)+' USDC';
         op.parameters = queryParameters(paid);
-        op.security = [{ApiKeyAuth:[]},{PaymentSignature:[]},{}];
-        op.description = 'Send an unsigned GET without credentials for a quote. For execution, use a Pro key or an authorized x402 v2 client on Base or Solana. Preserve the original URL and query. Catalog examples are illustrative. Reconcile any signed timeout before retrying.' + (sec ? ' '+secScope : '');
+        op.security = [{ApiKeyAuth:[]},{PaymentSignature:[]},{PaymentAuth:[]},{}];
+        op['x-payment-info'] = {
+          offers: [{
+            method: 'tempo',
+            intent: 'charge',
+            amount: String(paid.amountAtomic),
+            currency: TEMPO_USDC_ASSET,
+            description: summary,
+          }],
+        };
+        op.description = 'Send an unsigned GET without credentials for a quote. For execution, use a Pro key, an authorized x402 v2 client on Base or Solana, or an MPP Tempo USDC.e client. Preserve the original URL and query. Catalog examples are illustrative. Reconcile any signed timeout before retrying.' + (sec ? ' '+secScope : '');
         if (path.endsWith('/company-compliance-dd')) op.description += ' Supply q, url or vat_number. FR is the registry default only. For VIES, use an issuer-prefixed VAT number or both vat_country and vat_number.';
         if (path.endsWith('/prediction-edge')) op.description += ' Use only one of slug and market_id.';
       }
@@ -494,6 +515,14 @@ export function buildOpenApi(origin) {
   }
   const spec = {
     openapi: '3.1.0',
+    'x-service-info': {
+      categories: ['data', 'search', 'blockchain', 'web'],
+      docs: {
+        homepage: 'https://eurocompliancestudio.com',
+        apiReference: `${o}/openapi.json`,
+        llms: `${o}/llms.txt`,
+      },
+    },
     info: {
       title: 'Ultrathink Labs Global Edge Data, Google UCP, EU Compliance & x402 v2 Agent Decision API',
       version: release.version,
@@ -509,6 +538,7 @@ export function buildOpenApi(origin) {
       schemas,
       securitySchemes: {
         PaymentSignature: { type:'apiKey', in:'header', name:'PAYMENT-SIGNATURE', description:'Base64 x402 v2 authorization for a reviewed quote. Omit when requesting a quote.' },
+        PaymentAuth: { type:'apiKey', in:'header', name:'Authorization', description:'MPP Payment credential (Authorization: Payment <base64url>) for Tempo Mainnet USDC.e.' },
         ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
         BearerAuth: { type: 'http', scheme: 'bearer' },
       },

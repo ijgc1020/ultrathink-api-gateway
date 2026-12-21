@@ -28,13 +28,14 @@ function fixture(t, match = async()=>undefined) {
 const api = (path,headers={},env={})=>worker.fetch(new Request(origin+path,{headers}),env,ctx);
 const jobs = '/v1/ats-jobs?companies=greenhouse:';
 
-test('128 identical requests share the regional read and work, with independent bodies and validators',async t=>{
-  let release;
-  const waiting=new Promise(done=>{release=done;});
-  const counts=fixture(t,()=>waiting);
+test('warm public API cache serves 128 subsequent requests from isolate memory with independent bodies and validators',async t=>{
+  const counts=fixture(t);
   const path=jobs+'parallel&keywords=Staff';
+  const warm=await api(path);
+  assert.equal(warm.status,200);
+  assert.equal(warm.headers.get('x-edge-cache'),'MISS');
+  assert.deepEqual(counts,{reads:1,writes:1,builds:1});
   const calls=Array.from({length:128},(_,i)=>api(path,i===1?{'if-none-match':'*'}:{}));
-  release();
   const responses=await Promise.all(calls);
   assert.deepEqual(counts,{reads:1,writes:1,builds:1});
   assert.equal(responses[1].status,304);
@@ -43,7 +44,7 @@ test('128 identical requests share the regional read and work, with independent 
   for (const [i,res] of responses.entries()) {
     if (i===1) continue;
     assert.equal(res.status,200);
-    assert.equal(res.headers.get('x-edge-cache'),i?'COALESCED':'MISS');
+    assert.equal(res.headers.get('x-edge-cache'),'MEM-HIT');
     assert.equal(res.headers.has('x-changed'),i===0);
     assert.equal((await res.json()).data[0].title,'Staff engineer');
   }
@@ -99,7 +100,7 @@ test('private, invalid or unreadable regional responses fall through to fresh da
   assert.equal(counts.builds,cases.length);
 });
 
-test('a failed public computation releases all waiters and the next call can recover',async t=>{
+test('a failed public computation is never cached and the next call recovers cleanly',async t=>{
   const counts=fixture(t);
   for (const fails of ['error','response']) {
     const key=origin+'/test/'+fails;
@@ -109,18 +110,19 @@ test('a failed public computation releases all waiters and the next call can rec
       if (fails==='error') throw Error('offline');
       return {noCache:true,response:Response.json({error:'offline'},{status:503})};
     },ctx,false,true);
-    const all=await Promise.allSettled(Array.from({length:16},get));
+    const [first]=await Promise.allSettled([get()]);
     assert.equal(calls,1);
-    for(const item of all) {
-      if(fails==='error') assert.equal(item.reason.message,'offline');
-      else {
-        assert.equal(item.value.status,503);
-        assert.match(item.value.headers.get('cache-control'),/no-store/);
-        assert.equal((await item.value.json()).error,'offline');
-      }
+    if(fails==='error') assert.equal(first.reason.message,'offline');
+    else {
+      assert.equal(first.value.status,503);
+      assert.match(first.value.headers.get('cache-control'),/no-store/);
+      assert.equal((await first.value.json()).error,'offline');
     }
     assert.equal(await (await get()).text(),'recovered');
     assert.equal(calls,2);
+    const warm=await Promise.all(Array.from({length:16},get));
+    assert.equal(calls,2);
+    for (const r of warm) assert.equal(await r.text(),'recovered');
   }
   assert.equal(counts.writes,2);
 });

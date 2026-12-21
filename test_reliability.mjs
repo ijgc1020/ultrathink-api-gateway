@@ -14,13 +14,16 @@ const call = (path, body) => worker.fetch(new Request('https://api.eurocomplianc
 const mcp = async (name, args) => (await (await call('/mcp', {jsonrpc:'2.0', id:1, method:'tools/call',
   params:{name,arguments:args}})).json()).result;
 
-test('concurrent cache fills share one computation but never object references', async () => {
+test('warm value cache reuses computations safely without sharing object references or cross-request promises', async () => {
   clearL1EdgeCache();
   let count=0;
   const fill = () => runEdgeCached('one',20,async () => ({rows:[++count]}));
+  const first=await fill();
+  assert.equal(first.cacheStatus,'MISS');
+  assert.equal(count,1);
   const batch=await Promise.all(Array.from({length:128},fill));
   assert.equal(count,1);
-  assert.equal(batch.filter(r=>r.cacheStatus === 'COALESCED').length,127);
+  assert.equal(batch.filter(r=>r.cacheStatus === 'L1_HIT').length,128);
   batch[0].data.rows.push(2);
   batch[1].data.rows.push(3);
   assert.deepEqual(batch[2].data.rows,[1]);
@@ -31,7 +34,7 @@ test('a rejected or incomplete fill never poisons subsequent requests',async()=>
   let count=0;
   const fail=()=>runEdgeCached('retry',30,async()=>{count++; throw Error('offline');});
   const results=await Promise.allSettled([fail(),fail(),fail()]);
-  assert.equal(count,1);
+  assert.equal(count,3);
   assert(results.every(r=>r.status==='rejected'));
   for (const payload of [{partial:true},{site_compliance:{partial:true}},{error:'bad'}, {sources_checked:['sec_unavailable']}]) {
     assert(!isCacheablePayload(payload));

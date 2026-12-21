@@ -19,11 +19,12 @@ async function tool(name,args,id=1) {
 }
 beforeEach(clearL1EdgeCache);
 
-test('coalesces only identical public feed reads across REST and MCP',async t=>{
+test('reuses warm public feed reads across REST and MCP without cross-request promise sharing',async t=>{
   const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json([post]));
-  const requests=Array.from({length:64},(_,i)=>i%2===0 ? fetchLocal(path).then(r=>r.json()) :
-    tool('substack_archive',{publications:newsletter,limit:1},i));
-  const results=await Promise.all(requests);
+  const first=await fetchLocal(path).then(r=>r.json());
+  const requests=Array.from({length:63},(_,i)=>i%2===0 ? tool('substack_archive',{publications:newsletter,limit:1},i+1) :
+    fetchLocal(path).then(r=>r.json()));
+  const results=[first, ...(await Promise.all(requests))];
   assert.equal(fetch.mock.callCount(),1);
   assert.equal(results.filter(r=>r.feed.cache_status==='MISS').length,1);
   assert.equal(new Set(results.map(r=>r.feed.fetched_at)).size,1);

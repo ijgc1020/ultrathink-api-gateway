@@ -1,5 +1,5 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
-import { archiveURL } from './usitc_release.js';
+import { archiveURL, newestEdition } from './usitc_release.js';
 import { fetchText, foldAsciiLower } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
@@ -9,8 +9,6 @@ const reference = { edition, published, url, sha256, archive:archiveURL, catalog
 const HOUR = 3600000;
 let observed;
 let cachedIndex = null;
-let loadingIndex = null;
-let loadingSchedule = null;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
@@ -32,33 +30,27 @@ async function readIndexPayload(assets) {
 
 async function loadIndex(assets) {
   if (cachedIndex) return cachedIndex;
-  if (loadingIndex) return loadingIndex;
-  loadingIndex = (async () => {
-    const data = await readIndexPayload(assets);
-    if (!data?.chapters || typeof data.pool !== 'string') {
-      throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
-    }
-    const chapterKeys = Object.keys(data.chapters).sort();
-    const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, foldAsciiLower(data.chapters[k])]));
-    cachedIndex = {
-      chapters: data.chapters,
-      chaptersLower,
-      chapterKeys,
-      pool: data.pool,
-    };
-    return cachedIndex;
-  })().finally(() => { loadingIndex = null; });
-  return loadingIndex;
+  const data = await readIndexPayload(assets);
+  if (!data?.chapters || typeof data.pool !== 'string') {
+    throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
+  }
+  const chapterKeys = Object.keys(data.chapters).sort();
+  const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, foldAsciiLower(data.chapters[k])]));
+  cachedIndex = {
+    chapters: data.chapters,
+    chaptersLower,
+    chapterKeys,
+    pool: data.pool,
+  };
+  return cachedIndex;
 }
 
 export function clearHtsIndexCache() {
   cachedIndex = null;
-  loadingIndex = null;
 }
 
 export function clearHtsScheduleCache() {
   observed = undefined;
-  loadingSchedule = null;
 }
 
 export function catalogStatus(html,now) {
@@ -87,28 +79,41 @@ export function catalogStatus(html,now) {
 }
 
 // The published schedule is a dated reference. A missing, stale, or newer
-// catalog disables automatic estimates. No search or shipment data is sent.
+// catalog disables automatic estimates. When Data.gov harvest lags past 14 days
+// within the same calendar year, fall back to the authoritative USITC archive list.
 async function schedule() {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
-  if (loadingSchedule) return loadingSchedule;
-  loadingSchedule = (async () => {
-    const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
+  const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
+    retries:0, requireFull200:true, redirect:'manual'});
+  let doneAt = Date.now();
+  let latest = res.ok && catalogStatus(res.text, doneAt);
+  const year = edition.slice(0, 4);
+  if (!latest && new Date(doneAt).getUTCFullYear() === Number(year)) {
+    const arch = await fetchText(archiveURL, {maxBytes:512000, cfCacheTtl:900, timeoutMs:4200,
       retries:0, requireFull200:true, redirect:'manual'});
-    const doneAt = Date.now();
-    const latest = res.ok && catalogStatus(res.text,doneAt);
-    const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
-    const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
-    if (latest) {
-      const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
-      const rollover = Date.UTC(Number(edition.slice(0,4))+1,0,1);
-      observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
-    } else {
-      observed = { info, at:doneAt, until:doneAt+60_000 };
+    doneAt = Date.now();
+    const primary = arch.ok && newestEdition(arch.text);
+    if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
+      if (primary.edition !== edition || primary.url === url) {
+        latest = {
+          latest_edition: primary.edition,
+          catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
+          verified_via: 'usitc_archive',
+        };
+      }
     }
-    return info;
-  })().finally(() => { loadingSchedule = null; });
-  return loadingSchedule;
+  }
+  const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
+  const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
+  if (latest) {
+    const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
+    const rollover = Date.UTC(Number(year)+1,0,1);
+    observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
+  } else {
+    observed = { info, at:doneAt, until:doneAt+60_000 };
+  }
+  return info;
 }
 
 function pooled(pool, offset) {

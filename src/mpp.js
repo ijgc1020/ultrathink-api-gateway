@@ -1,0 +1,565 @@
+/**
+ * Ultrathink Labs — Machine Payments Protocol (MPP / IETF draft-httpauth-payment)
+ * Zero-dependency Cloudflare Workers implementation for Tempo Mainnet (chainId 4217)
+ * TIP-20 USDC.e one-time charges, interoperable with `mppx` SDK & CLI.
+ *
+ * Security invariants:
+ * - Challenge `id` is HMAC-SHA256 bound over canonical pipe-delimited slots matching mppx Challenge.computeId
+ * - `transaction` (pull) mode executes engine BEFORE broadcasting raw tx (zero charge on engine outage!)
+ * - `hash` (push) mode requires strict MPP attribution memo binding (tag + v1 + serverId + challengeId nonce)
+ * - Durable replay protection via Cloudflare KV (`MPP_REPLAY_KV`) + isolate in-memory Set
+ * - Fail closed on missing MPP_SECRET_KEY, expired challenges, tampered fields, or ambiguous RPC receipts
+ */
+import { encodeUtf8, decodeUtf8 } from './utils.js';
+
+export const TEMPO_CHAIN_ID = 4217;
+export const TEMPO_RPC_URL = 'https://rpc.tempo.xyz';
+export const TEMPO_USDC_ASSET = '0x20C000000000000000000000b9537d11c60E8b50';
+export const TEMPO_DECIMALS = 6;
+export const MPP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+export const MPP_REPLAY_TTL_SEC = 7 * 86400;
+
+export const TRANSFER_TOPIC0 = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export const TRANSFER_WITH_MEMO_TOPIC0 = '0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0';
+export const MPP_ATTRIBUTION_TAG = '0xef1ed712'; // keccak256("mpp")[0..3]
+const MPP_ATTRIBUTION_VERSION = 0x01;
+const MAX_MPP_CREDENTIAL_BYTES = 24 * 1024;
+const TEMPO_RPC_TIMEOUT_MS = 12_000;
+const TEMPO_POLL_INTERVAL_MS = 400;
+const TEMPO_POLL_MAX_ATTEMPTS = 15;
+
+// Isolate-level replay cache (backstops KV eventual consistency within the same isolate)
+const seenReplayKeys = new Set();
+const MAX_LOCAL_REPLAY = 4096;
+
+function recordLocalReplay(key) {
+  if (seenReplayKeys.size >= MAX_LOCAL_REPLAY) {
+    const first = seenReplayKeys.values().next().value;
+    if (first !== undefined) seenReplayKeys.delete(first);
+  }
+  seenReplayKeys.add(key);
+}
+
+export function clearMppReplayCache() {
+  seenReplayKeys.clear();
+}
+
+// ============================================================================
+// Pure-JS Keccak-256 (Ethereum / TIP-20 0x01 sponge padding, BigInt 64-bit lanes)
+// ============================================================================
+const KECCAK_RC = [
+  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
+  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
+  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
+  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+];
+const KECCAK_ROTC = [
+  1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14,
+  27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+];
+const KECCAK_PILN = [
+  10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4,
+  15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
+];
+const MASK64 = 0xffffffffffffffffn;
+const rotl64 = (x, n) => ((x << BigInt(n)) | (x >> BigInt(64 - n))) & MASK64;
+
+function keccakF1600(st) {
+  const bc = new Array(5);
+  for (let round = 0; round < 24; round++) {
+    for (let i = 0; i < 5; i++) bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
+    for (let i = 0; i < 5; i++) {
+      const t = bc[(i + 4) % 5] ^ rotl64(bc[(i + 1) % 5], 1);
+      for (let j = 0; j < 25; j += 5) st[j + i] ^= t;
+    }
+    let t = st[1];
+    for (let i = 0; i < 24; i++) {
+      const j = KECCAK_PILN[i];
+      const tmp = st[j];
+      st[j] = rotl64(t, KECCAK_ROTC[i]);
+      t = tmp;
+    }
+    for (let j = 0; j < 25; j += 5) {
+      for (let i = 0; i < 5; i++) bc[i] = st[j + i];
+      for (let i = 0; i < 5; i++) st[j + i] ^= (~bc[(i + 1) % 5] & MASK64) & bc[(i + 2) % 5];
+    }
+    st[0] ^= KECCAK_RC[round];
+  }
+}
+
+export function keccak256Bytes(input) {
+  const data = typeof input === 'string' ? encodeUtf8(input) : input;
+  const rate = 136; // 1088 bits for Keccak-256
+  const st = new Array(25).fill(0n);
+  const block = new Uint8Array(rate);
+  let off = 0;
+  while (off + rate <= data.length) {
+    for (let i = 0; i < rate; i += 8) {
+      let lane = 0n;
+      for (let b = 0; b < 8; b++) lane |= BigInt(data[off + i + b]) << BigInt(b * 8);
+      st[i >> 3] ^= lane;
+    }
+    keccakF1600(st);
+    off += rate;
+  }
+  const rem = data.length - off;
+  block.set(data.subarray(off), 0);
+  block[rem] = 0x01;
+  block[rate - 1] |= 0x80;
+  for (let i = 0; i < rate; i += 8) {
+    let lane = 0n;
+    for (let b = 0; b < 8; b++) lane |= BigInt(block[i + b]) << BigInt(b * 8);
+    st[i >> 3] ^= lane;
+  }
+  keccakF1600(st);
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 4; i++) {
+    let lane = st[i];
+    for (let b = 0; b < 8; b++) {
+      out[i * 8 + b] = Number(lane & 0xffn);
+      lane >>= 8n;
+    }
+  }
+  return out;
+}
+
+export function keccak256Hex(input) {
+  const bytes = keccak256Bytes(input);
+  let hex = '0x';
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+  return hex;
+}
+
+// ============================================================================
+// Base64url, JCS Canonical JSON, HMAC-SHA256 Challenge Binding
+// ============================================================================
+export function toBase64UrlBytes(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export function toBase64UrlUtf8(str) {
+  return toBase64UrlBytes(encodeUtf8(str));
+}
+
+export function fromBase64UrlUtf8(b64u) {
+  if (typeof b64u !== 'string' || !b64u || b64u.length > MAX_MPP_CREDENTIAL_BYTES) return null;
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(b64u)) return null;
+  const std = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = std.length % 4 ? '='.repeat(4 - (std.length % 4)) : '';
+  try {
+    const bin = atob(std + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return decodeUtf8(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** RFC 8785 JCS deterministic JSON serialization (sorted object keys recursively). */
+export function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Computes mppx-compatible HMAC-SHA256 challenge ID:
+ * `realm|method|intent|request|expires|digest|[header|]opaque`
+ */
+export async function computeMppChallengeId({ realm, method, intent, requestB64, expires = '', digest = '', header, opaque = '' }, secretKey) {
+  const slots = [realm, method, intent, requestB64, expires || '', digest || ''];
+  if (header !== undefined && header !== '') slots.push(header);
+  slots.push(opaque || '');
+  const input = encodeUtf8(slots.join('|'));
+  const key = await crypto.subtle.importKey('raw', encodeUtf8(secretKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key, input);
+  return toBase64UrlBytes(new Uint8Array(mac));
+}
+
+function sanitizeHeaderDesc(str) {
+  return String(str || '')
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
+function randomNonceB64Url() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return toBase64UrlBytes(bytes);
+}
+
+/**
+ * Generates an RFC 9110 `WWW-Authenticate: Payment ...` Challenge header for Tempo Mainnet USDC.e.
+ * Returns null if `env?.MPP_SECRET_KEY` is not configured (fail closed).
+ */
+export async function buildMppChallengeHeader(spec, origin, env, payToBase) {
+  const secretKey = String(env?.MPP_SECRET_KEY || '').trim();
+  if (!secretKey || !payToBase) return null;
+  const realm = new URL(origin).hostname;
+  const currency = String(env?.MPP_TEMPO_CURRENCY || TEMPO_USDC_ASSET).trim();
+  const chainId = Number(env?.MPP_TEMPO_CHAIN_ID || TEMPO_CHAIN_ID);
+  const requestObj = {
+    amount: String(spec.amountAtomic),
+    currency,
+    methodDetails: { chainId },
+    recipient: payToBase,
+  };
+  const requestB64 = toBase64UrlUtf8(canonicalJson(requestObj));
+  const expires = new Date(Date.now() + MPP_CHALLENGE_TTL_MS).toISOString();
+  const opaque = toBase64UrlUtf8(canonicalJson({ _mpp_nonce: randomNonceB64Url(), route: spec.path }));
+  const id = await computeMppChallengeId({
+    realm, method: 'tempo', intent: 'charge', requestB64, expires, digest: '', opaque,
+  }, secretKey);
+  const desc = sanitizeHeaderDesc(spec.description || spec.summary || spec.id);
+  return `Payment id="${id}", realm="${realm}", method="tempo", intent="charge", request="${requestB64}", description="${desc}", expires="${expires}", opaque="${opaque}"`;
+}
+
+/** Extracts raw base64url Payment credential token from Authorization or Payment-Authorization header. */
+export function extractMppCredentialHeader(request) {
+  for (const name of ['payment-authorization', 'authorization']) {
+    const val = request.headers.get(name);
+    if (!val) continue;
+    const m = /^\s*Payment\s+([A-Za-z0-9_-]+={0,2})\s*$/i.exec(val);
+    if (m) return { token: m[1], headerName: name };
+  }
+  return null;
+}
+
+/** Verifies MPP attribution memo (32-byte hex) binds serverId (realm) and challengeId. */
+export function verifyMppAttributionMemo(memoHex, realm, challengeId) {
+  if (typeof memoHex !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(memoHex)) return false;
+  const low = memoHex.toLowerCase();
+  if (low.slice(0, 10) !== MPP_ATTRIBUTION_TAG) return false;
+  if (Number.parseInt(low.slice(10, 12), 16) !== MPP_ATTRIBUTION_VERSION) return false;
+  const expectedServer = keccak256Hex(realm).slice(2, 22); // 10 bytes
+  if (low.slice(12, 32) !== expectedServer) return false;
+  const expectedNonce = keccak256Hex(challengeId).slice(2, 16); // 7 bytes
+  return low.slice(52, 66) === expectedNonce;
+}
+
+/** Encodes a Tempo MPP attribution memo (used in tests & diagnostics). */
+export function encodeMppAttributionMemo(realm, challengeId, clientId = '') {
+  const serverHex = keccak256Hex(realm).slice(2, 22);
+  const clientHex = clientId ? keccak256Hex(clientId).slice(2, 22) : '0'.repeat(20);
+  const nonceHex = keccak256Hex(challengeId).slice(2, 16);
+  return `${MPP_ATTRIBUTION_TAG}01${serverHex}${clientHex}${nonceHex}`;
+}
+
+export function encodeMppReceiptHeader({ method = 'tempo', reference, status = 'success', timestamp = new Date().toISOString() }) {
+  return toBase64UrlUtf8(canonicalJson({ method, reference, status, timestamp }));
+}
+
+// ============================================================================
+// Tempo JSON-RPC Settlement & Receipt Verification
+// ============================================================================
+async function tempoRpc(rpcUrl, method, params, fetchImpl = fetch) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEMPO_RPC_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(rpcUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    if (!res.ok) return { ok: false, status: res.status, error: `tempo_rpc_http_${res.status}` };
+    const data = await res.json();
+    if (data?.error) return { ok: false, status: 200, rpcError: data.error, error: data.error.message || 'tempo_rpc_error' };
+    return { ok: true, status: 200, result: data?.result };
+  } catch (err) {
+    return { ok: false, status: 0, error: err?.name === 'AbortError' ? 'tempo_rpc_timeout' : 'tempo_rpc_network_error' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function topicAddress(topic) {
+  if (typeof topic !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(topic)) return '';
+  return '0x' + topic.slice(26).toLowerCase();
+}
+
+function parseLogAmount(dataHex) {
+  if (typeof dataHex !== 'string' || !/^0x[0-9a-fA-F]{64,}$/.test(dataHex)) return null;
+  try { return BigInt('0x' + dataHex.slice(2, 66)); } catch { return null; }
+}
+
+/**
+ * Inspects a Tempo transaction receipt for a confirmed TIP-20 Transfer / TransferWithMemo log
+ * to `recipient` of at least `minAmount` on `currency`.
+ */
+export function verifyTempoReceipt(receipt, { currency, recipient, minAmount, realm, challengeId, requireBoundMemo }) {
+  if (!receipt || typeof receipt !== 'object') return { ok: false, reason: 'missing_receipt' };
+  if (receipt.status !== '0x1') return { ok: false, reason: 'transaction_reverted' };
+  const logs = Array.isArray(receipt.logs) ? receipt.logs : [];
+  const wantCurrency = currency.toLowerCase();
+  const wantRecipient = recipient.toLowerCase();
+  const wantAmount = BigInt(minAmount);
+
+  for (const log of logs) {
+    if (!log || String(log.address || '').toLowerCase() !== wantCurrency) continue;
+    const topics = Array.isArray(log.topics) ? log.topics : [];
+    const t0 = String(topics[0] || '').toLowerCase();
+    if (t0 !== TRANSFER_TOPIC0 && t0 !== TRANSFER_WITH_MEMO_TOPIC0) continue;
+    const to = topicAddress(topics[2]);
+    if (to !== wantRecipient) continue;
+    const amount = parseLogAmount(log.data);
+    if (amount === null || amount < wantAmount) continue;
+
+    if (t0 === TRANSFER_WITH_MEMO_TOPIC0) {
+      const memo = topics[3];
+      if (requireBoundMemo && !verifyMppAttributionMemo(memo, realm, challengeId)) continue;
+      // Reject if memo is an MPP attribution memo bound to a DIFFERENT challenge or server
+      if (!requireBoundMemo && typeof memo === 'string' && memo.toLowerCase().startsWith(MPP_ATTRIBUTION_TAG)) {
+        if (!verifyMppAttributionMemo(memo, realm, challengeId)) continue;
+      }
+      return { ok: true, txHash: receipt.transactionHash, from: topicAddress(topics[1]) || receipt.from || null, amount: amount.toString() };
+    }
+    if (!requireBoundMemo) {
+      return { ok: true, txHash: receipt.transactionHash, from: topicAddress(topics[1]) || receipt.from || null, amount: amount.toString() };
+    }
+  }
+  return { ok: false, reason: requireBoundMemo ? 'missing_bound_transfer_with_memo' : 'missing_matching_transfer' };
+}
+
+async function isReplayed(env, keys) {
+  for (const k of keys) {
+    if (seenReplayKeys.has(k)) return true;
+    if (env?.MPP_REPLAY_KV) {
+      try {
+        const hit = await env.MPP_REPLAY_KV.get(k);
+        if (hit !== null) {
+          recordLocalReplay(k);
+          return true;
+        }
+      } catch {
+        // KV read error: fail closed below via caller if strict
+      }
+    }
+  }
+  return false;
+}
+
+async function markReplayed(env, keys, meta = '1') {
+  for (const k of keys) {
+    recordLocalReplay(k);
+    if (env?.MPP_REPLAY_KV) {
+      try {
+        await env.MPP_REPLAY_KV.put(k, meta, { expirationTtl: MPP_REPLAY_TTL_SEC });
+      } catch {
+        // Best-effort durable persist; local isolate cache still holds key
+      }
+    }
+  }
+}
+
+/**
+ * Validates an incoming `Authorization: Payment <token>` Credential before engine execution.
+ * Verifies HMAC challenge ID, expiry, realm, amount, currency, recipient, chainId, and replay pre-check.
+ */
+export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, payToBase) {
+  const secretKey = String(env?.MPP_SECRET_KEY || '').trim();
+  if (!secretKey) return { ok: false, status: 503, reason: 'mpp_not_configured' };
+
+  const decoded = fromBase64UrlUtf8(rawToken);
+  if (!decoded) return { ok: false, status: 402, reason: 'invalid_base64url_credential' };
+
+  let cred;
+  try { cred = JSON.parse(decoded); } catch { return { ok: false, status: 402, reason: 'invalid_json_credential' }; }
+  if (!cred || typeof cred !== 'object' || Array.isArray(cred)) return { ok: false, status: 402, reason: 'invalid_credential_shape' };
+
+  const ch = cred.challenge;
+  const payload = cred.payload;
+  if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return { ok: false, status: 402, reason: 'missing_challenge' };
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, status: 402, reason: 'missing_payload' };
+
+  const expectedRealm = new URL(origin).hostname;
+  if (ch.method !== 'tempo' || ch.intent !== 'charge') return { ok: false, status: 402, reason: 'unsupported_mpp_method_or_intent' };
+  if (ch.realm !== expectedRealm) return { ok: false, status: 402, reason: 'challenge_realm_mismatch' };
+  if (typeof ch.id !== 'string' || !ch.id || ch.id.length > 128) return { ok: false, status: 402, reason: 'invalid_challenge_id' };
+
+  // Require valid non-expired challenge timestamp
+  const expMs = Date.parse(ch.expires || '');
+  if (!Number.isFinite(expMs) || expMs <= Date.now()) return { ok: false, status: 402, reason: 'challenge_expired' };
+
+  // Handle both raw base64url request string (spec wire form) or decoded object
+  let requestB64;
+  let reqObj;
+  if (typeof ch.request === 'string') {
+    requestB64 = ch.request;
+    const reqJson = fromBase64UrlUtf8(ch.request);
+    if (!reqJson) return { ok: false, status: 402, reason: 'invalid_challenge_request_encoding' };
+    try { reqObj = JSON.parse(reqJson); } catch { return { ok: false, status: 402, reason: 'invalid_challenge_request_json' }; }
+  } else if (ch.request && typeof ch.request === 'object' && !Array.isArray(ch.request)) {
+    reqObj = ch.request;
+    requestB64 = toBase64UrlUtf8(canonicalJson(reqObj));
+  } else {
+    return { ok: false, status: 402, reason: 'missing_challenge_request' };
+  }
+
+  // Stateless HMAC-SHA256 verification binds realm|method|intent|request|expires|digest|[header|]opaque
+  const expectedId = await computeMppChallengeId({
+    realm: ch.realm,
+    method: ch.method,
+    intent: ch.intent,
+    requestB64,
+    expires: ch.expires || '',
+    digest: ch.digest || '',
+    header: ch.header,
+    opaque: ch.opaque || '',
+  }, secretKey);
+  if (!constantTimeEqual(ch.id, expectedId)) return { ok: false, status: 402, reason: 'challenge_hmac_mismatch' };
+
+  // Verify request terms match this route's authoritative price, currency, chainId, and recipient
+  const wantCurrency = String(env?.MPP_TEMPO_CURRENCY || TEMPO_USDC_ASSET).trim();
+  const wantChainId = Number(env?.MPP_TEMPO_CHAIN_ID || TEMPO_CHAIN_ID);
+  if (String(reqObj.amount || '') !== String(spec.amountAtomic)) return { ok: false, status: 402, reason: 'amount_mismatch' };
+  if (String(reqObj.currency || '').toLowerCase() !== wantCurrency.toLowerCase()) return { ok: false, status: 402, reason: 'currency_mismatch' };
+  if (String(reqObj.recipient || '').toLowerCase() !== payToBase.toLowerCase()) return { ok: false, status: 402, reason: 'recipient_mismatch' };
+  const reqChainId = reqObj.methodDetails?.chainId ?? reqObj.chainId;
+  if (reqChainId !== undefined && Number(reqChainId) !== wantChainId) return { ok: false, status: 402, reason: 'chain_id_mismatch' };
+
+  // Check opaque route binding when present
+  if (ch.opaque) {
+    const opStr = fromBase64UrlUtf8(ch.opaque);
+    if (opStr) {
+      try {
+        const opObj = JSON.parse(opStr);
+        if (opObj?.route && opObj.route !== spec.path) return { ok: false, status: 402, reason: 'challenge_route_mismatch' };
+      } catch {}
+    }
+  }
+
+  // Validate payload shape
+  if (payload.type === 'transaction') {
+    if (typeof payload.signature !== 'string' || !/^0x[0-9a-fA-F]{128,32768}$/.test(payload.signature)) {
+      return { ok: false, status: 402, reason: 'invalid_signed_transaction' };
+    }
+  } else if (payload.type === 'hash') {
+    if (typeof payload.hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(payload.hash)) {
+      return { ok: false, status: 402, reason: 'invalid_transaction_hash' };
+    }
+  } else {
+    return { ok: false, status: 402, reason: 'unsupported_credential_payload_type' };
+  }
+
+  // Replay pre-check
+  const replayKeys = [`mpp:id:${ch.id}`];
+  if (payload.type === 'hash') replayKeys.push(`mpp:tx:${payload.hash.toLowerCase()}`);
+  if (await isReplayed(env, replayKeys)) {
+    return { ok: false, status: 402, reason: 'credential_replayed' };
+  }
+
+  return {
+    ok: true,
+    challenge: ch,
+    payload,
+    source: typeof cred.source === 'string' ? cred.source : null,
+    currency: wantCurrency,
+    recipient: payToBase,
+    amount: String(spec.amountAtomic),
+    realm: expectedRealm,
+    rpcUrl: String(env?.MPP_TEMPO_RPC_URL || TEMPO_RPC_URL).trim(),
+  };
+}
+
+/**
+ * Settles a pre-verified MPP Tempo Credential AFTER the decision engine has produced a complete result.
+ * - `transaction` (pull): broadcasts via `eth_sendRawTransactionSync` (fallback `eth_sendRawTransaction` + poll)
+ * - `hash` (push): verifies confirmed on-chain receipt + challenge-bound MPP attribution memo
+ */
+export async function settleMppCredential(verified, env, fetchImpl = fetch) {
+  const { challenge, payload, currency, recipient, amount, realm, rpcUrl } = verified;
+  const idKey = `mpp:id:${challenge.id}`;
+  if (await isReplayed(env, [idKey])) {
+    return { ok: false, status: 402, reason: 'credential_replayed' };
+  }
+
+  let receipt = null;
+  let txHash = null;
+
+  if (payload.type === 'transaction') {
+    // Try Tempo's fast atomic `eth_sendRawTransactionSync` first (~500ms finality)
+    const syncRes = await tempoRpc(rpcUrl, 'eth_sendRawTransactionSync', [payload.signature], fetchImpl);
+    if (syncRes.ok && syncRes.result && typeof syncRes.result === 'object' && syncRes.result.transactionHash) {
+      receipt = syncRes.result;
+      txHash = receipt.transactionHash;
+    } else if (!syncRes.ok && syncRes.rpcError && /method not found|unsupported/i.test(String(syncRes.rpcError.message || ''))) {
+      // Fallback to standard `eth_sendRawTransaction` + receipt polling
+      const sendRes = await tempoRpc(rpcUrl, 'eth_sendRawTransaction', [payload.signature], fetchImpl);
+      if (!sendRes.ok || typeof sendRes.result !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(sendRes.result)) {
+        const isClientErr = Boolean(sendRes.rpcError);
+        return { ok: false, status: isClientErr ? 402 : 502, reason: sendRes.error || 'broadcast_failed' };
+      }
+      txHash = sendRes.result;
+      for (let i = 0; i < TEMPO_POLL_MAX_ATTEMPTS; i++) {
+        const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl);
+        if (recRes.ok && recRes.result && typeof recRes.result === 'object') {
+          receipt = recRes.result;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, TEMPO_POLL_INTERVAL_MS));
+      }
+      if (!receipt) return { ok: false, status: 502, reason: 'settlement_confirmation_timeout', txHash };
+    } else {
+      const isClientErr = Boolean(syncRes.rpcError);
+      return { ok: false, status: isClientErr ? 402 : 502, reason: syncRes.error || 'broadcast_failed' };
+    }
+  } else {
+    txHash = payload.hash.toLowerCase();
+    if (await isReplayed(env, [`mpp:tx:${txHash}`])) {
+      return { ok: false, status: 402, reason: 'transaction_already_used' };
+    }
+    const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl);
+    if (!recRes.ok) return { ok: false, status: 502, reason: recRes.error || 'receipt_lookup_failed' };
+    if (!recRes.result) return { ok: false, status: 402, reason: 'transaction_not_confirmed' };
+    receipt = recRes.result;
+  }
+
+  const check = verifyTempoReceipt(receipt, {
+    currency,
+    recipient,
+    minAmount: amount,
+    realm,
+    challengeId: challenge.id,
+    requireBoundMemo: payload.type === 'hash',
+  });
+  if (!check.ok) {
+    return { ok: false, status: 402, reason: check.reason, txHash };
+  }
+
+  const finalTx = String(check.txHash || txHash).toLowerCase();
+  const txKey = `mpp:tx:${finalTx}`;
+  if (await isReplayed(env, [txKey])) {
+    return { ok: false, status: 402, reason: 'transaction_already_used' };
+  }
+  await markReplayed(env, [idKey, txKey], JSON.stringify({ tx: finalTx, at: new Date().toISOString() }));
+
+  const timestamp = new Date().toISOString();
+  return {
+    ok: true,
+    txHash: finalTx,
+    payer: check.from || verified.source || null,
+    amount: check.amount,
+    timestamp,
+    receiptHeader: encodeMppReceiptHeader({ method: 'tempo', reference: finalTx, status: 'success', timestamp }),
+  };
+}

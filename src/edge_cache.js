@@ -11,7 +11,6 @@ import { completePublicHit, regionalCache } from './utils.js';
  */
 
 const L1_CACHE = new Map();
-const IN_FLIGHT = new Map();
 const L1_MAX_ENTRIES = 128;
 
 export const DEMO_EQUITY_TICKERS = new Set([
@@ -137,33 +136,10 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
     }
   }
 
-  // Only identical, cacheable computations are eligible. Verification and
-  // settlement still run independently in the caller for every paid request.
-  const pending = IN_FLIGHT.get(hashedKey);
-  if (pending && pending.key === cacheKey && pending.ttl === safeTtl && pending.staleSec === staleSec) {
-    const shared = await pending.promise;
-    return {
-      data: safeClone(shared.data),
-      cacheStatus: shared.stale ? 'STALE-IF-ERROR' : 'COALESCED',
-      ...(shared.stale ? { stale: true, fetchedAt: shared.fetchedAt } : {}),
-      computeMs: Date.now() - t0,
-    };
-  }
-  if (pending || IN_FLIGHT.size >= L1_MAX_ENTRIES) {
-    return loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale);
-  }
-  const task = {
-    key: cacheKey,
-    ttl: safeTtl,
-    staleSec,
-    promise: loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale),
-  };
-  IN_FLIGHT.set(hashedKey, task);
-  try {
-    return await task.promise;
-  } finally {
-    if (IN_FLIGHT.get(hashedKey) === task) IN_FLIGHT.delete(hashedKey);
-  }
+  // Each request runs its own I/O context (never share live fetch Promises across
+  // Cloudflare Workers requests, which violates handle_cross_request_promise_resolution).
+  // Warm value sharing happens safely through L1_CACHE (plain cloned values) + L2 caches.default.
+  return loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale);
 }
 
 async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale = null) {
@@ -244,7 +220,6 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
 
 export function clearL1EdgeCache() {
   L1_CACHE.clear();
-  IN_FLIGHT.clear();
 }
 
 function isSafeDemoUrl(rawUrl, allowedHosts) {

@@ -1,0 +1,52 @@
+rules:
+  - id: workers-cross-request-promise-map
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Do not store in-flight I/O Promises in a module-level Map or singleton on Cloudflare Workers (triggers cross-request IoContext cancellation)."
+    pattern-either:
+      - pattern: |
+          const $MAP = new Map();
+          ...
+          $MAP.set($KEY, $PROMISE);
+      - pattern: |
+          let $VAR = null;
+          ...
+          $VAR = $FN(...).finally(...);
+    paths:
+      include:
+        - "src/**"
+    metadata:
+      category: reliability
+      technology: [cloudflare-workers]
+
+  - id: workers-dynamic-regex
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Avoid constructing RegExp from non-literal input inside Workers handlers (ReDoS risk)."
+    pattern: new RegExp($X, ...)
+    pattern-not: new RegExp("...", ...)
+    paths:
+      include:
+        - "src/**"
+
+  - id: workers-unsafe-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "eval() and new Function() are disallowed in Cloudflare Workers."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+    paths:
+      include:
+        - "src/**"
+
+  - id: workers-unbounded-fetch
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Direct fetch() in Worker source should pass AbortSignal/timeout or go through safe fetchJson/fetchText helpers."
+    pattern: fetch($URL)
+    paths:
+      include:
+        - "src/**"
+      exclude:
+        - "src/utils.js"

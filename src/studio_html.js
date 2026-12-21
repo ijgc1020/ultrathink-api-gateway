@@ -12,7 +12,7 @@ import { GAP_TOOLS, HUB_GRID_HTML } from './tool_catalog.js';
 import { escHtml } from './utils.js';
 
 const I18N = {
-  en: { lang:'en', title:'EuroCompliance Studio — XRechnung, Factur-X and EUDR tools', desc:'Check UBL and CII invoice totals, save review worksheets, review GeoJSON parcels and check public storefronts.' },
+  en: { lang:'en', title:'EuroCompliance Studio & Ultrathink Agent Decision Desk — SEC, Polymarket, Token Safety & EU Compliance', desc:'Verify SEC EDGAR XBRL & Form 4 filings, Polymarket CLOB depth, Solana/Base token safety, EU KYB/VIES, XRechnung/Factur-X invoices & EUDR parcels via REST, MCP, x402 & MPP.' },
   de: { lang:'de', title:'EuroCompliance Studio — E-Rechnung und EUDR', desc:'Werkzeuge zur E-Rechnungspflicht für XRechnung und ZUGFeRD. Erstellen Sie eine Prüf-CSV für die Vorbereitung auf DATEV.' },
   fr: { lang:'fr', title:'EuroCompliance Studio — Factur-X, RDUE et RGPD', desc:'Vérifiez les montants de vos factures UBL et CII, visualisez vos parcelles et analysez votre site.' },
   es: { lang:'es', title:'EuroCompliance Studio — Factura Electrónica y EUDR TRACES', desc:'Revisa importes de facturas UBL y CII, parcelas GeoJSON y sitios de comercio electrónico.' },

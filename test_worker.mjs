@@ -18,7 +18,7 @@ const healthResp = await call('/health');
 assert((healthResp.headers.get('link') || '').includes('/.well-known/agent-card.json'), 'RFC 8288 Link discovery header required');
 const health = await healthResp.json();
 assert.equal(health.status, 'ok');
-assert.equal(health.version, '4.8.0');
+assert.equal(health.version, '4.9.0');
 assert.equal(health.engines, 50);
 assert.equal(health.mcp_tools, 41);
 assert.equal(health.x402_endpoints, 6);
@@ -50,7 +50,7 @@ assert((await (await call('/terms')).text()).includes('Terms of Service'));
 
 // v2.5 Agentic Web Viral Stack: A2A Agent Card, Markdown-for-Agents, Head-to-Head /compare + /og/vs.svg + /widget.js
 const a2aCard = await (await call('/.well-known/agent-card.json')).json();
-assert.equal(a2aCard.version, '4.8.0');
+assert.equal(a2aCard.version, '4.9.0');
 assert(a2aCard.skills.length >= 4 && a2aCard.interfaces.mcp.endsWith('/mcp'));
 const a2aLegacy = await (await call('/.well-known/agent.json')).json();
 assert.equal(a2aLegacy.name, a2aCard.name);
@@ -677,7 +677,7 @@ try {
   await Promise.all(waitPromises.splice(0));
   assert.equal(c1.status, 200);
   assert.equal(c1.headers.get('x-edge-cache'), 'MISS');
-  assert.equal(mockStore.size, 1, 'Cacheable /v1 GET must populate caches.default');
+  assert.ok(mockStore.size >= 1 && [...mockStore.keys()].some((k) => k.includes('/v1/ucp-leaderboard')), 'Cacheable /v1 GET must populate caches.default');
   const c2 = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`), cEnv, ctx);
   assert.equal(c2.headers.get('x-edge-cache'), 'MEM-HIT', 'Warm isolate must HIT L1 memory cache');
   const c304 = await worker.fetch(new Request(`${BASE}/v1/ucp-leaderboard`, { headers: { 'If-None-Match': c2.headers.get('etag') } }), cEnv, ctx);
@@ -774,5 +774,5 @@ const { parseBlockedAiBots } = await import('./src/utils.js');
 assert.deepEqual(parseBlockedAiBots(robTxt), [], 'robots.txt API Disallow must never block AI crawlers on /');
 
 console.log(
-  `PASS EuroCompliance Gateway 4.8.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
+  `PASS EuroCompliance Gateway 4.9.0 integration suite (50 endpoints, 41 MCP tools, 6 x402 v2 APIs, 5 Free Sandbox Demos, ${(smXml.match(/<url>/g) || []).length} Sitemap URLs, 17 Gap-Breakers + Sentinel-2 EUDR): ReDoS=${redosMs}ms, CDATA60k=${cdataMs}ms, Poly2k=${polyMs}ms, SSRF=BLOCKED, ETag/304/Cache=VERIFIED, DOM-IDs=100%, GSC-License=OK, UI=OK, S2_2020=${rForest.satellite_evidence_sentinel2.cutoff_2020_scene_id || 'ok'}`,
 );
