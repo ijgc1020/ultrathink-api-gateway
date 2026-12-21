@@ -391,9 +391,8 @@ test('8. Shift-Left UX, configs & plugin manifests: playground, 1-click install 
 
   const serverJson = JSON.parse(readFileSync(new URL('./server.json', import.meta.url), 'utf8'));
   assert.equal(serverJson.version, '4.9.0');
-  assert.equal(serverJson.packages[0].identifier, 'ultrathink-decision-desk');
-  assert.match(serverJson.packages[0].version, /^1\.7\.\d+$/);
-  assert.equal(serverJson.packages[0].transport.type, 'stdio');
+  assert.equal(serverJson.remotes[0].type, 'streamable-http');
+  assert.equal(serverJson.remotes[0].url, 'https://api.eurocompliancestudio.com/mcp');
 
   const plugin = JSON.parse(readFileSync(new URL('./.claude-plugin/plugin.json', import.meta.url), 'utf8'));
   const market = JSON.parse(readFileSync(new URL('./.claude-plugin/marketplace.json', import.meta.url), 'utf8'));
