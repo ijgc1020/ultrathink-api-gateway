@@ -8,6 +8,7 @@ import { SEC_TRIAL_URL, trialHtml } from './trial.js';
  */
 
 import { BASE_NETWORK, BASE_USDC_ASSET, buildPaymentRequiredObject, getFacilitatorList, getPayToConfig, SOLANA_NETWORK, SOLANA_USDC_ASSET, X402_ENDPOINTS, X402_VERSION } from './x402.js';
+import { SCOPED_MCP_ENDPOINTS } from './engines_ucp.js';
 
 // Keep the HTML trial reachable when agents carry an Accept header for Markdown or JSON.
 export const SEC_EXPORT_URL = SEC_TRIAL_URL+'?format=html';
@@ -46,7 +47,7 @@ export function buildX402Catalog(origin, env) {
     provider: 'ultrathink-labs',
     service: 'Ultrathink Agent Decision Desk',
     x402Version: X402_VERSION,
-    updated_utc: '2026-12-15',
+    updated_utc: '2026-12-21',
     networks: [
       { network: BASE_NETWORK, asset: BASE_USDC_ASSET, symbol: 'USDC', payTo: payTo.base },
       { network: SOLANA_NETWORK, asset: SOLANA_USDC_ASSET, symbol: 'USDC', payTo: payTo.solana, feePayer: facs[0].solanaFeePayer },
@@ -65,6 +66,7 @@ export function buildX402Catalog(origin, env) {
       benchmarks_json: `${o}/benchmarks?format=json`,
       skill_md: `${o}/skill.md`,
       mcp_endpoint: `${o}/mcp`,
+      scoped_mcp_endpoints: SCOPED_MCP_ENDPOINTS,
       openapi_json: `${o}/openapi.json`,
       npm_cli: 'npx -y ultrathink-decision-desk equity NVDA --free --json',
       unsigned_quote: 'npx -y ultrathink-decision-desk quote insider-trades NVDA --json',
@@ -94,12 +96,20 @@ export function renderBenchmarksJson(origin, env) {
   const payTo = getPayToConfig(env);
   return {
     title: 'Ultrathink Agent Decision Desk — Demo latency baseline',
-    audited_date: '2026-12-15',
+    audited_date: '2026-12-21',
     measured_version: '4.1.0',
     methodology: method,
     origin: o,
     pay_to: payTo,
     comparisons: BENCHMARK_ROWS,
+    x402_routes: X402_ENDPOINTS.map((spec) => ({
+      id: spec.id,
+      path: spec.path,
+      url: `${o}${spec.path}`,
+      price_usdc: spec.priceUsd,
+      title: spec.title,
+      description: spec.description,
+    })),
     sec_csv_export: secExport(o),
     discovery: {
       sec_csv_preview_html: SEC_EXPORT_URL,
@@ -117,13 +127,16 @@ export function renderBenchmarksMarkdown(origin, env) {
   const rows = BENCHMARK_ROWS.map((r) =>
     `| ${r.vertical} | ${r.ours} ($${r.ourPriceUsd}) | ${r.miss_ms} ms | ${r.hit_median_ms} ms |`,
   ).join('\n');
+  const paidRows = X402_ENDPOINTS.map((spec) =>
+    `| \`GET ${spec.path}\` | $${spec.priceUsd.toFixed(3)} USDC | ${spec.title} |`,
+  ).join('\n');
   return [
     '# Ultrathink Agent Decision Desk — Demo latency baseline',
     '',
     SEC_EXPORT_GUIDE,
     `- [Free SEC response for nvda.json](${o}/v1/demo/equity-dd?ticker=NVDA&limit=5)`,
     '',
-    `Base URL: \`${o}\` · x402 Catalog: \`${o}/.well-known/x402\` · Install Skill: \`${o}/skill.md\` · MCP: \`POST ${o}/mcp\``,
+    `Base URL: \`${o}\` · x402 Catalog: \`${o}/.well-known/x402\` · Install Skill: \`${o}/skill.md\` · MCP: \`POST ${o}/mcp\` (or scoped \`/mcp/desk\`)`,
     '',
     `Receiving wallets (public): Base USDC \`${payTo.base}\` · Solana USDC \`${payTo.solana}\``,
     '',
@@ -133,11 +146,17 @@ export function renderBenchmarksMarkdown(origin, env) {
     '| :--- | :--- | ---: | ---: |',
     rows,
     '',
+    '## All 6 x402 v2 & MPP Paid Routes',
+    '',
+    '| Route | Price (Base / Solana / Tempo USDC) | Scope |',
+    '| :--- | ---: | :--- |',
+    paidRows,
+    '',
   ].join('\n');
 }
 
 export function renderBenchmarksHtml(origin, env) {
-  return trialHtml(env,BENCHMARK_ROWS,method);
+  return trialHtml(env, BENCHMARK_ROWS, method, X402_ENDPOINTS);
 }
 
 export function renderAgentSkillMd(origin, env) {
@@ -169,11 +188,13 @@ ${actorGuide}
 
 ## Discovery Endpoints & Ecosystem (Free)
 - x402 v2 Catalog & Bazaar Schemas: \`GET ${o}/.well-known/x402\` (also \`/.well-known/x402.json\`)
-- MCP Server Card (SEP-1649): \`GET ${o}/.well-known/mcp/server-card.json\` (also \`/.well-known/mcp.json\`)
+- MCP Server Card (SEP-1649 / SEP-2127): \`GET ${o}/.well-known/mcp/server-card.json\` (also \`/.well-known/mcp\`, \`/.well-known/mcp.json\`, \`/mcp/server-card\`)
 - Demo latency baseline (JSON): \`GET ${o}/benchmarks?format=json\`
 - OpenAPI 3.1 Spec: \`GET ${o}/openapi.json\`
-- Remote Streamable HTTP MCP (41 tools): \`POST ${o}/mcp\`
-- Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
+- Remote Streamable HTTP MCP (All 41 tools): \`POST https://api.eurocompliancestudio.com/mcp\`
+- Scoped Vertical MCP Routes (~85% fewer schema tokens): \`/mcp/desk\` (5 flagship tools), \`/mcp/sec\`, \`/mcp/markets\`, \`/mcp/crypto\`, \`/mcp/eu\`, \`/mcp/web\` (or \`?toolset=desk,sec\` / \`X-MCP-Toolsets\`)
+- Access Tiers: (1) **Free 5-Asset Sandbox (\$0, no key)**, (2) **Instant Keyless x402 v2 / Tempo MPP USDC (\$0.015–\$0.05 per call — works immediately with no signup)**, (3) **RapidAPI REST Proxy** (\`*.p.rapidapi.com\` only — do not pass RapidAPI keys in direct \`X-API-Key\`) or Direct Pro Key.
+- Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk@1.7.2\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data@2.3.0\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
 SEC limits count filings. Equity accepts 1–8 and insider trades accepts 1–10. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.

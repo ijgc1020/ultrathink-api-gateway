@@ -20,9 +20,9 @@ export const SEC_HEADERS = {
 };
 export const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, PAYMENT-SIGNATURE, X-PAYMENT',
-  'access-control-expose-headers': 'Mcp-Session-Id, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt',
+  'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+  'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-MCP-Toolsets, PAYMENT-SIGNATURE, X-PAYMENT',
+  'access-control-expose-headers': 'Mcp-Session-Id, MCP-Protocol-Version, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt',
 };
 export const BASE_HEADERS = { ...SEC_HEADERS, ...CORS_HEADERS };
 
@@ -325,7 +325,7 @@ function isForbiddenHost(hostname) {
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
     h === 'localhost' || h === 'metadata.goog' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' ||
-    /\.(localhost|local|internal|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me)$/.test(h)
+    /\.(localhost|local|internal|home\.arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me)$/.test(h)
   ) return true;
   if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
   if (/^[0-9.]+$/.test(h)) return isPrivateIpv4(h);
@@ -460,7 +460,13 @@ export async function safeFetchText(rawUrl, options = {}) {
       if (!loc) return res;
       try {
         const nextParsed = assertSafePublicHttpUrl(new URL(loc, current).toString());
-        if (nextParsed.origin !== curOrigin) { delete hdrs.authorization; delete hdrs.cookie; curOrigin = nextParsed.origin; }
+        if (nextParsed.origin !== curOrigin) {
+          for (const k of Object.keys(hdrs)) {
+            const lk = k.toLowerCase();
+            if (lk === 'authorization' || lk === 'cookie') delete hdrs[k];
+          }
+          curOrigin = nextParsed.origin;
+        }
         current = nextParsed.toString();
       } catch (err) {
         return { ok: false, status: 400, url: current, text: '', error: `Blocked redirect: ${err.message}`, blocked_ssrf: true };

@@ -81,7 +81,7 @@ function hashCacheKey(raw) {
 }
 
 function buildCacheRequest(hashedKey) {
-  return new Request(`https://cache.ultrathink.internal/v427/${hashedKey}`, { method: 'GET' });
+  return new Request(`https://api.eurocompliancestudio.com/__edge_cache/v490/${hashedKey}`, { method: 'GET' });
 }
 
 export function isCacheablePayload(data) {

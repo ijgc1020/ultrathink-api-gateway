@@ -18,3 +18,7 @@ US_TARIFF_SOURCE = "published"
 [[kv_namespaces]]
 binding = "MPP_REPLAY_KV"
 id = "fddda5eac82c4bcca2a34e7ec07e866c"
+
+[observability]
+enabled = true
+head_sampling_rate = 1

@@ -22,8 +22,8 @@ const styles = `
 `;
 
 export function renderIntegrationsHtml(origin) {
-  const title = 'Ultrathink Data for SEC research, Chrome, Shopify, n8n and Apify';
-  const desc = 'Export SEC transactions, audit a page in Chrome, screen a Shopify catalog or schedule recurring checks. Find setup instructions and support for Ultrathink Data.';
+  const title = 'Ultrathink Data for SEC research, MCP, Google Sheets, Chrome, Shopify, n8n and Apify';
+  const desc = 'Export SEC transactions, connect 41 remote MCP tools, query from Google Sheets, audit a page in Chrome, screen a Shopify catalog or schedule n8n and Apify workflows.';
   return renderPage({
     origin, canonical: `${origin}/integrations`, activeNav: 'integrations',
     title, desc,
@@ -37,21 +37,28 @@ export function renderIntegrationsHtml(origin) {
       <div class="label">EuroCompliance Studio / Integrations</div>
       <h1>Where do you want to run a check?</h1>
       <p class="lede">Review SEC transactions in a spreadsheet, check a storefront or schedule a recurring workflow.</p>
-      <nav aria-label="Integration guides"><a href="#sec">SEC filings</a><a href="#mcp">MCP &amp; CLI</a><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
+      <nav aria-label="Integration guides"><a href="#sec">SEC filings</a><a href="#mcp">MCP &amp; CLI</a><a href="#sheets">Google Sheets</a><a href="#chrome">Chrome</a><a href="#shopify">Shopify</a><a href="#n8n">n8n</a><a href="#apify">Apify</a><a href="#help">Support</a></nav>
       <section id="sec"><div class="label">Decision Desk</div><div>
         <h2>Export SEC transactions with filing links</h2>
         <p>Choose a ticker and select Preview to inspect up to five recent filings for free. When the sample contains transactions, select Download CSV. Each row links to its source. Review partial coverage and amendments before adding up trades.</p>
         <p><a class="install" href="${SEC_EXPORT_URL}">Open the free SEC preview</a></p>
         <details><summary>Convert a saved result offline</summary>
-          <p>Install <a href="https://www.npmjs.com/package/ultrathink-decision-desk">ultrathink-decision-desk</a> (<a href="https://github.com/ijgc1020/ultrathink-decision-desk">GitHub source</a>) 1.5 or later. Save the <a href="https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">NVDA JSON response</a> as <code>nvda.json</code> without reordering its fields.</p>
+          <p>Install <a href="https://www.npmjs.com/package/ultrathink-decision-desk">ultrathink-decision-desk@1.7.2</a> (<a href="https://github.com/ijgc1020/ultrathink-decision-desk">GitHub source</a>, 1.5 or later). Save the <a href="https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA&amp;limit=5">NVDA JSON response</a> as <code>nvda.json</code> without reordering its fields.</p>
           <p>In a shell with input redirection, run <code>${escHtml(SEC_EXPORT_CMD)}</code> and check the exit status before importing the file.</p>
         </details>
       </div></section>
-      <section id="mcp"><div class="label">Remote MCP &amp; Verification</div><div>
-        <h2>Connect 41 read-only MCP tools</h2>
-        <p>Point Claude Desktop, Cursor, or any Streamable HTTP MCP client to <code>https://api.eurocompliancestudio.com/mcp</code>, or install the standalone npm CLI <code>ultrathink-decision-desk</code> for stdio MCP and headless scripts.</p>
-        <p><a class="install" href="/mcp-tools-directory">Browse all 41 MCP tools</a></p>
-        <a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a> · <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a> · <a href="/.well-known/mcp/server-card.json">SEP-1649 Server Card</a> · <a href="https://www.npmjs.com/package/ultrathink-decision-desk">npm CLI ↗</a>
+      <section id="mcp"><div class="label">Remote MCP &amp; CLI · v1.7.2</div><div>
+        <h2>Connect 41 read-only MCP tools (or scoped 1–21 tool verticals)</h2>
+        <p>Point Claude Code, Cursor, VS Code, Codex, or any Streamable HTTP MCP client to <code>https://api.eurocompliancestudio.com/mcp/desk</code> (5 flagship Decision Desk tools, ~900 schema tokens) or <code>https://api.eurocompliancestudio.com/mcp</code> (all 41 tools). Scoped verticals: <code>/mcp/desk</code>, <code>/mcp/sec</code>, <code>/mcp/markets</code>, <code>/mcp/crypto</code>, <code>/mcp/eu</code>, <code>/mcp/web</code>.</p>
+        <p>For stdio MCP and headless scripts, install <code>ultrathink-decision-desk@1.7.2</code>: <code>npx -y ultrathink-decision-desk equity NVDA --free --json</code>. Access beyond the free 5-asset sandbox works immediately with keyless x402/MPP USDC ($0.015–$0.05/call) or a Direct Pro key (RapidAPI keys apply on <code>*.p.rapidapi.com</code> only, not in direct <code>X-API-Key</code>).</p>
+        <p><a class="install" href="/mcp-tools-directory">Browse all 41 MCP tools &amp; 1-click installs</a></p>
+        <a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a> · <a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a> · <a href="/.well-known/mcp/server-card.json">SEP-1649 Server Card</a> · <a href="https://www.npmjs.com/package/ultrathink-decision-desk">npm CLI 1.7.2 ↗</a>
+      </div></section>
+      <section id="sheets"><div class="label">Google Sheets</div><div>
+        <h2>Pull live compliance, tariff, and SEC data into Google Sheets</h2>
+        <p>Import source-linked SEC CSV files from the <a href="${SEC_EXPORT_URL}">free SEC preview</a> directly via <strong>File → Import</strong>, or fetch live public JSON endpoints from Google Apps Script using <code>UrlFetchApp.fetch("https://api.eurocompliancestudio.com/v1/demo/equity-dd?ticker=NVDA")</code>.</p>
+        <p>For higher limits, use keyless x402 USDC calls from your backend or subscribe on RapidAPI and call the <code>*.p.rapidapi.com</code> proxy host with your RapidAPI key (do not paste a RapidAPI key into the direct gateway <code>X-API-Key</code> header). See our <a href="/privacy#sheets">Sheets privacy commitment</a>.</p>
+        <p><a class="install" href="/openapi.json">Inspect all 50 REST endpoints</a></p>
       </div></section>
       <section id="chrome"><div class="label">Chrome Web Store · v1.3.0</div><div>
         <h2>GEO &amp; llms.txt SEO Auditor</h2>
@@ -65,13 +72,13 @@ export function renderIntegrationsHtml(origin) {
         <p>Try the sample report or scan your own store. The scan leaves your catalog unchanged.</p>
         <a class="install" href="https://app.eurocompliancestudio.com/">Check a Shopify catalog</a>
       </div></section>
-      <section id="n8n"><div class="label">Self-hosted n8n</div><div>
+      <section id="n8n"><div class="label">Self-hosted n8n · v2.3.0</div><div>
         <h2>Turn a one-off check into a workflow</h2>
         <p>Use 18 operations to compare stores, find procurement notices and check product recalls.</p>
-        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.2.1</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Check the observation date and skip rows marked <code>partial</code> when ranking brands. Use public inputs only.</p>
+        <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.3.0</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Check the observation date and skip rows marked <code>partial</code> when ranking brands. Use public inputs only.</p>
         <p>For your own gateway or key, keep using <strong>Ultrathink Data Intelligence</strong> with an n8n credential.</p>
         <p><a class="install" href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data">View the node on npm</a></p>
-        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#first-run-without-a-key">Run the public benchmark</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.2.1">Download archive and checksum</a>
+        <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data#first-run-without-a-key">Run the public benchmark</a> · <a href="https://github.com/ijgc1020/n8n-nodes-ultrathink-data/releases/tag/v2.3.0">Download archive and checksum</a>
       </div></section>
       <section id="apify"><div class="label">Apify Store</div><div>
         <h2>Schedule a dataset delivery</h2>
@@ -81,7 +88,7 @@ export function renderIntegrationsHtml(origin) {
         <a href="/actors.json">Download the JSON catalog</a> · <a href="https://apify.com/ultrathink-labs">Current Store prices</a>
       </div></section>
       <section id="help"><div class="label">Support</div><div>
-        <h2 id="sheets">Get help with a result</h2>
+        <h2>Get help with a result</h2>
         <p>Open a <a href="https://github.com/ijgc1020/ultrathink-labs-hub/issues">public support issue</a> with the product name, version and a public example. Leave out credentials, personal data, private records and account details.</p>
         <p><a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of service</a></p>
       </div></section>

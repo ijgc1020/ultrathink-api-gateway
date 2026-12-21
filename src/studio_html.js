@@ -1,6 +1,6 @@
 import { actorGuide } from './actor_directory.js';
 import { SEC_EXPORT_URL } from './x402_pages.js';
-import { directoryPanels, LOOKUP_CLIENT } from './directory.js';
+import { DESK_PLAYGROUND_CSS, DESK_PLAYGROUND_JS, directoryPanels, LOOKUP_CLIENT, renderDeskPlaygroundHtml } from './directory.js';
 import { ATLAS } from './atlas.js';
 import { labels, documentPanel } from './workbench.js';
 import { DESK_CLIENT } from './desk_client.js';
@@ -12,10 +12,10 @@ import { GAP_TOOLS, HUB_GRID_HTML } from './tool_catalog.js';
 import { escHtml } from './utils.js';
 
 const I18N = {
-  en: { lang:'en', title:'EuroCompliance Studio & Ultrathink Agent Decision Desk — SEC, Polymarket, Token Safety & EU Compliance', desc:'Verify SEC EDGAR XBRL & Form 4 filings, Polymarket CLOB depth, Solana/Base token safety, EU KYB/VIES, XRechnung/Factur-X invoices & EUDR parcels via REST, MCP, x402 & MPP.' },
-  de: { lang:'de', title:'EuroCompliance Studio — E-Rechnung und EUDR', desc:'Werkzeuge zur E-Rechnungspflicht für XRechnung und ZUGFeRD. Erstellen Sie eine Prüf-CSV für die Vorbereitung auf DATEV.' },
-  fr: { lang:'fr', title:'EuroCompliance Studio — Factur-X, RDUE et RGPD', desc:'Vérifiez les montants de vos factures UBL et CII, visualisez vos parcelles et analysez votre site.' },
-  es: { lang:'es', title:'EuroCompliance Studio — Factura Electrónica y EUDR TRACES', desc:'Revisa importes de facturas UBL y CII, parcelas GeoJSON y sitios de comercio electrónico.' },
+  en: { lang:'en', title:'Ultrathink Agent Decision Desk & EuroCompliance Studio — 41 MCP Tools, SEC, Polymarket, Solana & EU Compliance', desc:'41-tool remote Streamable HTTP MCP server & zero-storage EU compliance studio: SEC EDGAR insider clusters, Polymarket CLOB depth, Solana/Base token safety, safe web extraction, XRechnung, EUDR, CBAM, GPSR & UCP.' },
+  de: { lang:'de', title:'EuroCompliance Studio & Ultrathink Decision Desk — E-Rechnung, EUDR & 41 MCP-Tools', desc:'Werkzeuge zur E-Rechnungspflicht für XRechnung und ZUGFeRD (Prüf-CSV für DATEV) plus 41 MCP-Tools für SEC, Polymarket und EU-Compliance.' },
+  fr: { lang:'fr', title:'EuroCompliance Studio & Ultrathink Decision Desk — Factur-X, RDUE, RGPD & 41 outils MCP', desc:'Vérifiez les montants de vos factures UBL et CII, parcelles RDUE, sites web RGPD et 41 outils MCP SEC, Polymarket et conformité UE.' },
+  es: { lang:'es', title:'EuroCompliance Studio & Ultrathink Decision Desk — Factura Electrónica, EUDR TRACES y 41 herramientas MCP', desc:'Revisa importes de facturas UBL y CII, parcelas GeoJSON EUDR TRACES, sitios de comercio electrónico y 41 herramientas MCP.' },
 };
 const API_LINKS = [
   ['pri', '/benchmarks', 'Free SEC trial and unsigned quotes'],
@@ -137,9 +137,15 @@ export function renderStudioHtml(langKey, origin, initialTab = 1, reqPath = '', 
   ];
 
   const heroLangs = `<div class="langs hero-langs no-print" role="navigation" aria-label="Language mobile">${['en', 'de', 'fr', 'es'].map((l) => `<a href="/${l}" class="${c.lang === l ? 'act' : ''}">${l.toUpperCase()}</a>`).join('')}</div>`;
-  const heroHtml = `<section class="hero-split"><div>${heroLangs}<h1${pseo ? ' class="topic"' : ''}>${pseo ? escHtml(pageH1) : 'EuroCompliance <em>Studio</em>'}</h1><p class="sub">${escHtml(pseo ? pageDesc : ui.sub)}</p>${isHomeLang ? `<a class="sec-preview" href="${SEC_EXPORT_URL}">${trialLabel} <span aria-hidden="true">→</span></a>` : ''}</div>${ATLAS}</section>`;
+  const heroSub = pseo
+    ? pageDesc
+    : (c.lang === 'en'
+      ? '41-tool Remote MCP Agent Decision Desk (SEC EDGAR insider clusters, Polymarket CLOB edge, Solana/Base token safety, safe web extraction) + zero-storage EuroCompliance Studio (XRechnung, EUDR, CBAM, GPSR, UCP). No signup for free checks.'
+      : ui.sub);
+  const heroHtml = `<section class="hero-split"><div>${heroLangs}${isHomeLang ? '<div class="kicker"><span class="dot"></span><span>Ultrathink Agent Decision Desk · 41 MCP Tools · EuroCompliance Studio</span></div>' : ''}<h1${pseo ? ' class="topic"' : ''}>${pseo ? escHtml(pageH1) : 'EuroCompliance <em>Studio</em>'}</h1><p class="sub">${escHtml(heroSub)}</p>${isHomeLang ? `<a class="sec-preview" href="${SEC_EXPORT_URL}">${trialLabel} <span aria-hidden="true">→</span></a>` : ''}</div>${ATLAS}</section>`;
+  const deskPlayground = isHomeLang ? renderDeskPlaygroundHtml(false) : '';
 
-  const bodyHtml = `${heroHtml}<div class="workbench"><div class="tabs no-print" role="tablist" aria-label="Compliance workspaces">${tabsMeta.map(([n, t, ic]) => `<button id="tab-${n}" class="tab ${initialTab === n ? 'active' : ''}" role="tab" aria-label="${escHtml(t)}" aria-selected="${initialTab === n ? 'true' : 'false'}" aria-controls="p${n}" tabindex="${initialTab === n ? 0 : -1}" onclick="showTab(${n},this)">${ic}<span data-short="${brief[n-1]}">${escHtml(t)}</span></button>`).join('')}</div>
+  const bodyHtml = `${heroHtml}${deskPlayground}<div class="workbench"><div class="tabs no-print" role="tablist" aria-label="Compliance workspaces">${tabsMeta.map(([n, t, ic]) => `<button id="tab-${n}" class="tab ${initialTab === n ? 'active' : ''}" role="tab" aria-label="${escHtml(t)}" aria-selected="${initialTab === n ? 'true' : 'false'}" aria-controls="p${n}" tabindex="${initialTab === n ? 0 : -1}" onclick="showTab(${n},this)">${ic}<span data-short="${brief[n-1]}">${escHtml(t)}</span></button>`).join('')}</div>
 ${documentPanel(ui,false,initialTab === 1)}
 ${documentPanel(ui,true,initialTab === 2)}
 <section id="p3" class="panel ${initialTab === 3 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-3"${initialTab === 3 ? '' : ' hidden'}><h2 style="margin-top:0">EU BFSG (EAA) · DSGVO Google Fonts · § 5 DDG Impressum · DNS DMARC/SPF · /llms.txt</h2><div class="fld" style="max-width:820px;margin-top:10px"><label for="siteUrl">Target public HTTPS website URL</label><div class="row"><input id="siteUrl" type="url" value="https://eurocompliancestudio.com" placeholder="https://your-company.de" style="flex:1;min-width:min(210px,100%)"/><button class="pri" id="siteRun">${ui.run}</button><button onclick="copyAuditMd()">${IC.copy}Copy Markdown</button></div></div><div id="siteOut" class="box" aria-live="polite">This checks selected accessibility, privacy and discovery signals. Use a public URL without personal data.</div></section>
@@ -147,9 +153,9 @@ ${documentPanel(ui,true,initialTab === 2)}
 <section id="p5" class="panel ${initialTab === 5 ? 'active' : ''}" role="tabpanel" aria-labelledby="tab-5"${initialTab === 5 ? '' : ' hidden'}>${directoryPanels(reqPath,ui,API_LINKS_HTML,mcpTools)}</section></div>
 <section class="directory no-print" id="directory"><div class="row"><h2>${ui.tools} <small id="hubCount" role="status">${GAP_TOOLS.size+2}</small></h2><input id="hubFilter" type="search" placeholder="${ui.search}…" oninput="filterHubTools(this.value)" aria-label="${ui.search}"/></div><div id="hubGrid" class="hub-grid">${HUB_GRID_HTML}</div></section>
 ${renderPseoFooterContent(pseo, origin, reqPath)}
-<section id="access" class="probar no-print"><div><strong>Batch API · Direct gateway key</strong> <span id="proBadge" role="status"></span><div class="mut">1–25 × XML / GeoJSON · 1 MB</div></div><div class="row"><label for="proKeyInput" class="sr-only">API Key</label><input id="proKeyInput" type="password" autocomplete="off" placeholder="Direct gateway key" required/><button id="verify">${ui.pro}</button><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}RapidAPI</a><a class="btn" href="${APIFY_URL}" target="_blank" rel="noopener">Apify ↗</a></div></section>`;
+<section id="access" class="probar no-print"><div><strong>Access &amp; Batch API (Free Sandbox · Keyless x402/MPP · RapidAPI · Direct Pro)</strong> <span id="proBadge" role="status"></span><div class="mut">Free 5-asset sandbox ($0) · Instant keyless x402/MPP USDC ($0.015–$0.05/call on Base/Solana/Tempo, no signup) · RapidAPI keys work on <code>*.p.rapidapi.com</code> only (do not paste RapidAPI keys below — use a Direct Gateway Pro key for 1–25 batch XML/GeoJSON).</div></div><div class="row"><label for="proKeyInput" class="sr-only">Direct Gateway Pro API Key</label><input id="proKeyInput" type="password" autocomplete="off" placeholder="Direct gateway key" required/><button id="verify">${ui.pro}</button><a class="btn" href="/.well-known/x402">x402 / MPP Catalog</a><a class="btn pri" href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">${IC.key}RapidAPI Proxy</a><a class="btn" href="${APIFY_URL}" target="_blank" rel="noopener">Apify ↗</a></div></section>`;
 
-  const mcpCss = `.mcp-cfg,.mcp-cat{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surf-2)}.mcp-cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:10px}.mcp-cfg-grid pre{margin:6px 0 8px;max-height:130px}${mcpTools.length ? '.mcp-list{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px;max-height:460px;overflow:auto}.mcp-list li{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surf-1)}.mcp-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}' : ''}`;
+  const mcpCss = `${isHomeLang ? DESK_PLAYGROUND_CSS : ''}.mcp-cfg,.mcp-cat{margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surf-2)}.mcp-cfg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:10px}.mcp-cfg-grid pre{margin:6px 0 8px;max-height:130px}${mcpTools.length ? '.mcp-list{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px;max-height:460px;overflow:auto}.mcp-list li{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surf-1)}.mcp-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}' : ''}`;
   const homeJsonLd = isHomeLang ? [
     { '@context': 'https://schema.org', '@type': 'Organization', name: 'Ultrathink Labs', url: origin, sameAs: ['https://github.com/ijgc1020/ultrathink-api-gateway', 'https://apify.com/ultrathink-labs', 'https://www.npmjs.com/package/ultrathink-decision-desk', 'https://www.npmjs.com/package/n8n-nodes-ultrathink-data', 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway', 'https://whatagentsbuy.com/s/api.eurocompliancestudio.com'] },
     { '@context': 'https://schema.org', '@type': 'WebSite', name: 'EuroCompliance Studio', url: origin, publisher: { '@type': 'Organization', name: 'Ultrathink Labs', url: origin } },
@@ -164,7 +170,7 @@ ${renderPseoFooterContent(pseo, origin, reqPath)}
       ...homeJsonLd,
       buildFaqJsonLdObj(pseo?.faqs),
     ],
-    bodyHtml, script: `const text=${JSON.stringify(ui)};\n${STUDIO_CLIENT_JS}`,
+    bodyHtml, script: `const text=${JSON.stringify(ui)};\n${STUDIO_CLIENT_JS}${isHomeLang ? `\n${DESK_PLAYGROUND_JS}` : ''}`,
   });
 }
 

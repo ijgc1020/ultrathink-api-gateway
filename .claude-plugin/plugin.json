@@ -1,0 +1,41 @@
+{
+  "name": "ultrathink-decision-desk",
+  "version": "4.9.0",
+  "description": "41 read-only MCP tools & 5 agent skills for SEC EDGAR insider clusters + XBRL, Polymarket/Kalshi CLOB edge, Solana/Base token safety, injection-screened web extraction, and zero-storage EU statutory compliance.",
+  "author": {
+    "name": "Ultrathink Labs",
+    "url": "https://eurocompliancestudio.com"
+  },
+  "homepage": "https://eurocompliancestudio.com",
+  "repository": "https://github.com/ijgc1020/ultrathink-api-gateway",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "sec-edgar",
+    "polymarket",
+    "solana",
+    "x402",
+    "mpp",
+    "eu-compliance",
+    "xrechnung",
+    "eudr",
+    "ucp"
+  ],
+  "skills": [
+    "./skills/ultrathink-decision-desk",
+    "./skills/sec-insider-due-diligence",
+    "./skills/polymarket-clob-edge",
+    "./skills/solana-base-token-safety",
+    "./skills/eu-company-compliance-dd"
+  ],
+  "mcpServers": {
+    "ultrathink-desk": {
+      "type": "http",
+      "url": "https://api.eurocompliancestudio.com/mcp/desk"
+    },
+    "ultrathink-full": {
+      "type": "http",
+      "url": "https://api.eurocompliancestudio.com/mcp"
+    }
+  }
+}

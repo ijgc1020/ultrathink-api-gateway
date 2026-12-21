@@ -93,7 +93,7 @@ async function schedule() {
     const arch = await fetchText(archiveURL, {maxBytes:512000, cfCacheTtl:900, timeoutMs:4200,
       retries:0, requireFull200:true, redirect:'manual'});
     doneAt = Date.now();
-    const primary = arch.ok && newestEdition(arch.text);
+    const primary = new Date(doneAt).getUTCFullYear() === Number(year) && arch.ok && newestEdition(arch.text);
     if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
       if (primary.edition !== edition || primary.url === url) {
         latest = {

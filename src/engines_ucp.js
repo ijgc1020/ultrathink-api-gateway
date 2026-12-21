@@ -9,6 +9,17 @@ const UCP_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UCP_FETCH_TIMEOUT_MS = 5500;
 const LATEST_UCP_VERSION = '2026-08-25';
 const UCP_AUDIT_MEMO = new Map();
+const CANONICAL_API_ORIGIN = 'https://api.eurocompliancestudio.com';
+const CANONICAL_MCP_SCHEMA = 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
+
+export const SCOPED_MCP_ENDPOINTS = Object.freeze({
+  desk: `${CANONICAL_API_ORIGIN}/mcp/desk`,
+  sec: `${CANONICAL_API_ORIGIN}/mcp/sec`,
+  markets: `${CANONICAL_API_ORIGIN}/mcp/markets`,
+  crypto: `${CANONICAL_API_ORIGIN}/mcp/crypto`,
+  eu: `${CANONICAL_API_ORIGIN}/mcp/eu`,
+  web: `${CANONICAL_API_ORIGIN}/mcp/web`,
+});
 
 export function generateUcpManifest(origin) {
   const o = String(origin || 'https://example.com').replace(/\/+$/, '');
@@ -26,9 +37,8 @@ export function generateUcpManifest(origin) {
   };
 }
 
-export function buildSelfUcpManifest(origin) {
-  const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
-  // The namespace authority for com.eurocompliancestudio.* is the apex.
+export function buildSelfUcpManifest() {
+  // Unify all UCP service/schema URLs under the canonical apex namespace authority.
   const authority = 'https://eurocompliancestudio.com';
   return {
     ucp: {
@@ -36,8 +46,8 @@ export function buildSelfUcpManifest(origin) {
       payment_handlers: {},
       services: {
         'com.eurocompliancestudio.compliance': [
-          { version: LATEST_UCP_VERSION, spec: `${o}/openapi.json`, transport: 'rest', schema: `${authority}/openapi.json`, endpoint: o },
-          { version: LATEST_UCP_VERSION, spec: `${o}/llms-full.txt`, transport: 'mcp', schema: `${authority}/.well-known/mcp.json`, endpoint: `${o}/mcp` },
+          { version: LATEST_UCP_VERSION, spec: `${authority}/openapi.json`, transport: 'rest', schema: `${authority}/openapi.json`, endpoint: authority },
+          { version: LATEST_UCP_VERSION, spec: `${authority}/llms-full.txt`, transport: 'mcp', schema: `${authority}/.well-known/mcp.json`, endpoint: `${authority}/mcp` },
         ],
       },
       capabilities: {
@@ -53,7 +63,7 @@ export function buildSelfUcpManifest(origin) {
 export function buildStrictMcpServerCard(origin, toolCount = 41) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
-    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    $schema: CANONICAL_MCP_SCHEMA,
     version: release.version,
     protocolVersion: '2025-11-25',
     serverInfo: {
@@ -62,12 +72,13 @@ export function buildStrictMcpServerCard(origin, toolCount = 41) {
       version: release.version,
     },
     description: `${toolCount} read-only MCP tools for SEC filings, market depth, token safety, EU statutory compliance, and storefront audits.`,
-    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
+    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false }, logging: {} },
     remotes: [{
       type: 'streamable-http',
-      url: `${o}/mcp`,
+      url: `${CANONICAL_API_ORIGIN}/mcp`,
       supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'],
     }],
+    scoped_endpoints: SCOPED_MCP_ENDPOINTS,
     authentication: { type: 'none_or_api_key' },
     documentationUrl: `${o}/llms.txt`,
     privacyPolicyUrl: `${o}/privacy`,
@@ -147,7 +158,7 @@ export function buildAgentSkillsIndex(origin) {
 export function buildMcpDiscoveryJson(origin, tools) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
-    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    $schema: CANONICAL_MCP_SCHEMA,
     schema_version: '2026-01',
     version: release.version,
     protocolVersion: '2025-11-25',
@@ -155,16 +166,17 @@ export function buildMcpDiscoveryJson(origin, tools) {
     title: 'Ultrathink Labs Edge MCP',
     serverInfo: { name: 'ultrathink-labs-edge-mcp', version: release.version },
     description: `${tools.length} MCP tools for SEC filings, market data, public registries, document review and storefront checks. Try equity_dd_verdict with NVDA for free.`,
-    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
+    capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false }, logging: {} },
     remotes: [{
       type: 'streamable-http',
-      url: `${o}/mcp`,
+      url: `${CANONICAL_API_ORIGIN}/mcp`,
       supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'],
     }],
+    scoped_endpoints: SCOPED_MCP_ENDPOINTS,
     sec_trial_url: SEC_TRIAL_URL,
     x402_catalog_url: `${o}/.well-known/x402`,
-    usage: 'Call resources/list and resources/read for the Apify directory. Call tools/list for input schemas. Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
-    endpoint: `${o}/mcp`, transport: 'streamable-http-jsonrpc', openapi_url: `${o}/openapi.json`,
+    usage: 'Call resources/list and resources/read for the Apify directory. Call tools/list for input schemas (or connect to /mcp/desk, /mcp/sec, /mcp/markets, /mcp/crypto, /mcp/eu, /mcp/web to cut schema tokens). Check result.isError on tools/call. If payment_required is true, request a separate unsigned GET quote on x402_endpoint with the original arguments.',
+    endpoint: `${CANONICAL_API_ORIGIN}/mcp`, transport: 'streamable-http-jsonrpc', openapi_url: `${o}/openapi.json`,
     llms_txt_url: `${o}/llms.txt`, ucp_url: `${o}/.well-known/ucp`, a2a_agent_card_url: `${o}/.well-known/agent-card.json`,
     mcp_server_card_url: `${o}/.well-known/mcp/server-card.json`,
     privacy_policy_url: `${o}/privacy`, terms_url: `${o}/terms`,
@@ -179,7 +191,12 @@ export function buildMcpDiscoveryJson(origin, tools) {
     authentication: { type: 'none_or_api_key', pro_checkout: DEFAULT_PRO_CHECKOUT_URL },
     resources: [ACTOR_RESOURCE],
     tool_count: tools.length,
-    tools: tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true })),
+    tools: tools.map((t) => ({
+      name: t.name,
+      ...(t.title ? { title: t.title } : {}),
+      description: t.description,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    })),
   };
 }
 

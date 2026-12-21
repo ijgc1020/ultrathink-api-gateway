@@ -1,0 +1,11 @@
+title = "Gitleaks configuration for ultrathink-api-gateway"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test-only HMAC fixture constants in historical unit test files"
+paths = [
+  '''test_mpp\.mjs$''',
+  '''test_fuzz_properties\.mjs$''',
+]

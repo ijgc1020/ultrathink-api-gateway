@@ -36,12 +36,12 @@ for (const copy of ['Zero-Storage Commitment', 'id="sheets"', '2. Ultrathink Dat
 }
 assert(!privacy.includes('stores only optional Pro unlock status'));
 const integrations = await (await call('/integrations')).text();
-for (const copy of ['id="sheets"', 'id="shopify"', 'href="https://app.eurocompliancestudio.com/"', 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj', '/releases/tag/v2.2.1', 'https://apify.com/ultrathink-labs']) {
-  assert(integrations.includes(copy));
+for (const copy of ['id="sheets"', 'id="shopify"', 'href="https://app.eurocompliancestudio.com/"', 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj', '/releases/tag/v2.3.0', 'https://apify.com/ultrathink-labs', 'Google Sheets', 'ultrathink-decision-desk@1.7.2']) {
+  assert(integrations.includes(copy), `Missing /integrations copy: ${copy}`);
 }
-assert(!integrations.includes('ULTRATHINK_UCP(') && !integrations.includes('Google Sheets'));
+assert(!integrations.includes('ULTRATHINK_UCP('));
 assert(integrations.includes('href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data"'));
-assert(integrations.includes('<code>n8n-nodes-ultrathink-data@2.2.1</code>'));
+assert(integrations.includes('<code>n8n-nodes-ultrathink-data@2.3.0</code>'));
 for (const label of ['Ultrathink Data Intelligence','Ultrathink Public Data','#first-run-without-a-key','Get the UCP Benchmark']) {
   assert(integrations.includes(label));
 }
@@ -523,9 +523,14 @@ const mcpInitNeg = await (await call('/mcp', {
   body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
 })).json();
 assert.equal(mcpInitNeg.result.protocolVersion, '2025-03-26');
-for (const badRpc of ['null', '[]', '{"foo":1}']) {
+for (const badRpc of ['null', '[]']) {
   const r = await call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: badRpc });
-  assert.equal(r.status, 400, `Invalid JSON-RPC ${badRpc} must return 400`);
+  assert.equal(r.status, 400, `Invalid non-object/empty-batch JSON-RPC ${badRpc} must return 400`);
+  assert.equal((await r.json()).error.code, -32600);
+}
+for (const objProbe of ['{}', '{"foo":1}']) {
+  const r = await call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: objProbe });
+  assert.equal(r.status, 200, `Valid JSON object probe ${objProbe} must return HTTP 200 with JSON-RPC -32600`);
   assert.equal((await r.json()).error.code, -32600);
 }
 for (const protoName of ['toString', 'constructor', '__proto__']) {

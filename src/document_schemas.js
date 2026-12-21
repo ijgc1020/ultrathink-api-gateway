@@ -57,7 +57,13 @@ const invoice = {
     issueDate: { type: 'string', format: 'date', description: 'Invoice issue date (YYYY-MM-DD).' },
     format: { type: 'string', enum: ['xrechnung', 'factur-x'], description: 'Target EN 16931 profile format.' },
     taxScheme: { type: 'string', enum: ['standard', 'kleinunternehmer_de', 'franchise_tva_fr'], description: 'VAT or small-business exemption scheme.' },
-    vatRatePct: { ...amount(2, false, 'VAT percentage rate (0-30).'), maximum: 30 },
+    vatRatePct: {
+      anyOf: [
+        { type: 'number', minimum: 0, maximum: 30 },
+        { type: 'string', pattern: '^[0-9]+([.][0-9]{1,2})?$' },
+      ],
+      description: 'VAT percentage rate (0-30).',
+    },
     items: { type: 'array', minItems: 1, maxItems: 100, description: 'Invoice line items (1-100).', items: {
       type: 'object', additionalProperties: false, required: ['description', 'qty', 'unitPrice'],
       properties: { ...fields('description unitCode'), qty: amount(6, true, 'Positive line quantity.'), unitPrice: amount(6, false, 'Net unit price.') },

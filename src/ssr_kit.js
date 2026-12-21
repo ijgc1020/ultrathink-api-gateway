@@ -442,6 +442,9 @@ async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) 
           headers.vary = headers['x-ut-vary'];
           delete headers['x-ut-vary'];
         }
+        if (swrSec > 0 && headers['cache-control'] && !/stale-while-revalidate/i.test(headers['cache-control'])) {
+          headers['cache-control'] = `${headers['cache-control']}, stale-while-revalidate=${swrSec}`;
+        }
         const bytes = await hit.arrayBuffer();
         if (!hit.headers.has('content-length') || hit.headers.has('content-encoding') ||
             Number(hit.headers.get('content-length')) === bytes.byteLength) {
@@ -480,8 +483,8 @@ async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) 
     const hitHeaders = { ...baseHeaders, 'x-edge-cache': 'MEM-HIT' };
     memoSet(EDGE_MEMO, cacheKey, { bytes, status, hitHeaders, etag, exp: Date.now() + ttlSec * 1000 }, 256);
     if (cache && ctx?.waitUntil) {
-      // Strip Vary before caches.default.put() (cacheKey already encodes &fmt=md|html); preserve in x-ut-vary for EDGE-HIT.
-      const putHeaders = { ...baseHeaders };
+      // Strip Vary and unsupported stale-while-revalidate before caches.default.put(); preserve Vary in x-ut-vary for EDGE-HIT.
+      const putHeaders = { ...baseHeaders, 'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}` };
       let storedVary = '';
       for (const k of Object.keys(putHeaders)) {
         if (k.toLowerCase() === 'vary') {

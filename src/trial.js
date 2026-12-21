@@ -292,7 +292,7 @@ header,footer,.row,.title{justify-content:space-between}header{min-height:84px;p
 .brand{display:flex;gap:10px;align-items:center;font-size:20px;letter-spacing:-.7px;text-decoration:none;font-weight:750}
 a{color:#075b50;text-underline-offset:.23em}a:hover{text-decoration-thickness:2px}
 nav a,footer a,.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
-nav a+a{margin-left:18px}.hdr-r{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.theme-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-height:44px;padding:0;border-radius:9px}.theme-btn .ic{width:17px;height:17px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}html[data-theme="dark"] .ic-moon,html:not([data-theme="dark"]) .ic-sun{display:none}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
+nav{display:flex;align-items:center;flex-wrap:wrap;gap:2px 14px}nav a[aria-current=page]{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:2px}.hdr-r{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.theme-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-height:44px;padding:0;border-radius:9px}.theme-btn .ic{width:17px;height:17px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}html[data-theme="dark"] .ic-moon,html:not([data-theme="dark"]) .ic-sun{display:none}button,summary{font:inherit;cursor:pointer;font-weight:640;min-height:46px}
 button{border:1px solid #597268;padding:10px 17px;border-radius:9px;background:transparent;color:inherit;transition:background .16s,transform .16s}
 button:hover{background:#e0e7dc}button:active{transform:translateY(1px)}button:disabled{cursor:progress;opacity:.75}
 button[aria-pressed=true],.primary{background:#103c36;color:#fff;border-color:#103c36}.primary:hover{background:#1b5148}
@@ -376,7 +376,7 @@ html[data-theme="dark"] #ledger summary{color:#c7f49f}
 html[data-theme="dark"] #ledger tbody tr:hover{background:#1a302c}
 `;
 
-export function trialHtml(env,rows,method) {
+export function trialHtml(env,rows,method,paidRoutes=[]) {
   const spec = X402_ROUTE_MAP.get('/v1/x402/insider-trades');
   const pay = getPayToConfig(env);
   const cli = 'npx -y ultrathink-decision-desk';
@@ -387,6 +387,8 @@ export function trialHtml(env,rows,method) {
     {network:BASE_NETWORK,asset:BASE_USDC_ASSET,payTo:pay.base},
     {network:SOLANA_NETWORK,asset:SOLANA_USDC_ASSET,payTo:pay.solana},
   ]};
+  const allPaid = paidRoutes.length ? paidRoutes : [...X402_ROUTE_MAP.values()];
+  const paidTableRows = allPaid.map((r) => `<tr><td><code>${escHtml(r.path)}</code></td><td>${escHtml(r.title)}</td><td>$${r.priceUsd.toFixed(3)} USDC</td></tr>`).join('');
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
@@ -410,7 +412,7 @@ export function trialHtml(env,rows,method) {
 <script id="ut-theme-init">${THEME_INIT_JS}</script><style>${style}</style></head>
 <body><a class="skip" href="#main">Skip to preview</a><div class="wrap">
 <header><a href="https://eurocompliancestudio.com/" class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#103c36"/><path d="M8 8v9a8 8 0 0016 0V8m-8 0v9" stroke="#c7f49f" stroke-width="3" fill="none"/></svg>Ultrathink</a>
-<div class="hdr-r"><nav aria-label="Page"><a href="#integrate">Integrate</a><a href="#timings">Benchmarks</a></nav><button type="button" id="themeBtn" class="theme-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></header>
+<div class="hdr-r"><nav aria-label="Primary navigation"><a href="https://eurocompliancestudio.com/">Studio</a><a href="/ucp-leaderboard">Leaderboard</a><a href="/compare">Compare</a><a href="/benchmarks" aria-current="page">Benchmarks</a><a href="/mcp-tools-directory">API &amp; MCP</a><a href="/actors">Actors</a><a href="/integrations">Integrations</a><a href="#integrate">CLI</a><a href="#timings">Timings</a></nav><button type="button" id="themeBtn" class="theme-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle light/dark theme">${IC.sun}${IC.moon}</button></div></header>
 <main id="main"><section class="grid">
 <div><p class="eyebrow">Agent Decision Desk / SEC</p><h1>Read the filings behind the trades.</h1>
 <p class="lead">Preview up to five recent ownership filings for free. See purchases and sales, open each SEC record or download a source-linked CSV.</p>
@@ -433,10 +435,14 @@ export function trialHtml(env,rows,method) {
 <p>Verify the amount, asset, network and recipient before signing. If settlement is uncertain, check the transaction before retrying.</p>
 <div class="links"><a href="/.well-known/x402">Payment catalog</a><a href="/skill.md">Agent guide</a><a href="https://eurocompliancestudio.com/actors#sec-edgar-insider-clusters">SEC purchases on Apify</a><a href="/openapi.json">OpenAPI</a><a href="https://github.com/ijgc1020/ultrathink-decision-desk">CLI &amp; SDK ↗</a></div>
 <details><summary>Published recipients</summary>Base<code>${escHtml(pay.base)}</code>Solana<code>${escHtml(pay.solana)}</code></details></section>
-<section id="timings"><h2>API benchmarks</h2><p>${escHtml(method)}</p>
+<section id="timings"><h2>API benchmarks &amp; x402 / MPP routes</h2><p>${escHtml(method)}</p>
 <table aria-label="Historical free demo latency"><thead><tr><th>Free JSON</th><th>Miss</th><th>Warm median</th></tr></thead>
 <tbody>${rows.map(r=>`<tr><td><a href="${r.ours.replace('/x402/','/demo/')}">${escHtml(r.vertical)}</a></td><td>${r.miss_ms} ms</td><td>${r.hit_median_ms} ms</td></tr>`).join('')}</tbody></table>
-<div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
+<h3 style="margin-top:28px">All 6 x402 v2 &amp; Tempo MPP paid routes (keyless USDC, zero signup)</h3>
+<p class="note" style="margin-top:6px">Free 5-asset sandbox costs $0 with no key. Query any ticker, market, token, company, or URL immediately via keyless x402 (Base/Solana USDC) or Tempo MPP, or via RapidAPI (<code>*.p.rapidapi.com</code> only).</p>
+<table aria-label="All six paid x402 and MPP routes"><thead><tr><th>Route</th><th>Capability</th><th>USDC / call</th></tr></thead>
+<tbody>${paidTableRows}</tbody></table>
+<div class="links"><a href="/benchmarks?format=json">Benchmark JSON</a><a href="/.well-known/x402">x402 Catalog</a><a href="https://github.com/ijgc1020/ultrathink-api-gateway">Method and source ↗</a></div></section>
 </main><footer><span>Ultrathink Agent Decision Desk</span><div class="links"><a href="https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge">What Agents Buy (Grade A) ↗</a><a href="https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway">Glama MCP connector ↗</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/llms.txt">/llms.txt</a></div></footer></div>
 <script type="application/json" id="config">${JSON.stringify(config).replaceAll('<','\\u003c')}</script>
 <script>${trialScript}</script></body></html>`;

@@ -1403,9 +1403,14 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     }, ctx).then(unwrapCached),
     runEdgeCached(`dex-v1:${chainCfg.dexChain}:${lookupAddr}`, 90, async () => {
       const res = await fetchDex();
-      return completeJson(res) && Array.isArray(res.data?.pairs)
-        ? { ok: true, status: 200, data: res.data }
-        : { partial: true, __raw: res };
+      if (!completeJson(res) || !Array.isArray(res.data?.pairs)) return { partial: true, __raw: res };
+      try {
+        // Validate row integrity before caching so corrupted HTTP 200 payloads can never poison L1/L2.
+        dexPairs(res, chainCfg.dexChain, matches, {});
+        return { ok: true, status: 200, data: res.data };
+      } catch {
+        return { partial: true, __raw: res };
+      }
     }, ctx).then(unwrapCached),
     isSol
       ? runEdgeCached(`rc-v1:${lookupAddr}`, 180, async () => {

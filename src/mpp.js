@@ -13,6 +13,7 @@
  * - Conservative RPC error classification: server/timeout/ambiguous errors -> 502 SETTLEMENT_UNKNOWN (never 402 double-spend)
  */
 import { encodeUtf8, decodeUtf8, readBoundedText } from './utils.js';
+import { hasRepeatedJsonKeys } from './site_inputs.js';
 
 export const TEMPO_CHAIN_ID = 4217;
 export const TEMPO_RPC_URL = 'https://rpc.tempo.xyz';
@@ -448,6 +449,7 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
 
   const decoded = fromBase64UrlUtf8(rawToken);
   if (!decoded) return { ok: false, status: 402, reason: 'invalid_base64url_credential' };
+  if (hasRepeatedJsonKeys(decoded)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
 
   let cred;
   try { cred = JSON.parse(decoded); } catch { return { ok: false, status: 402, reason: 'invalid_json_credential' }; }
@@ -472,6 +474,7 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
     requestB64 = ch.request;
     const reqJson = fromBase64UrlUtf8(ch.request);
     if (!reqJson) return { ok: false, status: 402, reason: 'invalid_challenge_request_encoding' };
+    if (hasRepeatedJsonKeys(reqJson)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
     try { reqObj = JSON.parse(reqJson); } catch { return { ok: false, status: 402, reason: 'invalid_challenge_request_json' }; }
   } else if (ch.request && typeof ch.request === 'object' && !Array.isArray(ch.request)) {
     reqObj = ch.request;

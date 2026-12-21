@@ -644,7 +644,7 @@ test('C17: SecResult.properties.fundamentals has exact 24/24 parity with fetchSe
 
 test('C18: SEP-1649 Server Card, MCP 2025-11-25 initialize default, and all 41 tool schemas have descriptions + additionalProperties:false', async () => {
   const card = await (await callApi('/.well-known/mcp/server-card.json')).json();
-  assert.equal(card.$schema, 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json');
+  assert.equal(card.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
   assert.equal(card.name, 'io.github.ijgc1020/ultrathink-api-gateway');
   assert.equal(card.title, 'Ultrathink Labs Edge MCP');
   assert.equal(card.protocolVersion, '2025-11-25');
@@ -719,10 +719,10 @@ test('D20a: Markdown-for-Agents renders all 41 MCP tools on /mcp-tools-directory
   }
 });
 
-test('D20b: slim /mcp-tools-directory HTML is <= 35 KB, badges 5 x402 + 36 free tools, shows param chips, removes scroll trap & has valid JS', async () => {
+test('D20b: slim /mcp-tools-directory HTML stays compact (<= 42 KB with playground & install bar), badges 5 x402 + 36 free tools, shows param chips, removes scroll trap & has valid JS', async () => {
   const dirHtml = await (await callSite('/mcp-tools-directory')).text();
   const dirBytes = Buffer.byteLength(dirHtml, 'utf8');
-  assert.ok(dirBytes <= 35_000, `/mcp-tools-directory HTML too large: ${dirBytes} B (expected <= 35,000 B)`);
+  assert.ok(dirBytes <= 42_000, `/mcp-tools-directory HTML too large: ${dirBytes} B (expected <= 42,000 B)`);
   assert.equal((dirHtml.match(/data-tier="x402"/g) || []).length, 5, 'Must badge 5 x402 freemium tools');
   assert.equal((dirHtml.match(/data-tier="free"/g) || []).length, 36, 'Must badge 36 free tools');
   assert.ok(dirHtml.includes('class="mcp-p"'), 'Must render parameter chips');
