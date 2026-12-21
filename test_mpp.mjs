@@ -106,7 +106,8 @@ test('MPP transaction (pull) mode executes engine before broadcast, settles clea
   const hdr = await buildMppChallengeHeader(SPEC, ORIGIN, env, DEFAULT_PAY_TO_BASE);
   const ch = parseWwwAuth(hdr);
   const txHash = '0x' + 'ab'.repeat(32);
-  const signedTx = '0x' + '11'.repeat(120);
+  // Signed TIP-20 transfer tx containing currency + recipient address bytes
+  const signedTx = '0x76' + TEMPO_USDC_ASSET.slice(2).toLowerCase() + 'a9059cbb000000000000000000000000' + DEFAULT_PAY_TO_BASE.slice(2).toLowerCase() + '11'.repeat(80);
   const credToken = toBase64UrlUtf8(JSON.stringify({
     challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
     payload: { type: 'transaction', signature: signedTx },
@@ -313,4 +314,104 @@ test('MCP handles empty-object probes with HTTP 200 JSON-RPC -32600 and supports
   assert.equal(batchJson[0].id, 1);
   assert.equal(batchJson[1].id, 2);
   assert.equal(batchJson[1].result.protocolVersion, '2025-03-26');
+});
+
+test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreign memo + companion Transfer rejection, RPC 502, malformed header', async () => {
+  clearMppReplayCache();
+  const env = { GATEWAY_AUTH_MODE: 'open', MPP_SECRET_KEY: SECRET };
+  const hdr = await buildMppChallengeHeader(SPEC, ORIGIN, env, DEFAULT_PAY_TO_BASE);
+  const ch = parseWwwAuth(hdr);
+
+  // 1) Malformed Authorization: Payment header must return 402 malformed_payment_header (never silent fallback)
+  const malRes = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: 'Payment not!valid!b64' } }),
+    env, ORIGIN, SPEC, async () => VALID_RESULT,
+  );
+  assert.equal(malRes.status, 402);
+  assert.equal((await malRes.json()).invalidReason, 'malformed_payment_header');
+
+  // 2) Garbage pull tx without currency/recipient bytes rejected BEFORE running engine
+  let engineRan = false;
+  const garbageCred = toBase64UrlUtf8(JSON.stringify({
+    challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
+    payload: { type: 'transaction', signature: '0x' + '22'.repeat(100) },
+  }));
+  const gRes = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: `Payment ${garbageCred}` } }),
+    env, ORIGIN, SPEC, async () => { engineRan = true; return VALID_RESULT; },
+  );
+  assert.equal(gRes.status, 402);
+  assert.equal((await gRes.json()).invalidReason, 'invalid_transaction_target');
+  assert.equal(engineRan, false, 'Garbage pull tx must not execute paid engine');
+
+  // 3) Fake push hash rejected in pre-flight BEFORE running engine
+  const fakeHashCred = toBase64UrlUtf8(JSON.stringify({
+    challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
+    payload: { type: 'hash', hash: '0x' + '99'.repeat(32) },
+  }));
+  const fhRes = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: `Payment ${fakeHashCred}` } }),
+    env, ORIGIN, SPEC, async () => { engineRan = true; return VALID_RESULT; },
+    { fetchImpl: async () => Response.json({ jsonrpc: '2.0', id: 1, result: null }) },
+  );
+  assert.equal(fhRes.status, 402);
+  assert.equal((await fhRes.json()).invalidReason, 'transaction_not_confirmed');
+  assert.equal(engineRan, false, 'Unconfirmed hash must not execute paid engine');
+
+  // 4) Companion Transfer log CANNOT bypass a foreign MPP attribution memo in TransferWithMemo
+  const signedTx = '0x76' + TEMPO_USDC_ASSET.slice(2).toLowerCase() + 'a9059cbb000000000000000000000000' + DEFAULT_PAY_TO_BASE.slice(2).toLowerCase() + '33'.repeat(80);
+  const pullCred = toBase64UrlUtf8(JSON.stringify({
+    challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
+    payload: { type: 'transaction', signature: signedTx },
+  }));
+  const foreignMemo = encodeMppAttributionMemo(REALM, 'some-other-challenge');
+  const fmRes = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: `Payment ${pullCred}` } }),
+    env, ORIGIN, SPEC, async () => VALID_RESULT,
+    {
+      fetchImpl: async () => Response.json({
+        jsonrpc: '2.0', id: 1,
+        result: {
+          status: '0x1', transactionHash: '0x' + 'aa'.repeat(32),
+          logs: [
+            { address: TEMPO_USDC_ASSET, topics: [TRANSFER_TOPIC0, pad32Address('0x1111111111111111111111111111111111111111'), pad32Address(DEFAULT_PAY_TO_BASE)], data: pad32Uint(SPEC.amountAtomic) },
+            { address: TEMPO_USDC_ASSET, topics: [TRANSFER_WITH_MEMO_TOPIC0, pad32Address('0x1111111111111111111111111111111111111111'), pad32Address(DEFAULT_PAY_TO_BASE), foreignMemo], data: pad32Uint(SPEC.amountAtomic) },
+          ],
+        },
+      }),
+    },
+  );
+  assert.equal(fmRes.status, 402);
+  assert.equal((await fmRes.json()).invalidReason, 'foreign_challenge_memo');
+
+  // 5) KV read outage MUST fail closed with 503 (never fail open!)
+  clearMppReplayCache();
+  const brokenKvEnv = { ...env, MPP_REPLAY_KV: { async get() { throw new Error('KV down'); }, async put() {} } };
+  const hdr2 = await buildMppChallengeHeader(SPEC, ORIGIN, brokenKvEnv, DEFAULT_PAY_TO_BASE);
+  const ch2 = parseWwwAuth(hdr2);
+  const kvCred = toBase64UrlUtf8(JSON.stringify({
+    challenge: { id: ch2.id, realm: ch2.realm, method: ch2.method, intent: ch2.intent, request: ch2.request, expires: ch2.expires, opaque: ch2.opaque },
+    payload: { type: 'transaction', signature: signedTx },
+  }));
+  const kvRes = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: `Payment ${kvCred}` } }),
+    brokenKvEnv, ORIGIN, SPEC, async () => VALID_RESULT,
+  );
+  assert.equal(kvRes.status, 503);
+
+  // 6) Tempo RPC server error (-32603) MUST map to 502 SETTLEMENT_UNKNOWN (never 402 double-spend risk!)
+  clearMppReplayCache();
+  const hdr3 = await buildMppChallengeHeader(SPEC, ORIGIN, env, DEFAULT_PAY_TO_BASE);
+  const ch3 = parseWwwAuth(hdr3);
+  const rpcErrCred = toBase64UrlUtf8(JSON.stringify({
+    challenge: { id: ch3.id, realm: ch3.realm, method: ch3.method, intent: ch3.intent, request: ch3.request, expires: ch3.expires, opaque: ch3.opaque },
+    payload: { type: 'transaction', signature: signedTx },
+  }));
+  const rpc502 = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: { authorization: `Payment ${rpcErrCred}` } }),
+    env, ORIGIN, SPEC, async () => VALID_RESULT,
+    { fetchImpl: async () => Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal error' } }) },
+  );
+  assert.equal(rpc502.status, 502);
+  assert.equal((await rpc502.json()).code, 'SETTLEMENT_UNKNOWN');
 });

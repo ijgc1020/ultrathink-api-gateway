@@ -342,7 +342,7 @@ function decisionResponses(paid, sec, token) {
   return {
     200: response('JSON record. Check source status and partial coverage.',result,paid ? {
       'PAYMENT-RESPONSE':encoded('Settlement receipt when paid via x402. Absent with Pro access.'),
-      'Payment-Receipt':encoded('Base64url MPP receipt when paid via Tempo MPP. Absent with x402 or Pro access.'),
+      'Payment-Receipt':{description:'Base64url MPP receipt when paid via Tempo MPP. Absent with x402 or Pro access.',schema:{type:'string',contentEncoding:'base64url'}},
     } : undefined),
     400: response('Invalid request. Correct the input before retrying.','DecisionError'),
     402: paid ? response('Unsigned quote or rejected authorization. Inspect the challenge before proceeding.','Challenge',{
@@ -495,6 +495,15 @@ export function buildOpenApi(origin) {
         op.parameters = queryParameters(paid);
         op.security = [{ApiKeyAuth:[]},{PaymentSignature:[]},{PaymentAuth:[]},{}];
         op['x-payment-info'] = {
+          price: {
+            mode: 'fixed',
+            currency: 'USD',
+            amount: paid.priceUsd.toFixed(3),
+          },
+          protocols: [
+            { mpp: { method: 'tempo', intent: 'charge', currency: 'USD' } },
+            { x402: {} },
+          ],
           offers: [{
             method: 'tempo',
             intent: 'charge',
@@ -538,7 +547,7 @@ export function buildOpenApi(origin) {
       schemas,
       securitySchemes: {
         PaymentSignature: { type:'apiKey', in:'header', name:'PAYMENT-SIGNATURE', description:'Base64 x402 v2 authorization for a reviewed quote. Omit when requesting a quote.' },
-        PaymentAuth: { type:'apiKey', in:'header', name:'Authorization', description:'MPP Payment credential (Authorization: Payment <base64url>) for Tempo Mainnet USDC.e.' },
+        PaymentAuth: { type:'http', scheme:'payment', description:'MPP Payment credential (Authorization: Payment <base64url>) for Tempo Mainnet USDC.e.' },
         ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' },
         BearerAuth: { type: 'http', scheme: 'bearer' },
       },

@@ -11,7 +11,7 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
 import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
-import { buildMppChallengeHeader, extractMppCredentialHeader, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
+import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
 export const X402_VERSION = 2;
 export const BASE_NETWORK = 'eip155:8453';
@@ -732,7 +732,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   }
 
   const proEntitled = hasProEntitlement(request, env);
-  const rawSig = request.headers.get('payment-signature') || request.headers.get('x-payment') || '';
+  const rawSig = (request.headers.get('payment-signature') || request.headers.get('x-payment') || '').trim();
   const rawMpp = !rawSig ? extractMppCredentialHeader(request) : null;
 
   const {args, error:queryError} = decisionInput(spec, new URL(request.url).searchParams, proEntitled || rawSig || rawMpp ? 'execute' : 'quote');
@@ -750,7 +750,10 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   let verifyPayer = null, verifiedBy = null;
 
   if (!proEntitled && rawMpp) {
-    const mppCheck = await verifyMppCredentialPreFlight(rawMpp.token, spec, origin, env, getPayToConfig(env).base);
+    if (rawMpp.malformed) {
+      return await dualPaymentRequiredResponse(spec, origin, env, 'Invalid MPP credential: malformed_payment_header', { invalidReason: 'malformed_payment_header' });
+    }
+    const mppCheck = await verifyMppCredentialPreFlight(rawMpp.token, spec, origin, env, getPayToConfig(env).base, fetchImpl);
     if (!mppCheck.ok) {
       if (mppCheck.status === 503) {
         return jsonResponse({ code: 'MPP_UNAVAILABLE', charged: false, settled: false, error: 'MPP payment verification unavailable.' }, 503, { 'cache-control': 'no-store' });
@@ -814,6 +817,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
       result = await checked();
     }
   } catch (err) {
+    if (mppVerified) releaseMppInFlight(mppVerified);
     const status = err?.statusCode === 400 ? 400 : 503;
     if (status >= 500) {
       logGatewayError({
@@ -836,6 +840,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   }
 
   if (result?.__httpError) {
+    if (mppVerified) releaseMppInFlight(mppVerified);
     return jsonResponse({
       provider: 'ultrathink-labs',
       engine: spec.id,
@@ -846,6 +851,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   }
 
   if ((matched || mppVerified) && !isCacheablePayload(result)) {
+    if (mppVerified) releaseMppInFlight(mppVerified);
     const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
     logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
     return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, code, charged: false, settled: false,
@@ -869,6 +875,12 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   if (!proEntitled && mppVerified) {
     const mppSettle = await settleMppCredential(mppVerified, env, fetchImpl);
     if (!mppSettle.ok) {
+      if (mppSettle.status === 503) {
+        logGatewayError({ path: spec.path, status: 503, code: 'MPP_REPLAY_UNAVAILABLE', source: 'tempo-mpp', upstream_status: 503, error: mppSettle.reason });
+        return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
+          code: 'MPP_REPLAY_UNAVAILABLE', error: 'Replay verification store unavailable. Retry shortly.' },
+          503, { 'cache-control': 'no-store', 'x-feedback-code': feedbackCode });
+      }
       if (mppSettle.status === 502) {
         logGatewayError({ path: spec.path, status: 502, code: 'SETTLEMENT_UNKNOWN', source: 'tempo-mpp', upstream_status: 502, error: mppSettle.reason });
         return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, charged: null, settled: null,
