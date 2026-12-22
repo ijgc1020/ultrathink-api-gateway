@@ -391,6 +391,7 @@ test('8. Shift-Left UX, configs & plugin manifests: playground, 1-click install 
 
   const serverJson = JSON.parse(readFileSync(new URL('./server.json', import.meta.url), 'utf8'));
   assert.equal(serverJson.version, '4.9.0');
+  assert.ok(serverJson.description.length <= 100, `server.json description exceeds 100-char Official MCP Registry schema limit (${serverJson.description.length})`);
   assert.equal(serverJson.remotes[0].type, 'streamable-http');
   assert.equal(serverJson.remotes[0].url, 'https://api.eurocompliancestudio.com/mcp');
 
