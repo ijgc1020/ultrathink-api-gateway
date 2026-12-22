@@ -90,8 +90,11 @@ async function schedule() {
   let latest = res.ok && catalogStatus(res.text, doneAt);
   const year = edition.slice(0, 4);
   if (!latest && new Date(doneAt).getUTCFullYear() === Number(year)) {
-    const arch = await fetchText(archiveURL, {maxBytes:512000, cfCacheTtl:900, timeoutMs:4200,
-      retries:0, requireFull200:true, redirect:'manual'});
+    const arch = await fetchText(archiveURL, {
+      maxBytes:512000, cfCacheTtl:900, timeoutMs:4200,
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)', accept: 'text/html' },
+      retries:0, requireFull200:true, redirect:'manual',
+    });
     doneAt = Date.now();
     const primary = new Date(doneAt).getUTCFullYear() === Number(year) && arch.ok && newestEdition(arch.text);
     if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
