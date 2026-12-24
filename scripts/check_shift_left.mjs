@@ -39,7 +39,7 @@ for (const f of srcFiles) {
 const wrangler = readFileSync(join(root, 'wrangler.toml'), 'utf8');
 check(/\bminify\s*=\s*true\b/.test(wrangler), 'wrangler.toml must keep minify = true');
 check(/\bdirectory\s*=\s*"\.\/assets"/.test(wrangler), 'wrangler.toml must bind ./assets for HTS index');
-check(/\bcompatibility_date\s*=\s*"2026-/.test(wrangler), 'wrangler.toml compatibility_date should stay on 2026');
+check(/\bcompatibility_date\s*=\s*"202[6-9]-/.test(wrangler), 'wrangler.toml compatibility_date should stay on 2026+');
 
 // 4. Required Shift-Left workflows & Semgrep rules exist
 for (const rel of [

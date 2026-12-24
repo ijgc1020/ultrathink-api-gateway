@@ -166,6 +166,8 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
             && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, true))) {
           staleCandidate = { data: parsed, fetchedAt };
         }
+      } else {
+        hit?.body?.cancel?.().catch?.(() => {});
       }
     } catch {
       // A failed regional read can still be repaired by a successful write.

@@ -35,27 +35,36 @@ function extractCentroid(geom) {
   return cnt ? [round(sx / cnt, 6), round(sy / cnt, 6)] : null;
 }
 
-/** Hedged parallel reverse-geocode (BigDataCloud + Nominatim + Photon) with isolate centroid cache. */
+/** Hedged parallel reverse-geocode (BigDataCloud + Nominatim + Photon) with AbortController cleanup. */
 async function reverseGeocodeFast(lat, lon) {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
   const hit = GEO_MEMO.get(key);
   if (hit) return hit;
+  const ctrl = new AbortController();
+  const timers = [];
+  const waitAbortable = (ms) => new Promise((resolve, reject) => {
+    if (ctrl.signal.aborted) return reject(new Error('aborted'));
+    const onAbort = () => { clearTimeout(t); reject(new Error('aborted')); };
+    const t = setTimeout(() => { ctrl.signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    timers.push(t);
+    ctrl.signal.addEventListener('abort', onAbort, { once: true });
+  });
   const parseBdc = async () => {
-    const r = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400 });
+    const r = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
     const cc = String(r.data?.countryCode || '').toUpperCase();
     if (!cc) throw new Error('empty');
     return { cc, country: r.data?.countryName || '', region: r.data?.principalSubdivision || '' };
   };
   const parseNom = async () => {
-    await new Promise((r) => setTimeout(r, 450));
-    const r = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=6`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400 });
+    await waitAbortable(450);
+    const r = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=6`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
     const cc = String(r.data?.address?.country_code || '').toUpperCase();
     if (!cc) throw new Error('empty');
     return { cc, country: r.data?.address?.country || '', region: r.data?.address?.state || r.data?.address?.region || '' };
   };
   const parsePho = async () => {
-    await new Promise((r) => setTimeout(r, 650));
-    const r = await fetchJson(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400 });
+    await waitAbortable(650);
+    const r = await fetchJson(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
     const p = r.data?.features?.[0]?.properties || {};
     const cc = String(p.countrycode || '').toUpperCase();
     if (!cc) throw new Error('empty');
@@ -66,6 +75,9 @@ async function reverseGeocodeFast(lat, lon) {
     return memoSet(GEO_MEMO, key, res, 128);
   } catch {
     return { cc: '', country: 'Unknown / Ocean', region: '' };
+  } finally {
+    ctrl.abort();
+    for (const t of timers) clearTimeout(t);
   }
 }
 
@@ -82,11 +94,13 @@ export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee'
     jsonBody: { collections: ['sentinel-2-l2a'], intersects: { type: 'Point', coordinates: [lon, lat] }, datetime, query: { 'eo:cloud_cover': { lt: 30 } }, limit: 1 },
   });
 
+  const nowMs = Date.now();
+  const recentWindow = `${new Date(nowMs - 420 * 86_400_000).toISOString().slice(0, 19)}Z/${new Date(nowMs).toISOString().slice(0, 19)}Z`;
   const [geo, elevRes, s2020Res, s2026Res] = await Promise.all([
     reverseGeocodeFast(lat, lon),
     fetchJson(`https://api.open-meteo.com/v1/elevation?latitude=${lat}&longitude=${lon}`, { timeoutMs: 5000, retries: 0, cfCacheTtl: 86400 }),
     stacReq('2020-01-01T00:00:00Z/2020-12-31T23:59:59Z'),
-    stacReq('2025-11-01T00:00:00Z/2026-12-31T23:59:59Z'),
+    stacReq(recentWindow),
   ]);
   const resolvedCc = geo.cc, countryName = geo.country || 'Unknown / Ocean', region = geo.region || '';
   const elevationM = Array.isArray(elevRes.data?.elevation) ? elevRes.data.elevation[0] : null;

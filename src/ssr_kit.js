@@ -457,6 +457,8 @@ async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) 
           }
           return {bytes,status:200,headers,etag,state:'EDGE-HIT'};
         }
+      } else {
+        hit?.body?.cancel?.().catch?.(() => {});
       }
     } catch { /* Fall through to a fresh computation. */ }
   }

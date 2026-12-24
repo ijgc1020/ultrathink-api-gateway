@@ -4,7 +4,7 @@ import { decodeAtom, filingWindow } from './sec_window.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
-  assertSafePublicHttpUrl, clampInt, completeJson, completeRecord, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
+  assertSafePublicHttpUrl, clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
   isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
 import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
@@ -119,32 +119,38 @@ export class FeedUnavailable extends Error {
 /** 2. Technical SEO & AI-Search (llms.txt / GEO) 0-100 auditor — parallel 1-wave aux fetches. */
 export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = true }, renderLocal) {
   const list = toStringArray(urls, ['https://apify.com']).slice(0, 5);
-  return mapConcurrent(list, 5, async (raw) => {
+  // Gate outbound sockets <= 4 to stay safely below Cloudflare Workers' 6-connection cap.
+  const gate = createConcurrencyGate(4);
+  return mapConcurrent(list, 4, async (raw) => {
     const t0 = Date.now();
     const local = renderLocal?.(raw);
     let initialOrigin = '';
     if (!local && checkAux) {
       try { initialOrigin = assertSafePublicHttpUrl(raw).origin; } catch { /* SSRF/invalid handled by page fetch */ }
     }
-    const fetchAuxFiles = (o) => Promise.all([
-      safeFetchText(`${o}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
-      safeFetchText(`${o}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 }),
-      safeFetchText(`${o}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 }),
+    const auxCtrl = initialOrigin ? new AbortController() : null;
+    const fetchAuxFiles = (o, sig = null) => Promise.all([
+      gate(() => safeFetchText(`${o}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
+      gate(() => safeFetchText(`${o}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
+      gate(() => safeFetchText(`${o}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
     ]);
-    const auxPromise = initialOrigin ? fetchAuxFiles(initialOrigin) : null;
+    const auxPromise = initialOrigin ? fetchAuxFiles(initialOrigin, auxCtrl.signal) : null;
     if (auxPromise) auxPromise.catch(() => {});
-    const page = local?.page || await safeFetchText(raw, { maxBytes: 512_000 });
+    const page = local?.page || await gate(() => safeFetchText(raw, { maxBytes: 512_000 }));
     const ttfb = Date.now() - t0;
     if (page.blocked_ssrf) {
+      auxCtrl?.abort();
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
     }
     if (page.status !== 200 || incompletePage(page) || !hasText(page.text)) {
+      auxCtrl?.abort();
       const error = 'The storefront did not return a readable page.';
       return { url:String(raw), http_status:page.status || 0, error, seo_score:null, ai_geo_score:null, issues:[error] };
     }
     let origin = '';
     try { origin = new URL(page.url).origin; }
-    catch { return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
+    catch { auxCtrl?.abort(); return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
+    if (auxCtrl && initialOrigin && origin !== initialOrigin) auxCtrl.abort();
     const html = page.text || '';
     const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim();
     const metaDesc = (html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] || '').trim();
@@ -352,7 +358,7 @@ export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6, 
     return r.data.results.slice(0, safeLimit).map((p) => ({ kw, p }));
   });
   const candidates = searchResults.flat().slice(0, safeLimit * 2);
-  return mapConcurrent(candidates, 8, async ({ kw, p }) => {
+  return mapConcurrent(candidates, 4, async ({ kw, p }) => {
     const feedUrl = typeof p.feedUrl==='string' ? p.feedUrl : '';
     let hostEmail = '', feedStatus = p.feedUrl ? 'unavailable' : 'no_feed';
     if (feedUrl) {

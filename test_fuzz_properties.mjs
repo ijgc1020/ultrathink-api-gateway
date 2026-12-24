@@ -6,6 +6,8 @@ import { convertAndRepairEudrInput } from './src/reddit_gap_tools.js';
 import { auditAndSanitizeShopifyHtsCsv } from './src/wave2_gap_tools.js';
 import { clearTokenBackoff, engineTokenVerdict, htmlToCleanMarkdown, scanPromptInjection } from './src/engines_agent_desk.js';
 import { clearL1EdgeCache } from './src/edge_cache.js';
+import { clearHtsScheduleCache, lookupPublished } from './src/hts.js';
+import { screenEudrDeforestationRisk } from './src/wave3_gap_tools.js';
 import { buildAccepts, fromBase64Utf8, parseAndMatchPaymentHeader, toBase64Utf8, X402_ENDPOINTS } from './src/x402.js';
 
 function mulberry32(seed) {
@@ -156,7 +158,7 @@ test('Fuzz + Security: x402 parseAndMatchPaymentHeader & fromBase64Utf8 reject m
 
 test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-catalog, agent-skills & MCP 2025-11-25 structuredContent', async () => {
   const health = await (await call('/health')).json();
-  assert.equal(health.version, '4.9.0');
+  assert.equal(health.version, '4.10.0');
   assert.equal(health.mcp_strict_server_card_url, 'https://api.eurocompliancestudio.com/mcp/server-card');
   assert.equal(health.api_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/api-catalog');
   assert.equal(health.ai_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/ai-catalog.json');
@@ -166,21 +168,21 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.equal(cardRes.status, 200);
   assert.match(cardRes.headers.get('content-type') || '', /application\/mcp-server-card\+json/);
   const card = await cardRes.json();
-  assert.equal(card.serverInfo.version, '4.9.0');
+  assert.equal(card.serverInfo.version, '4.10.0');
   assert.equal(card.protocolVersion, '2025-11-25');
 
   const apiCatRes = await call('/.well-known/api-catalog');
   assert.equal(apiCatRes.status, 200);
-  assert.match(apiCatRes.headers.get('content-type') || '', /application\/linkset\+json/);
+  assert.match(apiCatRes.headers.get('content-type') || '', /application\/linkset\+json;\s*profile="https:\/\/www\.rfc-editor\.org\/info\/rfc9727"/);
   const apiCat = await apiCatRes.json();
   assert.ok(Array.isArray(apiCat.linkset) && apiCat.linkset.length >= 1);
 
   const aiCat = await (await call('/.well-known/ai-catalog.json')).json();
-  assert.equal(aiCat.version, '4.9.0');
+  assert.equal(aiCat.version, '4.10.0');
   assert.ok(aiCat.mcp_server_card?.endsWith('/mcp/server-card'));
 
   const skillsIdx = await (await call('/.well-known/agent-skills/index.json')).json();
-  assert.equal(skillsIdx.version, '4.9.0');
+  assert.equal(skillsIdx.version, '4.10.0');
   assert.equal(skillsIdx.skills.length, 5);
 
   // MCP 2025-11-25 structuredContent on deterministic tool call
@@ -263,4 +265,53 @@ test('v4.9.0 Shift-Left: engineTokenVerdict shared mode isolates provider caches
 
   clearL1EdgeCache();
   clearTokenBackoff();
+});
+
+test('v4.10.0 Overdrive: HTS reststop fallback survives gzip wire Content-Length mismatch & EUDR uses dynamic 2027-safe STAC window', async (t) => {
+  clearHtsScheduleCache();
+  const dec24 = Date.UTC(2026, 11, 24, 23, 30);
+  t.mock.method(Date, 'now', () => dec24);
+  const restBody = JSON.stringify([
+    { name: '2026HTSRev24', description: '2026 HTS Revision 24', status: 'current', releaseStartDate: '12/07/2026' },
+  ]);
+  let sawIdentity = false;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) return new Response('stale', { status: 200 });
+    if (u.includes('hts.usitc.gov/reststop/releaseList')) {
+      if (init?.headers?.['accept-encoding'] === 'identity') sawIdentity = true;
+      // Simulate Cloudflare workerd gzip decompression where Content-Length is smaller wire size & Content-Encoding stripped
+      return new Response(restBody, { status: 200, headers: { 'content-type': 'application/json', 'content-length': '20' } });
+    }
+    return new Response('not found', { status: 404 });
+  });
+  const rows = await lookupPublished('8471.30.0100', 1);
+  assert.equal(sawIdentity, true, 'HTS reststop fallback must request accept-encoding: identity');
+  assert.equal(rows.length, 1);
+  assert.equal(rows.schedule.status, 'confirmed');
+  assert.equal(rows.schedule.verified_via, 'usitc_reststop');
+  clearHtsScheduleCache();
+
+  // EUDR Sentinel-2 verification window advances past 2026-12-31 automatically in 2027!
+  const jan2027 = Date.UTC(2027, 0, 15, 12, 0);
+  t.mock.method(Date, 'now', () => jan2027);
+  const seenDatetimes = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const u = String(url);
+    if (u.includes('earth-search.aws.element84.com')) {
+      const parsed = JSON.parse(init.body);
+      seenDatetimes.push(parsed.datetime);
+      return Response.json({ features: [{ id: 'S2_TEST', properties: { datetime: '2027-01-10T00:00:00Z', 'eo:cloud_cover': 5 } }] });
+    }
+    if (u.includes('bigdatacloud.net')) return Response.json({ countryCode: 'BR', countryName: 'Brazil', principalSubdivision: 'Para' });
+    if (u.includes('open-meteo.com')) return Response.json({ elevation: [120] });
+    return new Response('{}', { status: 404 });
+  });
+  const eudr = await screenEudrDeforestationRisk(JSON.stringify({
+    type: 'Feature',
+    properties: { ProducerCountry: 'BR' },
+    geometry: { type: 'Point', coordinates: [-47.5, -2.5] },
+  }));
+  assert.equal(eudr.ok, true);
+  assert.ok(seenDatetimes.some((d) => d.includes('2027-01-15')), `Expected 2027 dynamic STAC window, got ${JSON.stringify(seenDatetimes)}`);
 });

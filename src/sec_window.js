@@ -2,11 +2,14 @@ import {parseXml} from './sec_transactions.js';
 
 // EDGAR's Atom feed declares ISO-8859-1. The filing XML and other
 // providers keep their own encoding. Inspect the declaration only.
+const UTF8_FATAL_DEC = new TextDecoder('utf-8', { fatal: true });
+const UTF8_HEADER_DEC = new TextDecoder();
+const LATIN1_DEC = new TextDecoder('iso-8859-1');
+
 export function decodeAtom(bytes) {
-  const utf8 = new TextDecoder('utf-8',{fatal:true});
-  const header = new TextDecoder().decode(bytes.subarray(0,160));
+  const header = UTF8_HEADER_DEC.decode(bytes.subarray(0, 160));
   return /^<\?xml\s+[^?>]*\bencoding\s*=\s*['"]iso-8859-1['"]/i.test(header)
-    ? new TextDecoder('iso-8859-1').decode(bytes) : utf8.decode(bytes);
+    ? LATIN1_DEC.decode(bytes) : UTF8_FATAL_DEC.decode(bytes);
 }
 function reject() { throw new Error('Invalid SEC Atom filing feed.'); }
 function one(parent,name) {

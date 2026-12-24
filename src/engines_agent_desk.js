@@ -1064,7 +1064,7 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
         market = nonSports.find((m) => topicRe.test(String(m.question || '')))
           || nonSports.find((m) => topicRe.test(String(m.slug || '')));
       } else {
-        const terms = q.split(/\s+/).filter(Boolean);
+        const terms = q.slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 12);
         const wordRes = terms.map((t) => new RegExp(`\\b${escapeRegex(t)}\\b`, 'i'));
         market = listings.find((m) => {
           const hay = `${m.question || ''} ${m.slug || ''}`;

@@ -193,7 +193,8 @@ test('first-party discovery and a replay against a different domain use identica
   const own=await audit(origin);
   assert.equal(responses.length,0);
   const replay=await audit('replay.example');
-  assert.equal(responses.length,6);
+  assert.equal(responses.length,5);
+  assert.ok(!responses.some(([p])=>p==='/.well-known/agent.json'),'skips legacy agent.json when agent-card.json is valid');
   assert.ok(responses.every(([,code])=>code===200));
   for (const field of ['agentic_commerce_score','partial','unavailable','issues',...Object.values(probes).flat()]) {
     assert.deepEqual(own[field],replay[field],field);
@@ -201,6 +202,20 @@ test('first-party discovery and a replay against a different domain use identica
   assert.equal(own.ucp_signing_keys_count,0);
   assert.equal(own.agentic_commerce_score,95);
   assert.match(own.embed_badge_markdown,/score=95\b/);
+});
+
+test('legacy /.well-known/agent.json is probed when /.well-known/agent-card.json is missing',async t=>{
+  const seen=[];
+  fixture(t,(_,path)=>{
+    seen.push(path);
+    if (path==='/.well-known/agent-card.json') return new Response('not found',{status:404});
+    if (path==='/.well-known/agent.json') return Response.json({name:'LegacyAgent',url:'https://legacy.example',version:'1.0.0',skills:[{id:'s1',name:'S1'}]});
+    return liveFixture(path);
+  });
+  const res=await audit('legacy-fallback.example');
+  assert.ok(seen.includes('/.well-known/agent-card.json'));
+  assert.ok(seen.includes('/.well-known/agent.json'));
+  assert.equal(res.has_a2a_agent_card,true);
 });
 
 test('an unverified commerce probe cannot make a company result eligible for payment',async t=>{

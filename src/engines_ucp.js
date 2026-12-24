@@ -394,19 +394,24 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   const file = (path, maxBytes, timeoutMs, accept) => runGate(() => safeFetchText(origin + path, {
     timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
   }));
-  const [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp] = await Promise.all([
+  const [ucpResp, llmsResp, robResp, a2aResp, mdResp] = await Promise.all([
     file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
     sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
     sharedHit?.robots || file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
     file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
-    file('/.well-known/agent.json', 65_536, 3800, 'application/json'),
     // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
     runGate(() => safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal })),
   ]);
+  const modernA2a = !a2aResp.blocked_ssrf && observe(a2aResp, false, agentCard) === true;
+  const legacyA2a = (modernA2a || a2aResp.blocked_ssrf)
+    ? { ok: false, status: 0, text: '' }
+    : await file('/.well-known/agent.json', 65_536, 3800, 'application/json');
   const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
   if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
-  const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
-  const a2a = cards.includes(true) ? true : cards.includes(null) ? null : false;
+  const a2a = modernA2a ? true : (() => {
+    const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
+    return cards.includes(true) ? true : cards.includes(null) ? null : false;
+  })();
   const ucp = observe(ucpResp, false, manifest);
   const llms = observe(llmsResp, false, r => plainFile(r) && isValidLlmsTxt(r) ? true : null);
   const robots = observe(robResp, [], r => plainFile(r) && (!r.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text))

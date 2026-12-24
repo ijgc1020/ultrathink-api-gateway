@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Ultrathink Agent Decision Desk & EuroCompliance Studio — 41 Remote MCP tools, 6 scoped vertical endpoints, 5 agent skills, and keyless x402/MPP USDC APIs.",
-    "version": "4.9.0"
+    "version": "4.10.0"
   },
   "plugins": [
     {
       "name": "ultrathink-decision-desk",
       "source": "./",
       "description": "5 decision skills + remote Streamable HTTP MCP server (/mcp/desk for 5 flagship tools or /mcp for all 41 tools): SEC EDGAR insider clusters, Polymarket CLOB slippage, Solana/Base token safety, safe web extraction, and EU compliance.",
-      "version": "4.9.0",
+      "version": "4.10.0",
       "author": {
         "name": "Ultrathink Labs",
         "url": "https://eurocompliancestudio.com"

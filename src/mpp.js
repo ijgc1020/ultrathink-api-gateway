@@ -56,8 +56,6 @@ export function releaseMppInFlight(verified) {
 }
 
 // ============================================================================
-// Pure-JS Keccak-256 (Ethereum / TIP-20 0x01 sponge padding, BigInt 64-bit lanes)
-// ============================================================================
 // Pure-JS 32-bit Uint32Array Keccak-256 (zero BigInt allocations, FIPS 202 / EVM)
 // ============================================================================
 const KECCAK_RC_LO = new Uint32Array([
@@ -540,6 +538,8 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   } else if (ch.opaque && typeof ch.opaque === 'object' && !Array.isArray(ch.opaque)) {
     opaqueObj = ch.opaque;
     opaqueB64 = toBase64UrlUtf8(canonicalJson(ch.opaque));
+  } else if (ch.opaque !== undefined && ch.opaque !== null && !(typeof ch.opaque === 'string' && !ch.opaque.trim())) {
+    return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
   }
 
   const expectedId = await computeMppChallengeId({

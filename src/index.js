@@ -528,12 +528,20 @@ function unmeasuredUcp(site) {
     'supports_markdown_for_agents'].every(key=>site[key]===null);
 }
 
+const MCP_VERTICAL_LIST_JSON = new Map(
+  [...MCP_VERTICALS.entries()].map(([k, set]) => [k, JSON.stringify(MCP_TOOL_OBJECTS.filter((t) => set.has(t.name)))]),
+);
+
 function resolveMcpScope(url, request, pathVertical = '') {
   const qToolset = url.searchParams.get('toolset') || '';
   const hToolset = request.headers.get('x-mcp-toolsets') || '';
   const qTools = url.searchParams.get('tools') || '';
   if (!pathVertical && !qToolset && !hToolset && !qTools) {
     return { filtered: false, label: 'all', toolsJson: MCP_TOOLS_LIST_JSON };
+  }
+  if (pathVertical && !qToolset && !hToolset && !qTools) {
+    const pre = MCP_VERTICAL_LIST_JSON.get(pathVertical.toLowerCase());
+    if (pre) return { filtered: true, label: pathVertical.toLowerCase(), toolsJson: pre };
   }
   const allowed = new Set();
   const labels = [];
@@ -1210,7 +1218,7 @@ export default {
       if (path === '/.well-known/mcp' || path === '/.well-known/mcp.json' || path === '/.well-known/mcp/server-card.json') return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, MCP_DISCOVERY_TOOLS)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/mcp/server-card') return cachedStatic(request, `mcpcard:${origin}`, () => JSON.stringify(buildStrictMcpServerCard(origin, MCP_TOOL_DEFS.length)), 'application/mcp-server-card+json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/ai-catalog.json') return cachedStatic(request, `aicat:${origin}`, () => JSON.stringify(buildAiCatalogJson(origin, MCP_TOOL_DEFS.length)), 'application/json', CC_HTML, { link: linkHdr });
-      if (path === '/.well-known/api-catalog') return cachedStatic(request, `apicat:${origin}`, () => JSON.stringify(buildApiCatalogJson(origin)), 'application/linkset+json', CC_HTML, { link: linkHdr });
+      if (path === '/.well-known/api-catalog') return cachedStatic(request, `apicat:${origin}`, () => JSON.stringify(buildApiCatalogJson(origin)), 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agent-skills/index.json') return cachedStatic(request, `askills:${origin}`, () => JSON.stringify(buildAgentSkillsIndex(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/robots.txt') return cachedStatic(request, `rob:${origin}`, () => ROBOTS_TXT(origin), 'text/plain', CC_ASSET);
       if (path === '/sitemap.xml') return cachedStatic(request, `sm:${origin}`, () => buildSitemapXml(origin, SITEMAP_EXTRA), 'application/xml', CC_HTML);
