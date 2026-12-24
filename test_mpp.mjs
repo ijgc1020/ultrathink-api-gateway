@@ -437,11 +437,25 @@ test('HEAD /v1/x402/* returns 402 pricing headers (x402 + MPP) with empty body a
   );
   assert.equal(bad.status, 400);
   assert.equal(await bad.text(), '');
+  assert.equal(bad.headers.get('access-control-allow-origin'), '*');
+  assert.ok(bad.headers.get('strict-transport-security'));
 
   const post = await handleX402Request(
     new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'POST' }),
     env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
   );
   assert.equal(post.status, 405);
+  assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  assert.equal(called, 0);
+
+  // Red-Team P1-3 regression: malformed JSON escapes ({"\x":1} -> eyJceCI6MX0) MUST return 402, never 500 SyntaxError!
+  const badEsc = Buffer.from('{"\\x":1}').toString('base64url');
+  for (const hdr of [{ authorization: `Payment ${badEsc}` }, { 'payment-signature': badEsc }]) {
+    const r = await handleX402Request(
+      new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { headers: hdr }),
+      env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
+    );
+    assert.equal(r.status, 402, `Expected 402 on malformed JSON escape, got ${r.status}`);
+  }
   assert.equal(called, 0);
 });

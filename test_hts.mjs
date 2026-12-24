@@ -279,5 +279,51 @@ test('USITC reststop/releaseList JSON fallback confirms live edition when Data.g
   const supReport = await duty('8471300100');
   assert.equal(supReport.schedule.status, 'superseded');
   assert.equal(supReport.estimate_available, false);
+
+  // Red-Team P1-2 / P2-1 / P2-3 regressions:
+  // 1) Non-finite `now` and already-effective next-year editions MUST fail closed
+  assert.equal(newestReststopEdition(JSON.stringify([{ ...validList[0], releaseStartDate: '12/31/2099' }]), Number.NaN), null);
+  assert.equal(newestReststopEdition(JSON.stringify([
+    validList[0],
+    { name: '2027HTSBasic', description: '2027 HTS Basic Edition', status: 'archived', releaseStartDate: '12/20/2026', releaseEndDate: null },
+  ]), afterDec22), null);
+
+  // 2) Authoritative reststop rejection MUST NOT fall through to a lagging HTML archive page
+  clearHtsScheduleCache();
+  let archiveCalled = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) return new Response(catalog());
+    if (u.includes('hts.usitc.gov/reststop/releaseList')) {
+      return new Response(JSON.stringify([
+        { ...validList[0], releaseEndDate: '12/23/2026' },
+        { name: '2026HTSRev25', description: '2026 HTS Revision 25', status: 'archived', releaseStartDate: '12/24/2026', releaseEndDate: null },
+      ]), { headers: { 'content-type': 'application/json' } });
+    }
+    if (u.includes('usitc.gov/harmonized_tariff_information/hts/archive/list')) {
+      archiveCalled++;
+      return new Response(`2026 HTS Revision 24 (December 7, 2026) <a href="${item.contentUrl}">JSON</a>`);
+    }
+    return new Response('not found', { status: 404 });
+  });
+  const rejectedReport = await duty('8471300100');
+  assert.equal(rejectedReport.schedule.status, 'unconfirmed');
+  assert.equal(rejectedReport.estimate_available, false);
+  assert.equal(archiveCalled, 0, 'Lagging archive HTML must never override authoritative reststop JSON rejection');
+
+  // 3) Oversized/truncated >512 KB archive HTML MUST be rejected by requireComplete
+  clearHtsScheduleCache();
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) return new Response(catalog());
+    if (u.includes('hts.usitc.gov/reststop/releaseList')) return new Response('Forbidden', { status: 403 });
+    if (u.includes('usitc.gov/harmonized_tariff_information/hts/archive/list')) {
+      return new Response(`2026 HTS Revision 24 (December 7, 2026) <a href="${item.contentUrl}">JSON</a>` + ' '.repeat(600_000));
+    }
+    return new Response('not found', { status: 404 });
+  });
+  const truncReport = await duty('8471300100');
+  assert.equal(truncReport.schedule.status, 'unconfirmed');
+  assert.equal(truncReport.estimate_available, false);
   clearHtsScheduleCache();
 });

@@ -92,14 +92,19 @@ async function schedule() {
   const year = edition.slice(0, 4);
   let fallbackErr = null;
   if (!latest && new Date(doneAt).getUTCFullYear() === Number(year)) {
-    // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins.
+    // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins,
+    // while keeping requireComplete: true so truncated/overflowed bodies are never accepted.
     const rest = await fetchText(releaseListURL, {
-      maxBytes: 256000, timeoutMs: 4200,
+      maxBytes: 256000, timeoutMs: 4200, requireComplete: true,
       headers: { 'user-agent': 'EuroComplianceStudio-HTS-Check/1.0', accept: 'application/json', 'accept-encoding': 'identity' },
       retries: 0, redirect: 'manual',
     });
     doneAt = Date.now();
-    const restOk = rest.ok && rest.status === 200 && !rest.headers?.has('content-range') && rest.headers?.get('cf-mitigated') !== 'challenge';
+    const restOk = rest.ok && !rest.capped && rest.status === 200 && !rest.headers?.has('content-range') && rest.headers?.get('cf-mitigated') !== 'challenge';
+    let restAuthoritativeJson = false;
+    if (restOk) {
+      try { const parsed = JSON.parse(rest.text); restAuthoritativeJson = Array.isArray(parsed) && parsed.length > 0; } catch {}
+    }
     const apiPrimary = new Date(doneAt).getUTCFullYear() === Number(year) && restOk && newestReststopEdition(rest.text, doneAt);
     if (apiPrimary && typeof apiPrimary.edition === 'string' && apiPrimary.edition.startsWith(year + ' HTS ')) {
       if (apiPrimary.edition !== edition || apiPrimary.published === published) {
@@ -110,17 +115,18 @@ async function schedule() {
         };
       }
     } else {
-      fallbackErr = `reststop:${rest.status || 0}:${rest.error || ''}`;
+      fallbackErr = `reststop:${rest.status || 0}:${rest.error || (restAuthoritativeJson ? 'rejected_by_validator' : '')}`;
     }
-    // Only fall back to HTML archive list if reststop is explicitly missing/blocked/unparseable (avoid 3x wait on 503 outage).
-    if (!latest && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() === Number(year)) {
+    // Fail closed if official reststop API returned a valid non-empty JSON array that our validator rejected
+    // (never let a lagging HTML archive page override an authoritative API rejection).
+    if (!latest && !restAuthoritativeJson && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() === Number(year)) {
       const arch = await fetchText(archiveURL, {
-        maxBytes: 512000, timeoutMs: 4200,
+        maxBytes: 512000, timeoutMs: 4200, requireComplete: true,
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)', accept: 'text/html', 'accept-encoding': 'identity' },
         retries: 0, redirect: 'manual',
       });
       doneAt = Date.now();
-      const archOk = arch.ok && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
+      const archOk = arch.ok && !arch.capped && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
       const primary = new Date(doneAt).getUTCFullYear() === Number(year) && archOk && newestEdition(arch.text);
       if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
         if (primary.edition !== edition || primary.url === url) {

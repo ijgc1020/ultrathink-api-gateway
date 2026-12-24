@@ -221,14 +221,12 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-// Bounded isolate cache for resolved HMAC-SHA256 CryptoKeys (never caches Promises / I/O).
-const hmacKeyCache = new Map();
+// Single-slot isolate cache for the active resolved HMAC-SHA256 CryptoKey (drops rotated secrets immediately; IoContext-safe).
+let cachedHmac = null;
 async function getMppHmacKey(secretKey) {
-  let key = hmacKeyCache.get(secretKey);
-  if (key) return key;
-  key = await crypto.subtle.importKey('raw', encodeUtf8(secretKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  if (hmacKeyCache.size >= 4) hmacKeyCache.delete(hmacKeyCache.keys().next().value);
-  hmacKeyCache.set(secretKey, key);
+  if (cachedHmac && cachedHmac.secret === secretKey) return cachedHmac.key;
+  const key = await crypto.subtle.importKey('raw', encodeUtf8(secretKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  cachedHmac = { secret: secretKey, key };
   return key;
 }
 
@@ -495,10 +493,10 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
 
   const decoded = fromBase64UrlUtf8(rawToken);
   if (!decoded) return { ok: false, status: 402, reason: 'invalid_base64url_credential' };
-  if (hasRepeatedJsonKeys(decoded)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
 
   let cred;
   try { cred = JSON.parse(decoded); } catch { return { ok: false, status: 402, reason: 'invalid_json_credential' }; }
+  if (hasRepeatedJsonKeys(decoded)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
   if (!cred || typeof cred !== 'object' || Array.isArray(cred)) return { ok: false, status: 402, reason: 'invalid_credential_shape' };
 
   const ch = cred.challenge;
@@ -520,8 +518,8 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
     requestB64 = ch.request;
     const reqJson = fromBase64UrlUtf8(ch.request);
     if (!reqJson) return { ok: false, status: 402, reason: 'invalid_challenge_request_encoding' };
-    if (hasRepeatedJsonKeys(reqJson)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
     try { reqObj = JSON.parse(reqJson); } catch { return { ok: false, status: 402, reason: 'invalid_challenge_request_json' }; }
+    if (hasRepeatedJsonKeys(reqJson)) return { ok: false, status: 402, reason: 'duplicate_json_keys' };
   } else if (ch.request && typeof ch.request === 'object' && !Array.isArray(ch.request)) {
     reqObj = ch.request;
     requestB64 = toBase64UrlUtf8(canonicalJson(reqObj));
@@ -535,8 +533,9 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   if (typeof ch.opaque === 'string' && ch.opaque.trim()) {
     opaqueB64 = ch.opaque;
     const opStr = fromBase64UrlUtf8(ch.opaque);
-    if (!opStr || hasRepeatedJsonKeys(opStr)) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
+    if (!opStr) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
     try { opaqueObj = JSON.parse(opStr); } catch { return { ok: false, status: 402, reason: 'invalid_challenge_opaque' }; }
+    if (hasRepeatedJsonKeys(opStr)) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
     if (!opaqueObj || typeof opaqueObj !== 'object' || Array.isArray(opaqueObj)) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
   } else if (ch.opaque && typeof ch.opaque === 'object' && !Array.isArray(ch.opaque)) {
     opaqueObj = ch.opaque;

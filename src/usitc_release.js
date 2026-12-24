@@ -27,6 +27,7 @@ function parseUsDateUtc(raw) {
 
 /** Parse official USITC hts.usitc.gov/reststop/releaseList JSON strictly (fail closed on ambiguity). */
 export function newestReststopEdition(jsonText, now = Date.now()) {
+  if (!Number.isFinite(now)) return null;
   let list;
   try { list = JSON.parse(String(jsonText || '')); } catch { return null; }
   if (!Array.isArray(list) || !list.length) return null;
@@ -36,19 +37,20 @@ export function newestReststopEdition(jsonText, now = Date.now()) {
   const desc = typeof cur.description === 'string' ? cur.description.trim() : '';
   const m = /^(\d{4}) HTS (?:Revision (\d+)|Basic Edition)$/.exec(desc);
   if (!m || cur.releaseEndDate != null) return null;
-  const curYear = m[1];
+  const curYear = Number(m[1]);
   const curRev = m[2] ? Number(m[2]) : 0;
   const start = parseUsDateUtc(cur.releaseStartDate);
-  if (!start || (Number.isFinite(now) && start.ms > now)) return null;
-  // Fail closed if another already-effective release in the same year claims a higher revision.
+  if (!start || start.ms > now) return null;
+  // Fail closed if another already-effective release in the same or later year claims a newer edition.
   for (const row of list) {
     if (!row || typeof row !== 'object' || row === cur || typeof row.description !== 'string') continue;
     const rm = /^(\d{4}) HTS (?:Revision (\d+)|Basic Edition)$/.exec(row.description.trim());
-    if (!rm || rm[1] !== curYear) continue;
+    if (!rm) continue;
+    const rYear = Number(rm[1]);
     const rRev = rm[2] ? Number(rm[2]) : 0;
-    if (rRev > curRev) {
+    if (rYear > curYear || (rYear === curYear && rRev > curRev)) {
       const rStart = parseUsDateUtc(row.releaseStartDate);
-      if (!rStart || !Number.isFinite(now) || rStart.ms <= now) return null;
+      if (!rStart || rStart.ms <= now) return null;
     }
   }
   return { edition: desc, published: start.iso, name: typeof cur.name === 'string' ? cur.name : null };

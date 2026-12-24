@@ -9,7 +9,7 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
+import { BASE_HEADERS, decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
@@ -554,13 +554,13 @@ function isCanonicalUintString(v) {
 export function parseAndMatchPaymentHeader(rawHeader, accepts) {
   const decoded = fromBase64Utf8(rawHeader);
   if (!decoded) return { ok: false, reason: 'invalid_base64_payment_header' };
-  if (hasRepeatedJsonKeys(decoded)) return { ok: false, reason: 'duplicate_json_keys' };
   let paymentPayload;
   try {
     paymentPayload = JSON.parse(decoded);
   } catch {
     return { ok: false, reason: 'invalid_json_payment_header' };
   }
+  if (hasRepeatedJsonKeys(decoded)) return { ok: false, reason: 'duplicate_json_keys' };
   if (!paymentPayload || typeof paymentPayload !== 'object' || Array.isArray(paymentPayload)) {
     return { ok: false, reason: 'invalid_payment_payload_shape' };
   }
@@ -733,13 +733,14 @@ export async function handleX402Request(request, env, origin, spec, executor, op
   if (request.method === 'HEAD' && spec.method === 'GET') {
     const { error: queryError } = decisionInput(spec, new URL(request.url).searchParams, 'quote');
     if (queryError) {
-      return new Response(null, { status: 400, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      return new Response(null, { status: 400, headers: { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
     const quote = await dualPaymentRequiredResponse(spec, origin, env);
+    quote.body?.cancel?.().catch?.(() => {});
     return new Response(null, { status: quote.status, headers: quote.headers });
   }
   if (request.method !== spec.method) {
-    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method });
+    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method === 'GET' ? 'GET, HEAD' : spec.method });
   }
 
   const proEntitled = hasProEntitlement(request, env);
