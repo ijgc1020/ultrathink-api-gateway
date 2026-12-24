@@ -52,6 +52,8 @@ function parseWwwAuth(header) {
 
 test('pure-JS Keccak-256 matches official Ethereum & Tempo MPP vectors bit-for-bit', () => {
   assert.equal(keccak256Hex(''), '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
+  assert.equal(keccak256Hex('abc'), '0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45');
+  assert.equal(keccak256Hex('a'.repeat(200)), '0x96ea54061def936c4be90b518992fdc6f12f535068a256229aca54267b4d084d');
   assert.equal(keccak256Hex('mpp').slice(0, 10), MPP_ATTRIBUTION_TAG);
   assert.equal(keccak256Hex('Transfer(address,address,uint256)'), TRANSFER_TOPIC0);
   assert.equal(keccak256Hex('TransferWithMemo(address,address,uint256,bytes32)'), TRANSFER_WITH_MEMO_TOPIC0);
@@ -414,4 +416,32 @@ test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreig
   );
   assert.equal(rpc502.status, 502);
   assert.equal((await rpc502.json()).code, 'SETTLEMENT_UNKNOWN');
+});
+
+test('HEAD /v1/x402/* returns 402 pricing headers (x402 + MPP) with empty body and never invokes engine, while POST stays 405', async () => {
+  const env = { GATEWAY_AUTH_MODE: 'open', MPP_SECRET_KEY: SECRET };
+  let called = 0;
+  const res = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'HEAD' }),
+    env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
+  );
+  assert.equal(res.status, 402);
+  assert.equal(await res.text(), '');
+  assert.equal(called, 0, 'HEAD pricing probe must never execute engine');
+  assert.ok(res.headers.get('payment-required'));
+  assert.ok(res.headers.get('www-authenticate')?.startsWith('Payment '));
+
+  const bad = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?unknown=1`, { method: 'HEAD' }),
+    env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
+  );
+  assert.equal(bad.status, 400);
+  assert.equal(await bad.text(), '');
+
+  const post = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'POST' }),
+    env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
+  );
+  assert.equal(post.status, 405);
+  assert.equal(called, 0);
 });

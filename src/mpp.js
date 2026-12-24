@@ -58,61 +58,92 @@ export function releaseMppInFlight(verified) {
 // ============================================================================
 // Pure-JS Keccak-256 (Ethereum / TIP-20 0x01 sponge padding, BigInt 64-bit lanes)
 // ============================================================================
-const KECCAK_RC = [
-  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
-  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
-  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
-  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
-  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
-  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
-];
-const KECCAK_ROTC = [
+// Pure-JS 32-bit Uint32Array Keccak-256 (zero BigInt allocations, FIPS 202 / EVM)
+// ============================================================================
+const KECCAK_RC_LO = new Uint32Array([
+  0x00000001, 0x00008082, 0x0000808a, 0x80008000, 0x0000808b, 0x80000001,
+  0x80008081, 0x00008009, 0x0000008a, 0x00000088, 0x80008009, 0x8000000a,
+  0x8000808b, 0x0000008b, 0x00008089, 0x00008003, 0x00008002, 0x00000080,
+  0x0000800a, 0x8000000a, 0x80008081, 0x00008080, 0x80000001, 0x80008008,
+]);
+const KECCAK_RC_HI = new Uint32Array([
+  0x00000000, 0x00000000, 0x80000000, 0x80000000, 0x00000000, 0x00000000,
+  0x80000000, 0x80000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+  0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000,
+  0x00000000, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x80000000,
+]);
+const KECCAK_ROTC = new Uint8Array([
   1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14,
   27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
-];
-const KECCAK_PILN = [
+]);
+const KECCAK_PILN = new Uint8Array([
   10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4,
   15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
-];
-const MASK64 = 0xffffffffffffffffn;
-const rotl64 = (x, n) => ((x << BigInt(n)) | (x >> BigInt(64 - n))) & MASK64;
+]);
 
-function keccakF1600(st) {
-  const bc = new Array(5);
+function keccakF1600(stLo, stHi) {
+  const bcLo = new Uint32Array(5);
+  const bcHi = new Uint32Array(5);
   for (let round = 0; round < 24; round++) {
-    for (let i = 0; i < 5; i++) bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
     for (let i = 0; i < 5; i++) {
-      const t = bc[(i + 4) % 5] ^ rotl64(bc[(i + 1) % 5], 1);
-      for (let j = 0; j < 25; j += 5) st[j + i] ^= t;
+      bcLo[i] = stLo[i] ^ stLo[i + 5] ^ stLo[i + 10] ^ stLo[i + 15] ^ stLo[i + 20];
+      bcHi[i] = stHi[i] ^ stHi[i + 5] ^ stHi[i + 10] ^ stHi[i + 15] ^ stHi[i + 20];
     }
-    let t = st[1];
+    for (let i = 0; i < 5; i++) {
+      const prev = (i + 4) % 5;
+      const next = (i + 1) % 5;
+      const nLo = bcLo[next], nHi = bcHi[next];
+      const tLo = bcLo[prev] ^ ((nLo << 1) | (nHi >>> 31));
+      const tHi = bcHi[prev] ^ ((nHi << 1) | (nLo >>> 31));
+      for (let j = 0; j < 25; j += 5) {
+        stLo[j + i] ^= tLo;
+        stHi[j + i] ^= tHi;
+      }
+    }
+    let tLo = stLo[1], tHi = stHi[1];
     for (let i = 0; i < 24; i++) {
       const j = KECCAK_PILN[i];
-      const tmp = st[j];
-      st[j] = rotl64(t, KECCAK_ROTC[i]);
-      t = tmp;
+      const tmpLo = stLo[j], tmpHi = stHi[j];
+      const r = KECCAK_ROTC[i];
+      if (r < 32) {
+        stLo[j] = (tLo << r) | (tHi >>> (32 - r));
+        stHi[j] = (tHi << r) | (tLo >>> (32 - r));
+      } else {
+        const s = r - 32;
+        stLo[j] = (tHi << s) | (tLo >>> (32 - s));
+        stHi[j] = (tLo << s) | (tHi >>> (32 - s));
+      }
+      tLo = tmpLo;
+      tHi = tmpHi;
     }
     for (let j = 0; j < 25; j += 5) {
-      for (let i = 0; i < 5; i++) bc[i] = st[j + i];
-      for (let i = 0; i < 5; i++) st[j + i] ^= (~bc[(i + 1) % 5] & MASK64) & bc[(i + 2) % 5];
+      for (let i = 0; i < 5; i++) { bcLo[i] = stLo[j + i]; bcHi[i] = stHi[j + i]; }
+      for (let i = 0; i < 5; i++) {
+        const i1 = (i + 1) % 5, i2 = (i + 2) % 5;
+        stLo[j + i] ^= (~bcLo[i1]) & bcLo[i2];
+        stHi[j + i] ^= (~bcHi[i1]) & bcHi[i2];
+      }
     }
-    st[0] ^= KECCAK_RC[round];
+    stLo[0] ^= KECCAK_RC_LO[round];
+    stHi[0] ^= KECCAK_RC_HI[round];
   }
 }
 
 export function keccak256Bytes(input) {
   const data = typeof input === 'string' ? encodeUtf8(input) : input;
   const rate = 136; // 1088 bits for Keccak-256
-  const st = new Array(25).fill(0n);
+  const stLo = new Uint32Array(25);
+  const stHi = new Uint32Array(25);
   const block = new Uint8Array(rate);
   let off = 0;
   while (off + rate <= data.length) {
     for (let i = 0; i < rate; i += 8) {
-      let lane = 0n;
-      for (let b = 0; b < 8; b++) lane |= BigInt(data[off + i + b]) << BigInt(b * 8);
-      st[i >> 3] ^= lane;
+      const lane = i >> 3;
+      const p = off + i;
+      stLo[lane] ^= data[p] | (data[p + 1] << 8) | (data[p + 2] << 16) | (data[p + 3] << 24);
+      stHi[lane] ^= data[p + 4] | (data[p + 5] << 8) | (data[p + 6] << 16) | (data[p + 7] << 24);
     }
-    keccakF1600(st);
+    keccakF1600(stLo, stHi);
     off += rate;
   }
   const rem = data.length - off;
@@ -120,35 +151,39 @@ export function keccak256Bytes(input) {
   block[rem] = 0x01;
   block[rate - 1] |= 0x80;
   for (let i = 0; i < rate; i += 8) {
-    let lane = 0n;
-    for (let b = 0; b < 8; b++) lane |= BigInt(block[i + b]) << BigInt(b * 8);
-    st[i >> 3] ^= lane;
+    const lane = i >> 3;
+    stLo[lane] ^= block[i] | (block[i + 1] << 8) | (block[i + 2] << 16) | (block[i + 3] << 24);
+    stHi[lane] ^= block[i + 4] | (block[i + 5] << 8) | (block[i + 6] << 16) | (block[i + 7] << 24);
   }
-  keccakF1600(st);
+  keccakF1600(stLo, stHi);
   const out = new Uint8Array(32);
   for (let i = 0; i < 4; i++) {
-    let lane = st[i];
-    for (let b = 0; b < 8; b++) {
-      out[i * 8 + b] = Number(lane & 0xffn);
-      lane >>= 8n;
-    }
+    const lo = stLo[i], hi = stHi[i];
+    const p = i << 3;
+    out[p] = lo & 0xff; out[p + 1] = (lo >>> 8) & 0xff; out[p + 2] = (lo >>> 16) & 0xff; out[p + 3] = (lo >>> 24) & 0xff;
+    out[p + 4] = hi & 0xff; out[p + 5] = (hi >>> 8) & 0xff; out[p + 6] = (hi >>> 16) & 0xff; out[p + 7] = (hi >>> 24) & 0xff;
   }
   return out;
 }
 
+const HEX_LUT = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+
 export function keccak256Hex(input) {
   const bytes = keccak256Bytes(input);
   let hex = '0x';
-  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+  for (let i = 0; i < bytes.length; i++) hex += HEX_LUT[bytes[i]];
   return hex;
 }
 
 // ============================================================================
 // Base64url, JCS Canonical JSON, HMAC-SHA256 Challenge Binding
 // ============================================================================
+const B64_CHUNK = 8192;
 export function toBase64UrlBytes(bytes) {
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i += B64_CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + B64_CHUNK));
+  }
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
@@ -186,6 +221,17 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+// Bounded isolate cache for resolved HMAC-SHA256 CryptoKeys (never caches Promises / I/O).
+const hmacKeyCache = new Map();
+async function getMppHmacKey(secretKey) {
+  let key = hmacKeyCache.get(secretKey);
+  if (key) return key;
+  key = await crypto.subtle.importKey('raw', encodeUtf8(secretKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  if (hmacKeyCache.size >= 4) hmacKeyCache.delete(hmacKeyCache.keys().next().value);
+  hmacKeyCache.set(secretKey, key);
+  return key;
+}
+
 /**
  * Computes mppx-compatible HMAC-SHA256 challenge ID:
  * `realm|method|intent|request|expires|digest|[header|]opaque`
@@ -195,7 +241,7 @@ export async function computeMppChallengeId({ realm, method, intent, requestB64,
   if (header !== undefined && header !== '') slots.push(header);
   slots.push(opaque || '');
   const input = encodeUtf8(slots.join('|'));
-  const key = await crypto.subtle.importKey('raw', encodeUtf8(secretKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await getMppHmacKey(secretKey);
   const mac = await crypto.subtle.sign('HMAC', key, input);
   return toBase64UrlBytes(new Uint8Array(mac));
 }
@@ -296,9 +342,9 @@ function isDefinitiveClientRpcError(rpcError) {
   return CLIENT_RPC_REJECT_RE.test(String(rpcError.message || ''));
 }
 
-async function tempoRpc(rpcUrl, method, params, fetchImpl = fetch) {
+async function tempoRpc(rpcUrl, method, params, fetchImpl = fetch, timeoutMs = TEMPO_RPC_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TEMPO_RPC_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), Math.max(250, timeoutMs));
   try {
     const res = await fetchImpl(rpcUrl, {
       method: 'POST',
@@ -486,12 +532,12 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   // Support both wire base64url string and decoded object form for ch.opaque
   let opaqueB64 = '';
   let opaqueObj = null;
-  if (typeof ch.opaque === 'string') {
+  if (typeof ch.opaque === 'string' && ch.opaque.trim()) {
     opaqueB64 = ch.opaque;
     const opStr = fromBase64UrlUtf8(ch.opaque);
-    if (opStr) {
-      try { opaqueObj = JSON.parse(opStr); } catch {}
-    }
+    if (!opStr || hasRepeatedJsonKeys(opStr)) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
+    try { opaqueObj = JSON.parse(opStr); } catch { return { ok: false, status: 402, reason: 'invalid_challenge_opaque' }; }
+    if (!opaqueObj || typeof opaqueObj !== 'object' || Array.isArray(opaqueObj)) return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
   } else if (ch.opaque && typeof ch.opaque === 'object' && !Array.isArray(ch.opaque)) {
     opaqueObj = ch.opaque;
     opaqueB64 = toBase64UrlUtf8(canonicalJson(ch.opaque));
@@ -551,8 +597,6 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   }
   for (const k of replayKeys) inFlightReplayKeys.add(k);
 
-  const replayCheck = await checkReplayState(env, replayKeys.filter(() => false));
-  void replayCheck;
   // Query durable KV store (fail closed on KV outage!)
   if (env?.MPP_REPLAY_KV) {
     for (const k of replayKeys) {
@@ -664,12 +708,16 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
         return { ok: false, status: isClientErr ? 402 : 502, reason: sendRes.error || 'broadcast_failed' };
       }
       txHash = sendRes.result;
+      const pollDeadline = Date.now() + 18_000;
       for (let i = 0; i < TEMPO_POLL_MAX_ATTEMPTS; i++) {
-        const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl);
+        const remMs = pollDeadline - Date.now();
+        if (remMs <= 250) break;
+        const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl, Math.min(TEMPO_RPC_TIMEOUT_MS, remMs));
         if (recRes.ok && recRes.result && typeof recRes.result === 'object') {
           receipt = recRes.result;
           break;
         }
+        if (pollDeadline - Date.now() <= TEMPO_POLL_INTERVAL_MS) break;
         await new Promise((r) => setTimeout(r, TEMPO_POLL_INTERVAL_MS));
       }
       if (!receipt) return { ok: false, status: 502, reason: 'settlement_confirmation_timeout', txHash };
@@ -698,7 +746,10 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
     if (!replayCheck.ok) return { ok: false, status: 502, reason: replayCheck.reason };
     if (replayCheck.replayed) return { ok: false, status: 402, reason: 'transaction_already_used' };
 
-    await persistReplayKeys(env, [idKey, txKey], JSON.stringify({ tx: finalTx, at: new Date().toISOString() }));
+    const persisted = await persistReplayKeys(env, [idKey, txKey], JSON.stringify({ tx: finalTx, at: new Date().toISOString() }));
+    if (!persisted) {
+      return { ok: false, status: 503, reason: 'replay_store_write_failed', txHash: finalTx };
+    }
 
     const timestamp = new Date().toISOString();
     return {

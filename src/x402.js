@@ -361,10 +361,13 @@ export function getFacilitatorList(env) {
   ];
 }
 
+const B64_CHUNK = 8192;
 export function toBase64Utf8(str) {
   const bytes = encodeUtf8(str);
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i += B64_CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + B64_CHUNK));
+  }
   return btoa(bin);
 }
 
@@ -497,7 +500,7 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
   if (hit && hit.key===key) return jsonResponse(hit.body,402,hit.headers);
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
-  const message = new TextEncoder().encode(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
+  const message = encodeUtf8(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
   const challenge = buildPaymentRequiredObject(spec, origin, env, message);
   if (spec.id === 'x402PredictionEdge') {
     // One illustrative size per side here. Preserve all five in the catalog.
@@ -727,6 +730,14 @@ async function dualPaymentRequiredResponse(spec, origin, env, errorMessage, extr
  * 6) Return HTTP 200 + PAYMENT-RESPONSE / Payment-Receipt header + SHA-256 cryptographic receipt
  */
 export async function handleX402Request(request, env, origin, spec, executor, opts = {}) {
+  if (request.method === 'HEAD' && spec.method === 'GET') {
+    const { error: queryError } = decisionInput(spec, new URL(request.url).searchParams, 'quote');
+    if (queryError) {
+      return new Response(null, { status: 400, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    const quote = await dualPaymentRequiredResponse(spec, origin, env);
+    return new Response(null, { status: quote.status, headers: quote.headers });
+  }
   if (request.method !== spec.method) {
     return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method });
   }

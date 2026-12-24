@@ -1,5 +1,5 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
-import { archiveURL, newestEdition } from './usitc_release.js';
+import { archiveURL, newestEdition, newestReststopEdition, releaseListURL } from './usitc_release.js';
 import { fetchText, foldAsciiLower } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
@@ -35,7 +35,8 @@ async function loadIndex(assets) {
     throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
   }
   const chapterKeys = Object.keys(data.chapters).sort();
-  const chaptersLower = Object.fromEntries(chapterKeys.map(k => [k, foldAsciiLower(data.chapters[k])]));
+  // Lazy per-chapter ASCII-lowercase cache: numeric HTS lookups never lowercase all 98 chapters.
+  const chaptersLower = Object.create(null);
   cachedIndex = {
     chapters: data.chapters,
     chaptersLower,
@@ -89,25 +90,55 @@ async function schedule() {
   let doneAt = Date.now();
   let latest = res.ok && catalogStatus(res.text, doneAt);
   const year = edition.slice(0, 4);
+  let fallbackErr = null;
   if (!latest && new Date(doneAt).getUTCFullYear() === Number(year)) {
-    const arch = await fetchText(archiveURL, {
-      maxBytes:512000, cfCacheTtl:900, timeoutMs:4200,
-      headers: { 'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)', accept: 'text/html' },
-      retries:0, requireFull200:true, redirect:'manual',
+    // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins.
+    const rest = await fetchText(releaseListURL, {
+      maxBytes: 256000, timeoutMs: 4200,
+      headers: { 'user-agent': 'EuroComplianceStudio-HTS-Check/1.0', accept: 'application/json', 'accept-encoding': 'identity' },
+      retries: 0, redirect: 'manual',
     });
     doneAt = Date.now();
-    const primary = new Date(doneAt).getUTCFullYear() === Number(year) && arch.ok && newestEdition(arch.text);
-    if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
-      if (primary.edition !== edition || primary.url === url) {
+    const restOk = rest.ok && rest.status === 200 && !rest.headers?.has('content-range') && rest.headers?.get('cf-mitigated') !== 'challenge';
+    const apiPrimary = new Date(doneAt).getUTCFullYear() === Number(year) && restOk && newestReststopEdition(rest.text, doneAt);
+    if (apiPrimary && typeof apiPrimary.edition === 'string' && apiPrimary.edition.startsWith(year + ' HTS ')) {
+      if (apiPrimary.edition !== edition || apiPrimary.published === published) {
         latest = {
-          latest_edition: primary.edition,
+          latest_edition: apiPrimary.edition,
           catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
-          verified_via: 'usitc_archive',
+          verified_via: 'usitc_reststop',
         };
+      }
+    } else {
+      fallbackErr = `reststop:${rest.status || 0}:${rest.error || ''}`;
+    }
+    // Only fall back to HTML archive list if reststop is explicitly missing/blocked/unparseable (avoid 3x wait on 503 outage).
+    if (!latest && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() === Number(year)) {
+      const arch = await fetchText(archiveURL, {
+        maxBytes: 512000, timeoutMs: 4200,
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)', accept: 'text/html', 'accept-encoding': 'identity' },
+        retries: 0, redirect: 'manual',
+      });
+      doneAt = Date.now();
+      const archOk = arch.ok && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
+      const primary = new Date(doneAt).getUTCFullYear() === Number(year) && archOk && newestEdition(arch.text);
+      if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
+        if (primary.edition !== edition || primary.url === url) {
+          latest = {
+            latest_edition: primary.edition,
+            catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
+            verified_via: 'usitc_archive',
+          };
+        }
+      } else {
+        fallbackErr = `${fallbackErr || 'datagov_stale'}|archive:${arch.status || 0}:${arch.error || ''}`;
       }
     }
   }
   const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
+  if (status === 'unconfirmed' && fallbackErr) {
+    console.error(JSON.stringify({ ts: new Date(doneAt).toISOString(), level: 'error', path: '/v1/tariff-hts-lookup', code: 'HTS_UNCONFIRMED', source: 'hts_schedule', error: fallbackErr.slice(0, 220) }));
+  }
   const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
   if (latest) {
     const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
@@ -156,7 +187,7 @@ export async function lookupPublished(keyword,limit,assets) {
   const needle = foldAsciiLower(keyword);
   for (const chapter of chapterKeys) {
     const chunk = chapters[chapter];
-    const low = chaptersLower[chapter];
+    const low = chaptersLower[chapter] ?? (chaptersLower[chapter] = foldAsciiLower(chunk));
     let pos = 0;
     while ((pos = low.indexOf(needle, pos)) >= 0) {
       const start = low.lastIndexOf('\n', pos) + 1;

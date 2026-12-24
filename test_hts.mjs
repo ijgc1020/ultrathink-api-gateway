@@ -4,7 +4,7 @@ import worker from './src/index.js';
 import { engineTariffLookup } from './src/engines_global.js';
 import { calculateImportDuty } from './src/reddit_gap_tools.js';
 import { catalogStatus, clearHtsIndexCache, clearHtsScheduleCache, lookupPublished } from './src/hts.js';
-import { newestEdition } from './src/usitc_release.js';
+import { newestEdition, newestReststopEdition } from './src/usitc_release.js';
 import index from './assets/_internal/hts.json' with {type:'json'};
 
 const now = Date.parse('2026-12-15T00:00:00Z');
@@ -233,5 +233,51 @@ test('HTS literal search resists regex crash, 586ms ReDoS, missing trailing newl
   }), { statusCode: 503 });
   assert.equal(canceled, true, '!res.ok must cancel response body');
   clearHtsIndexCache();
+  clearHtsScheduleCache();
+});
+
+test('USITC reststop/releaseList JSON fallback confirms live edition when Data.gov is stale and archive HTML is blocked, and fails closed on Revision 25 or ambiguity', async (t) => {
+  const afterDec22 = Date.UTC(2026, 11, 24, 12, 0);
+  const validList = [
+    { name: '2026HTSRev24', description: '2026 HTS Revision 24', status: 'current', releaseStartDate: '12/07/2026', releaseEndDate: null },
+    { name: '2026HTSRev23', description: '2026 HTS Revision 23', status: 'archived', releaseStartDate: '11/10/2026', releaseEndDate: '12/06/2026' },
+  ];
+  assert.deepEqual(newestReststopEdition(JSON.stringify(validList), afterDec22), {
+    edition: '2026 HTS Revision 24', published: '2026-12-07', name: '2026HTSRev24',
+  });
+  // Ambiguous / invalid / future / newer-effective states MUST fail closed
+  assert.equal(newestReststopEdition('not json', afterDec22), null);
+  assert.equal(newestReststopEdition('[]', afterDec22), null);
+  assert.equal(newestReststopEdition(JSON.stringify([validList[0], { ...validList[0], name: 'dup' }]), afterDec22), null);
+  assert.equal(newestReststopEdition(JSON.stringify([{ ...validList[0], releaseEndDate: '12/31/2026' }]), afterDec22), null);
+  assert.equal(newestReststopEdition(JSON.stringify([{ ...validList[0], releaseStartDate: '12/29/2026' }]), afterDec22), null);
+  assert.equal(newestReststopEdition(JSON.stringify([
+    validList[0],
+    { name: '2026HTSRev25', description: '2026 HTS Revision 25', status: 'archived', releaseStartDate: '12/23/2026', releaseEndDate: null },
+  ]), afterDec22), null);
+
+  clearHtsScheduleCache();
+  t.mock.method(Date, 'now', () => afterDec22);
+  let restBody = JSON.stringify(validList);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) return new Response(catalog()); // stale > 14d
+    if (u.includes('usitc.gov/harmonized_tariff_information/hts/archive/list')) return new Response('Forbidden', { status: 403 });
+    if (u.includes('hts.usitc.gov/reststop/releaseList')) return new Response(restBody, { headers: { 'content-type': 'application/json' } });
+    return new Response('not found', { status: 404 });
+  });
+  const okReport = await duty('8471300100');
+  assert.equal(okReport.schedule.status, 'confirmed');
+  assert.equal(okReport.schedule.verified_via, 'usitc_reststop');
+  assert.equal(okReport.estimate_available, true);
+
+  // Revision 25 current -> immediately marks superseded and disables estimate
+  clearHtsScheduleCache();
+  restBody = JSON.stringify([
+    { name: '2026HTSRev25', description: '2026 HTS Revision 25', status: 'current', releaseStartDate: '12/23/2026', releaseEndDate: null },
+  ]);
+  const supReport = await duty('8471300100');
+  assert.equal(supReport.schedule.status, 'superseded');
+  assert.equal(supReport.estimate_available, false);
   clearHtsScheduleCache();
 });

@@ -83,22 +83,14 @@ export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
 export function isTagBoundaryChar(ch) {
   return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 }
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const ASCII_UPPER_RUN_RE = /[A-Z]+/g;
 /** ASCII-only lowercasing (plus Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
 export function foldAsciiLower(str) {
   const s = String(str ?? '');
-  const len = s.length;
-  let out = '';
-  let start = 0;
-  for (let i = 0; i < len; i++) {
-    const c = s.charCodeAt(i);
-    if ((c >= 65 && c <= 90) || c === 0x0130) {
-      if (i > start) out += s.slice(start, i);
-      out += c === 0x0130 ? 'i' : String.fromCharCode(c + 32);
-      start = i + 1;
-    }
-  }
-  if (start === 0) return s;
-  return start < len ? out + s.slice(start) : out;
+  if (!NON_ASCII_RE.test(s)) return s.toLowerCase();
+  const r = s.replace(ASCII_UPPER_RUN_RE, (m) => m.toLowerCase());
+  return r.includes('\u0130') ? r.replace(/\u0130/g, 'i') : r;
 }
 /** Quote-aware tag closing '>' scanner (ignores '<' and '>' inside quoted attribute values, capped scan). */
 export function findTagEnd(html, startPos = 0, maxScan = 16_384) {
@@ -386,7 +378,10 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
 /** Stream-read an incoming HTTP request body with exact UTF-8 byte ceiling (blocks chunked OOM). */
 export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false, decode = null) {
   const cl = Number(request.headers.get('content-length') || 0);
-  if (Number.isFinite(cl) && cl > maxBytes) return null;
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    request.body?.cancel?.().catch?.(() => {});
+    return null;
+  }
   // Encoded wire lengths are not comparable with a decompressed stream.
   const expected = checkLength && request.headers.has('content-length') && !request.headers.has('content-encoding') ? cl : null;
   if (!request.body || typeof request.body.getReader !== 'function') {
