@@ -44,8 +44,10 @@ const input = {type:'string',minLength:1};
 export const publicSchemas = new Map([
   wooProducts,wooIndex,
   contract('einvoice-validate','Invoice XML review','validate_einvoice_xml',{xml:input},{required:['xml']}),
-  contract('eudr-repair','EUDR geometry repair','repair_eudr_geojson',{input,geojson:{type:'object'}},
-    {oneOf:[{required:['input']},{required:['geojson']}]}),
+  contract('eudr-repair','EUDR geometry repair','repair_eudr_geojson',{
+    input:{...input,maxLength:1048576,description:'Raw CSV (lat/lon table), Google Earth KML, or GeoJSON text payload.'},
+    geojson:{type:'object',description:'GeoJSON Feature, FeatureCollection, or Geometry object (RFC 7946).',properties:{type:{type:'string',enum:['FeatureCollection','Feature','Polygon','MultiPolygon','Point']}}},
+  },{oneOf:[{required:['input']},{required:['geojson']}]}),
   contract('ucp-audit','UCP discovery audit','ucp_commerce_audit',
     {url:{...input,format:'uri',pattern:'^https?://'}},{required:['url']}),
 ].map(doc=>[new URL(doc.$id).pathname,doc]));

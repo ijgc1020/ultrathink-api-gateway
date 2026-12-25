@@ -6,6 +6,19 @@ export const USER_AGENT =
 
 export const AI_BOTS = ['gptbot', 'claudebot', 'anthropic-ai', 'perplexitybot', 'oai-searchbot', 'google-extended'];
 export const DEFAULT_PRO_CHECKOUT_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api/pricing';
+export const DEFAULT_POLAR_CHECKOUT_URL = 'https://buy.polar.sh/polar_cl_ytJMazKsPNhlQhYWz2clvM6f2QXoHEME4RItd1BKRAN';
+export function getDirectProCheckoutUrl(env) {
+  return String(env?.POLAR_CHECKOUT_URL || env?.STRIPE_CHECKOUT_URL || DEFAULT_POLAR_CHECKOUT_URL).trim();
+}
+
+/** Shared 12 MB isolate RAM budget across L1_CACHE and EDGE_MEMO (guards Workers 128 MB ceiling). */
+export const ISOLATE_CACHE_MAX_BYTES = 12 * 1024 * 1024;
+let isolateCacheUsedBytes = 0;
+export function isolateCacheBytes() { return isolateCacheUsedBytes; }
+export function adjustIsolateCacheBytes(delta) {
+  isolateCacheUsedBytes = Math.max(0, isolateCacheUsedBytes + (Number(delta) || 0));
+  return isolateCacheUsedBytes;
+}
 
 const DEFAULT_FETCH_TIMEOUT_MS = 8500;
 const DEFAULT_MAX_UPSTREAM_BYTES = 1_500_000;
@@ -40,7 +53,7 @@ export const HTML_SEC_HEADERS = {
 export const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, HEAD, POST, DELETE, OPTIONS',
-  'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-MCP-Toolsets, PAYMENT-SIGNATURE, X-PAYMENT',
+  'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, X-Polar-License-Key, Mcp-Session-Id, MCP-Protocol-Version, X-MCP-Toolsets, PAYMENT-SIGNATURE, X-PAYMENT',
   'access-control-expose-headers': 'Mcp-Session-Id, MCP-Protocol-Version, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt',
 };
 export const BASE_HEADERS = { ...SEC_HEADERS, ...CORS_HEADERS };
@@ -261,7 +274,7 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
   return out;
 }
 export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
-export const memoSet = (map, k, v, max = 256) => { if (map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
+export const memoSet = (map, k, v, max = 256) => { if (!map.has(k) && map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
 
 export function parseCsvLine(line, sep = ',') {
   const out = [];
@@ -280,18 +293,33 @@ export function parseCsvLine(line, sep = ',') {
   return out;
 }
 
+const RSS_XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+function decodeRssXmlEntities(str) {
+  return String(str || '').replace(/&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-fA-F]+));/g, (m, name, dec, hex) => {
+    if (name) return RSS_XML_ENTITIES[name];
+    const cp = dec ? Number(dec) : parseInt(hex, 16);
+    if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
+    return String.fromCodePoint(cp);
+  });
+}
+function cleanRssField(raw) {
+  if (!raw) return '';
+  const stripped = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, inner) => inner);
+  return (raw.includes('<![CDATA[') ? stripped : decodeRssXmlEntities(stripped)).trim();
+}
+
 export function parseRssItems(xml, max = 50) {
   const out = [];
-  const re = /<item>([\s\S]*?)<\/item>/g;
+  const re = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi;
   let m;
   while ((m = re.exec(xml || '')) !== null && out.length < max) {
     const blk = m[1];
     out.push({
-      title: (blk.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim(),
-      link: (blk.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '').trim(),
-      pubDate: (blk.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '').trim(),
-      source: (blk.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '').trim(),
-      sourceUrl: (blk.match(/<source[^>]+url="([^"]+)"/)?.[1] || '').trim(),
+      title: cleanRssField(blk.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i)?.[1] || ''),
+      link: cleanRssField(blk.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1] || ''),
+      pubDate: cleanRssField(blk.match(/<(?:pubDate|dc:date)(?:\s[^>]*)?>([\s\S]*?)<\/(?:pubDate|dc:date)>/i)?.[1] || ''),
+      source: cleanRssField(blk.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || ''),
+      sourceUrl: decodeRssXmlEntities((blk.match(/<source[^>]+url=["']([^"']+)["']/i)?.[1] || '').trim()),
     });
   }
   return out;
@@ -363,8 +391,8 @@ function isForbiddenHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/\.+$/, '');
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
-    h === 'localhost' || h === 'metadata.goog' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' ||
-    /\.(localhost|local|internal|home\.arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me)$/.test(h)
+    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' ||
+    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me)$/.test(h)
   ) return true;
   if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
   if (/^[0-9.]+$/.test(h)) return isPrivateIpv4(h);
@@ -430,7 +458,8 @@ export async function readBoundedText(request, maxBytes = 1_048_576, checkLength
     return null;
   }
   // Encoded wire lengths are not comparable with a decompressed stream.
-  const expected = checkLength && request.headers.has('content-length') && !request.headers.has('content-encoding') ? cl : null;
+  const hasContentEncoding = Boolean(request.headers.get('content-encoding'));
+  const expected = checkLength && request.headers.has('content-length') && !hasContentEncoding ? cl : null;
   if (!request.body || typeof request.body.getReader !== 'function') {
     const txt = await request.text();
     const size = ENC.encode(txt).byteLength;
@@ -622,6 +651,32 @@ function getApiKeySet(env) {
   return cachedKeySet;
 }
 
+export async function sha256Hex(str) {
+  const digest = await crypto.subtle.digest('SHA-256', ENC.encode(String(str ?? '')));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const POLAR_L1 = new Map();
+const POLAR_L1_MAX = 256;
+const POLAR_KEY_RE = /^[\x21-\x7e]{8,256}$/;
+
+export function clearPolarAuthCache() {
+  POLAR_L1.clear();
+}
+
+function polarL1Set(keyHash, entitled, ttlSec) {
+  const now = Date.now();
+  if (POLAR_L1.size >= POLAR_L1_MAX) {
+    for (const [k, v] of POLAR_L1) if (v.expiresAt <= now) POLAR_L1.delete(k);
+  }
+  while (POLAR_L1.size >= POLAR_L1_MAX) {
+    const oldest = POLAR_L1.keys().next().value;
+    if (oldest === undefined) break;
+    POLAR_L1.delete(oldest);
+  }
+  POLAR_L1.set(keyHash, { entitled: Boolean(entitled), expiresAt: now + ttlSec * 1000 });
+}
+
 export function hasProEntitlement(request, env) {
   const h = request.headers;
   if (env?.RAPIDAPI_PROXY_SECRET && timingSafeEqualStr(h.get('x-rapidapi-proxy-secret'), env.RAPIDAPI_PROXY_SECRET)) return true;
@@ -635,10 +690,128 @@ export function hasProEntitlement(request, env) {
   return false;
 }
 
+/**
+ * Async Pro entitlement resolver:
+ * 1) Fast-path static GATEWAY_API_KEYS / RapidAPI / Zyla secrets
+ * 2) Polar.sh self-serve license key validation (when env.POLAR_ORG_ID is configured)
+ *    with SHA-256 keyed L1 LRU + L2 caches.default (never logs or caches plaintext keys).
+ */
+export async function resolveProEntitlement(request, env, ctx = null) {
+  const h = request.headers;
+  if (env?.RAPIDAPI_PROXY_SECRET && timingSafeEqualStr(h.get('x-rapidapi-proxy-secret'), env.RAPIDAPI_PROXY_SECRET)) {
+    return { entitled: true, source: 'rapidapi' };
+  }
+  if (env?.ZYLA_PROXY_SECRET && timingSafeEqualStr(h.get('x-zyla-secret'), env.ZYLA_PROXY_SECRET)) {
+    return { entitled: true, source: 'zyla' };
+  }
+  const authHdr = h.get('authorization') || '';
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHdr);
+  const bearer = bearerMatch ? bearerMatch[1].trim() : '';
+  const staticKey = (h.get('x-api-key') || bearer || '').trim();
+  if (staticKey) {
+    for (const valid of getApiKeySet(env)) {
+      if (timingSafeEqualStr(staticKey, valid)) return { entitled: true, source: 'static' };
+    }
+  }
+  const orgId = String(env?.POLAR_ORG_ID || '').trim();
+  const candidate = (h.get('x-api-key') || h.get('x-polar-license-key') || bearer || '').trim();
+  if (!orgId || !candidate || !POLAR_KEY_RE.test(candidate)) {
+    return { entitled: false, source: 'none' };
+  }
+
+  const keyHash = await sha256Hex(`polar-v1:${orgId}:${candidate}`);
+  const now = Date.now();
+  const l1 = POLAR_L1.get(keyHash);
+  if (l1 && l1.expiresAt > now) {
+    POLAR_L1.delete(keyHash);
+    POLAR_L1.set(keyHash, l1);
+    return { entitled: l1.entitled, source: l1.entitled ? 'polar' : 'none', cached: 'L1' };
+  }
+  if (l1) POLAR_L1.delete(keyHash);
+
+  const edgeCache = regionalCache();
+  const cacheReq = edgeCache ? new Request(`https://api.eurocompliancestudio.com/__polar_auth/v1/${keyHash}`, { method: 'GET' }) : null;
+  if (edgeCache && cacheReq) {
+    try {
+      const hit = await edgeCache.match(cacheReq);
+      if (completePublicHit(hit) && hit.headers.get('x-ut-polar-key') === keyHash) {
+        const expMs = Number(hit.headers.get('x-ut-polar-exp') || 0);
+        const parsed = await hit.json();
+        if (Number.isFinite(expMs) && expMs > now && typeof parsed?.entitled === 'boolean') {
+          const remSec = Math.max(1, Math.min(300, Math.floor((expMs - now) / 1000)));
+          polarL1Set(keyHash, parsed.entitled, remSec);
+          return { entitled: parsed.entitled, source: parsed.entitled ? 'polar' : 'none', cached: 'L2' };
+        }
+      } else {
+        hit?.body?.cancel?.().catch?.(() => {});
+      }
+    } catch { /* Fall through to live Polar check */ }
+  }
+
+  const res = await fetchJson('https://api.polar.sh/v1/customer-portal/license-keys/validate', {
+    method: 'POST',
+    timeoutMs: 4500,
+    retries: 0,
+    redirect: 'manual',
+    requireComplete: true,
+    headers: { 'accept-encoding': 'identity' },
+    jsonBody: { key: candidate, organization_id: orgId },
+  });
+
+  const writeCache = async (entitled, ttlSec) => {
+    polarL1Set(keyHash, entitled, ttlSec);
+    if (edgeCache && cacheReq) {
+      try {
+        const resp = new Response(JSON.stringify({ entitled }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'x-ut-polar-key': keyHash,
+            'x-ut-polar-exp': String(Date.now() + ttlSec * 1000),
+            'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}`,
+          },
+        });
+        const putP = edgeCache.put(cacheReq, resp).catch(() => {});
+        if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(putP);
+        else await putP;
+      } catch { /* Ignore L2 write error */ }
+    }
+  };
+
+  if (res.status === 200 && res.ok && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+    const expMs = res.data.expires_at != null ? Date.parse(String(res.data.expires_at)) : null;
+    const orgMatch = typeof res.data.organization_id === 'string' && res.data.organization_id === orgId;
+    const valid = res.data.status === 'granted' && orgMatch && (expMs === null || (Number.isFinite(expMs) && expMs > Date.now()));
+    if (valid) {
+      const ttlSec = expMs === null ? 300 : Math.max(1, Math.min(300, Math.floor((expMs - Date.now()) / 1000)));
+      await writeCache(true, ttlSec);
+      return { entitled: true, source: 'polar' };
+    }
+    await writeCache(false, 45);
+    return { entitled: false, source: 'none' };
+  }
+  if (res.status === 400 || res.status === 404 || res.status === 422) {
+    await writeCache(false, 45);
+    return { entitled: false, source: 'none' };
+  }
+  // Transient errors (0 / 429 / >=500 / malformed): NEVER cache!
+  return { entitled: false, source: 'none', unavailable: true };
+}
+
 export function checkAuth(request, env) {
   if (String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase() !== 'enforced') return null;
   if (hasProEntitlement(request, env)) return null;
   return jsonResponse({ error: 'Unauthorized. Supply X-API-Key, Authorization: Bearer, or RapidAPI subscription headers.' }, 401);
+}
+
+export async function checkAuthAsync(request, env, ctx = null) {
+  if (String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase() !== 'enforced') return null;
+  const ent = await resolveProEntitlement(request, env, ctx);
+  if (ent.entitled) return null;
+  if (ent.unavailable) {
+    return jsonResponse({ error: 'License key verification temporarily unavailable. Retry shortly.' }, 503, { 'cache-control': 'no-store' });
+  }
+  return jsonResponse({ error: 'Unauthorized. Supply X-API-Key, X-Polar-License-Key, Authorization: Bearer, or RapidAPI subscription headers.' }, 401, { 'cache-control': 'no-store' });
 }
 
 export function parseBlockedAiBots(robotsTxt) {

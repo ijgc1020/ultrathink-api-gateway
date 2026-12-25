@@ -9,7 +9,7 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { BASE_HEADERS, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
+import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement } from './utils.js';
 import { completeRecord } from './engines_global.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
@@ -687,12 +687,12 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
     try {
       const res = await fetchImpl(`${fac.baseUrl}${endpoint}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': `UltrathinkLabs-x402/${release.version}` },
+        headers: { 'content-type': 'application/json', accept: 'application/json', 'accept-encoding': 'identity', 'user-agent': `UltrathinkLabs-x402/${release.version}` },
         body: payloadStr,
         redirect: 'manual',
         signal: controller.signal,
       });
-      if (endpoint === '/verify' && res.status >= 500) {
+      if (endpoint === '/verify' && (res.status >= 500 || res.status === 429 || res.status === 403 || res.status === 408)) {
         res.body?.cancel().catch(() => {});
         lastErr = `facilitator_http_${res.status}`;
         continue;
@@ -729,6 +729,44 @@ async function dualPaymentRequiredResponse(spec, origin, env, errorMessage, extr
  * 5) Facilitator /settle (x402) or Tempo RPC broadcast/receipt verify (MPP) -> fail closed if settlement fails
  * 6) Return HTTP 200 + PAYMENT-RESPONSE / Payment-Receipt header + SHA-256 cryptographic receipt
  */
+const MAX_X402_POST_BYTES = 16 * 1024;
+const X402_INT_FIELDS = new Set(['limit', 'max_chars', 'maxChars']);
+
+async function extractX402InputEntries(request, spec) {
+  const sp = new URL(request.url).searchParams;
+  if (request.method !== 'POST') return { entries: sp };
+  const raw = await readBoundedText(request, MAX_X402_POST_BYTES);
+  if (raw === null) return { status: 413, error: 'Payload Too Large (max 16 KB).' };
+  if (!raw.trim()) return { entries: [...sp] };
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { status: 400, error: 'Invalid JSON body.' };
+  }
+  if (hasRepeatedJsonKeys(raw)) {
+    return { status: 400, error: 'Duplicate JSON keys are not allowed.' };
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { status: 400, error: 'Request body must be a JSON object.' };
+  }
+  const entries = [...sp];
+  for (const [k, v] of Object.entries(body)) {
+    if (v === null || typeof v === 'boolean' || typeof v === 'object') {
+      return { status: 400, error: `Invalid value type for ${k}.` };
+    }
+    if (typeof v === 'number') {
+      const rule = spec.inputSchema[k];
+      const isIntField = rule?.type === 'integer' || X402_INT_FIELDS.has(k);
+      if (!isIntField) return { status: 400, error: `Provide a nonempty string for ${k}.` };
+      entries.push([k, Number.isFinite(v) ? String(v) : 'NaN']);
+    } else {
+      entries.push([k, v]);
+    }
+  }
+  return { entries };
+}
+
 export async function handleX402Request(request, env, origin, spec, executor, opts = {}) {
   if (request.method === 'HEAD' && spec.method === 'GET') {
     const { error: queryError } = decisionInput(spec, new URL(request.url).searchParams, 'quote');
@@ -739,19 +777,28 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     quote.body?.cancel?.().catch?.(() => {});
     return new Response(null, { status: quote.status, headers: quote.headers });
   }
-  if (request.method !== spec.method) {
-    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method === 'GET' ? 'GET, HEAD' : spec.method, 'cache-control': 'no-store' });
+  if (request.method !== spec.method && !(spec.method === 'GET' && request.method === 'POST')) {
+    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method === 'GET' ? 'GET, HEAD, or POST' : spec.method}.` }, 405, { allow: spec.method === 'GET' ? 'GET, HEAD, POST' : spec.method, 'cache-control': 'no-store' });
   }
 
-  const proEntitled = hasProEntitlement(request, env);
+  const parsedInput = await extractX402InputEntries(request, spec);
+  if (parsedInput.error) {
+    return jsonResponse({ error: parsedInput.error, code: parsedInput.status === 413 ? 'PAYLOAD_TOO_LARGE' : (spec.inputSchema.ticker ? 'INVALID_SEC_QUERY' : 'INVALID_DECISION_QUERY'), charged: false, settled: false }, parsedInput.status || 400, { 'cache-control': 'no-store' });
+  }
+
+  const ent = await resolveProEntitlement(request, env, opts.ctx || null);
+  const proEntitled = ent.entitled;
   const rawSig = (request.headers.get('payment-signature') || request.headers.get('x-payment') || '').trim();
   const rawMpp = !rawSig ? extractMppCredentialHeader(request) : null;
 
-  const {args, error:queryError} = decisionInput(spec, new URL(request.url).searchParams, proEntitled || rawSig || rawMpp ? 'execute' : 'quote');
+  const {args, error:queryError} = decisionInput(spec, parsedInput.entries, proEntitled || rawSig || rawMpp ? 'execute' : 'quote');
   if (queryError) {
     return jsonResponse({ error: queryError, code: spec.inputSchema.ticker ? 'INVALID_SEC_QUERY' : 'INVALID_DECISION_QUERY', charged: false, settled: false }, 400, { 'cache-control': 'no-store' });
   }
   if (!proEntitled && !rawSig && !rawMpp) {
+    if (ent.unavailable) {
+      return jsonResponse({ code: 'VERIFICATION_UNAVAILABLE', charged: false, settled: false, error: 'License key verification unavailable.' }, 503, { 'cache-control': 'no-store' });
+    }
     return await dualPaymentRequiredResponse(spec, origin, env);
   }
 
@@ -807,82 +854,92 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     verifiedBy = activeFacs.find(f => f.name === vRes.facilitator);
   }
 
-  // Validate before caching. A missing response field is a failed computation.
-  const check = result => {
-    if (result?.__httpError) return result;
-    if (!result || result.error || !completeOutput(spec, result)) {
-      throw new Error('Incomplete data from the upstream engine.');
-    }
-    return result;
-  };
-  const checked = async () => check(await executor(args));
-  const t0 = Date.now();
+  let mppSettling = false;
   let result;
   let cacheStatus = 'BYPASS';
+  let engineMs = 0;
+  let stamped;
+  let feedbackCode;
+  let extraHeaders;
   try {
-    const cacheKey = opts.cacheKey ?? decisionKey(spec,args);
-    if (cacheKey && opts.cacheTtlSec > 0) {
-      const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
-      result = check(cached.data);
-      cacheStatus = cached.cacheStatus;
-    } else {
-      result = await checked();
+    // Validate before caching. A missing response field is a failed computation.
+    const check = res => {
+      if (res?.__httpError) return res;
+      if (!res || res.error || !completeOutput(spec, res)) {
+        throw new Error('Incomplete data from the upstream engine.');
+      }
+      return res;
+    };
+    const checked = async () => check(await executor(args));
+    const t0 = Date.now();
+    try {
+      const cacheKey = opts.cacheKey ?? decisionKey(spec,args);
+      if (cacheKey && opts.cacheTtlSec > 0) {
+        const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
+        result = check(cached.data);
+        cacheStatus = cached.cacheStatus;
+      } else {
+        result = await checked();
+      }
+    } catch (err) {
+      const status = err?.statusCode === 400 ? 400 : 503;
+      if (status >= 500) {
+        logGatewayError({
+          path: spec.path,
+          status,
+          code: err instanceof TokenSourceUnavailable ? err.code : 'UPSTREAM_UNAVAILABLE',
+          source: err instanceof TokenSourceUnavailable ? err.source : spec.id,
+          upstream_status: err?.statusCode || null,
+          error: err?.message || 'Upstream data source unavailable',
+        });
+      }
+      return jsonResponse({
+        provider: 'ultrathink-labs',
+        engine: spec.id,
+        charged: false,
+        settled: false,
+        ...(err instanceof TokenSourceUnavailable ? {code:err.code,source:err.source,source_status:err.source_status} : {}),
+        error: err?.message || 'Upstream data source unavailable; payment was not settled.',
+      }, status, { 'cache-control': 'no-store' });
     }
-  } catch (err) {
-    if (mppVerified) releaseMppInFlight(mppVerified);
-    const status = err?.statusCode === 400 ? 400 : 503;
-    if (status >= 500) {
-      logGatewayError({
-        path: spec.path,
-        status,
-        code: err instanceof TokenSourceUnavailable ? err.code : 'UPSTREAM_UNAVAILABLE',
-        source: err instanceof TokenSourceUnavailable ? err.source : spec.id,
-        upstream_status: err?.statusCode || null,
-        error: err?.message || 'Upstream data source unavailable',
-      });
+
+    if (result?.__httpError) {
+      return jsonResponse({
+        provider: 'ultrathink-labs',
+        engine: spec.id,
+        charged: false,
+        settled: false,
+        error: result.error || 'Invalid request; payment was not settled.',
+      }, result.status || 400, { 'cache-control': 'no-store' });
     }
-    return jsonResponse({
-      provider: 'ultrathink-labs',
-      engine: spec.id,
-      charged: false,
-      settled: false,
-      ...(err instanceof TokenSourceUnavailable ? {code:err.code,source:err.source,source_status:err.source_status} : {}),
-      error: err?.message || 'Upstream data source unavailable; payment was not settled.',
-    }, status, { 'cache-control': 'no-store' });
-  }
 
-  if (result?.__httpError) {
-    if (mppVerified) releaseMppInFlight(mppVerified);
-    return jsonResponse({
-      provider: 'ultrathink-labs',
-      engine: spec.id,
-      charged: false,
-      settled: false,
-      error: result.error || 'Invalid request; payment was not settled.',
-    }, result.status || 400, { 'cache-control': 'no-store' });
-  }
+    if ((matched || mppVerified) && !isCacheablePayload(result)) {
+      const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
+      logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
+      return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, code, charged: false, settled: false,
+        ...(spec.id==='x402TokenVerdict' && result.source_status ?
+          {source_status:result.source_status} : {}),
+        error: 'Incomplete source coverage. Settlement skipped.' }, 503, { 'cache-control': 'no-store' });
+    }
+    engineMs = Date.now() - t0;
+    stamped = await stampReceipt({ ...result, cache_status: cacheStatus, latency_ms: engineMs });
+    feedbackCode = `ut-${stamped.receipt_sha256.slice(0, 12)}`;
 
-  if ((matched || mppVerified) && !isCacheablePayload(result)) {
-    if (mppVerified) releaseMppInFlight(mppVerified);
-    const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
-    logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
-    return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, code, charged: false, settled: false,
-      ...(spec.id==='x402TokenVerdict' && result.source_status ?
-        {source_status:result.source_status} : {}),
-      error: 'Incomplete source coverage. Settlement skipped.' }, 503, { 'cache-control': 'no-store' });
-  }
-  const engineMs = Date.now() - t0;
-  const stamped = await stampReceipt({ ...result, cache_status: cacheStatus, latency_ms: engineMs });
-  const feedbackCode = `ut-${stamped.receipt_sha256.slice(0, 12)}`;
+    extraHeaders = {
+      'cache-control': 'private, no-store',
+      'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
+      'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
+      'x-ultrathink-cache': cacheStatus,
+      'x-ultrathink-version': release.version,
+      'x-feedback-code': feedbackCode,
+    };
 
-  const extraHeaders = {
-    'cache-control': 'private, no-store',
-    'access-control-expose-headers': PAYMENT_HEADERS_ALLOW,
-    'server-timing': `engine;dur=${engineMs}, cache;desc="${cacheStatus}"`,
-    'x-ultrathink-cache': cacheStatus,
-    'x-ultrathink-version': release.version,
-    'x-feedback-code': feedbackCode,
-  };
+    if (!proEntitled && mppVerified) {
+      mppSettling = true;
+    }
+  } finally {
+    if (mppVerified && !mppSettling) releaseMppInFlight(mppVerified);
+  }
 
   if (!proEntitled && mppVerified) {
     const mppSettle = await settleMppCredential(mppVerified, env, fetchImpl);

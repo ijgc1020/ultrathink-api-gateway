@@ -421,7 +421,7 @@ test('B11: hts.js caches parsed hts.json & schedule without cross-request IoCont
   assert.equal(first[0].hts_code, '0101.21.00.10');
   const all = await Promise.all(Array.from({ length: 20 }, () => lookupPublished('horses', 2, mockAssets)));
   assert.equal(assetReads, 1, `Expected 1 hts.json read after warm cache, got ${assetReads}`);
-  assert.equal(catalogFetches, 2, `Expected 1 Data.gov + 1 USITC fallback fetch after warm cache, got ${catalogFetches}`);
+  assert.equal(catalogFetches, 3, `Expected 1 Data.gov + 1 USITC reststop + 1 OIDC attestation fetch after warm cache, got ${catalogFetches}`);
   assert.ok(all.every((rows) => rows.length === 1 && rows[0].hts_code === '0101.21.00.10'));
   clearHtsIndexCache();
   clearHtsScheduleCache();
@@ -619,7 +619,7 @@ test('C16: 402 headers include X-Robots-Tag, Link, merged Access-Control-Expose-
 
 test('C17: SecResult.properties.fundamentals has exact 24/24 parity with fetchSecXbrlFundamentals', async (t) => {
   const oa = await (await callApi('/openapi.json')).json();
-  assert.equal(oa.info.version, '4.10.1');
+  assert.equal(oa.info.version, '4.11.0');
   const schemaKeys = Object.keys(oa.components.schemas.SecResult.properties.fundamentals.properties).sort();
   assert.equal(schemaKeys.length, 24);
 

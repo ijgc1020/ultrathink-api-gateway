@@ -3,7 +3,7 @@ import { SEC_TRIAL_URL } from './trial.js';
 import { ACTOR_RESOURCE } from './actor_directory.js';
 /** Google UCP (/.well-known/ucp) Validator, Generator, MCP Discovery & SVG Trust/OG Cards (v3.1 — parallel 1-wave). */
 
-import { assertSafePublicHttpUrl, DEFAULT_PRO_CHECKOUT_URL, escHtml, isValidLlmsTxt, memoSet, parseBlockedAiBots, plainFile, safeFetchText } from './utils.js';
+import { assertSafePublicHttpUrl, DEFAULT_POLAR_CHECKOUT_URL, escHtml, isValidLlmsTxt, memoSet, parseBlockedAiBots, plainFile, safeFetchText } from './utils.js';
 
 const UCP_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
 const UCP_FETCH_TIMEOUT_MS = 5500;
@@ -188,14 +188,19 @@ export function buildMcpDiscoveryJson(origin, tools) {
       chrome_web_store_v1_3_0: 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj',
       shopify_app: 'https://app.eurocompliancestudio.com/',
     },
-    authentication: { type: 'none_or_api_key', pro_checkout: DEFAULT_PRO_CHECKOUT_URL },
+    authentication: { type: 'none_or_api_key', pro_checkout: DEFAULT_POLAR_CHECKOUT_URL },
     resources: [ACTOR_RESOURCE],
     tool_count: tools.length,
     tools: tools.map((t) => ({
       name: t.name,
       ...(t.title ? { title: t.title } : {}),
       description: t.description,
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        ...(typeof t.openWorldHint === 'boolean' ? { openWorldHint: t.openWorldHint } : {}),
+      },
     })),
   };
 }
@@ -386,8 +391,11 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
     return auditResult(origin, domain, 200, validateUcpManifestObject(selfDoc), true, [], true, true, selfDoc);
   }
 
-  const mem = UCP_AUDIT_MEMO.get(origin);
-  if (mem && mem.exp > Date.now()) return mem.data;
+  const noCacheReq = Boolean(shared?.noCache);
+  if (!noCacheReq) {
+    const mem = UCP_AUDIT_MEMO.get(origin);
+    if (mem && mem.exp > Date.now()) return structuredClone(mem.data);
+  }
 
   const sharedHit = shared?.origin === origin ? shared : null;
   const runGate = typeof shared?.gate === 'function' ? shared.gate : (fn) => fn();
@@ -418,8 +426,10 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
     ? parseBlockedAiBots(r.text) : null);
   const markdown = observe(mdResp, false, r => /^text\/markdown\b/i.test(r.headers.get('content-type') || ''));
   const out = auditResult(origin, domain, ucpResp.status || 0, ucp, llms, robots, a2a, markdown, generateUcpManifest(origin));
-  if (out.partial) return out;
-  memoSet(UCP_AUDIT_MEMO, origin, { data: out, exp: Date.now() + 600_000 }, 256);
+  const upstreamNoStore = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].some((r) => /\b(no-store|private)\b/i.test(r?.headers?.get?.('cache-control') || ''));
+  if (upstreamNoStore) Object.defineProperty(out, '__privateUpstream', { value: true, enumerable: false });
+  if (out.partial || noCacheReq || upstreamNoStore) return out;
+  memoSet(UCP_AUDIT_MEMO, origin, { data: structuredClone(out), exp: Date.now() + 600_000 }, 256);
   return out;
 }
 

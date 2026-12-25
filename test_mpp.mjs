@@ -50,6 +50,60 @@ function parseWwwAuth(header) {
   return params;
 }
 
+function encodeRlpLength(len, offset) {
+  if (len < 56) return Uint8Array.of(offset + len);
+  const hex = len.toString(16);
+  const b = Uint8Array.from(Buffer.from(hex.length & 1 ? '0' + hex : hex, 'hex'));
+  return Uint8Array.from([offset + 55 + b.length, ...b]);
+}
+function rlpEncode(item) {
+  if (Array.isArray(item)) {
+    const parts = item.map(rlpEncode);
+    const total = parts.reduce((s, p) => s + p.length, 0);
+    const hdr = encodeRlpLength(total, 0xc0);
+    const out = new Uint8Array(hdr.length + total);
+    out.set(hdr, 0);
+    let pos = hdr.length;
+    for (const p of parts) { out.set(p, pos); pos += p.length; }
+    return out;
+  }
+  const bytes = item instanceof Uint8Array ? item : new Uint8Array(0);
+  if (bytes.length === 1 && bytes[0] < 0x80) return bytes;
+  const hdr = encodeRlpLength(bytes.length, 0x80);
+  const out = new Uint8Array(hdr.length + bytes.length);
+  out.set(hdr, 0);
+  out.set(bytes, hdr.length);
+  return out;
+}
+function rlpUint(n) {
+  const v = BigInt(n);
+  if (v === 0n) return new Uint8Array(0);
+  const hex = v.toString(16);
+  return Uint8Array.from(Buffer.from(hex.length & 1 ? '0' + hex : hex, 'hex'));
+}
+function buildSignedTempoTip20Tx({ currency = TEMPO_USDC_ASSET, recipient = DEFAULT_PAY_TO_BASE, amount = SPEC.amountAtomic, chainId = TEMPO_CHAIN_ID, nonce = 1n } = {}) {
+  const calldataHex = 'a9059cbb' + recipient.replace(/^0x/i, '').toLowerCase().padStart(64, '0') + BigInt(amount).toString(16).padStart(64, '0');
+  const fields = [
+    rlpUint(chainId),
+    rlpUint(nonce),
+    rlpUint(1n),
+    rlpUint(1n),
+    rlpUint(100_000n),
+    Uint8Array.from(Buffer.from(currency.replace(/^0x/i, ''), 'hex')),
+    rlpUint(0n),
+    Uint8Array.from(Buffer.from(calldataHex, 'hex')),
+    [],
+    rlpUint(0n),
+    Uint8Array.from(Buffer.from('11'.repeat(32), 'hex')),
+    Uint8Array.from(Buffer.from('22'.repeat(32), 'hex')),
+  ];
+  const rlp = rlpEncode(fields);
+  const raw = new Uint8Array(1 + rlp.length);
+  raw[0] = 0x02;
+  raw.set(rlp, 1);
+  return { rawHex: '0x' + Buffer.from(raw).toString('hex'), txHash: keccak256Hex(raw) };
+}
+
 test('pure-JS Keccak-256 matches official Ethereum & Tempo MPP vectors bit-for-bit', () => {
   assert.equal(keccak256Hex(''), '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
   assert.equal(keccak256Hex('abc'), '0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45');
@@ -107,9 +161,8 @@ test('MPP transaction (pull) mode executes engine before broadcast, settles clea
   // 1) Fetch fresh challenge
   const hdr = await buildMppChallengeHeader(SPEC, ORIGIN, env, DEFAULT_PAY_TO_BASE);
   const ch = parseWwwAuth(hdr);
-  const txHash = '0x' + 'ab'.repeat(32);
-  // Signed TIP-20 transfer tx containing currency + recipient address bytes
-  const signedTx = '0x76' + TEMPO_USDC_ASSET.slice(2).toLowerCase() + 'a9059cbb000000000000000000000000' + DEFAULT_PAY_TO_BASE.slice(2).toLowerCase() + '11'.repeat(80);
+  // Canonical EIP-1559 signed TIP-20 transfer tx on Tempo Mainnet (chainId 4217)
+  const { rawHex: signedTx, txHash } = buildSignedTempoTip20Tx();
   const credToken = toBase64UrlUtf8(JSON.stringify({
     challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
     payload: { type: 'transaction', signature: signedTx },
@@ -343,7 +396,7 @@ test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreig
     env, ORIGIN, SPEC, async () => { engineRan = true; return VALID_RESULT; },
   );
   assert.equal(gRes.status, 402);
-  assert.equal((await gRes.json()).invalidReason, 'invalid_transaction_target');
+  assert.match((await gRes.json()).invalidReason, /^invalid_transaction_/);
   assert.equal(engineRan, false, 'Garbage pull tx must not execute paid engine');
 
   // 3) Fake push hash rejected in pre-flight BEFORE running engine
@@ -361,7 +414,7 @@ test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreig
   assert.equal(engineRan, false, 'Unconfirmed hash must not execute paid engine');
 
   // 4) Companion Transfer log CANNOT bypass a foreign MPP attribution memo in TransferWithMemo
-  const signedTx = '0x76' + TEMPO_USDC_ASSET.slice(2).toLowerCase() + 'a9059cbb000000000000000000000000' + DEFAULT_PAY_TO_BASE.slice(2).toLowerCase() + '33'.repeat(80);
+  const { rawHex: signedTx, txHash: pullTxHash } = buildSignedTempoTip20Tx({ nonce: 2n });
   const pullCred = toBase64UrlUtf8(JSON.stringify({
     challenge: { id: ch.id, realm: ch.realm, method: ch.method, intent: ch.intent, request: ch.request, expires: ch.expires, opaque: ch.opaque },
     payload: { type: 'transaction', signature: signedTx },
@@ -374,7 +427,7 @@ test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreig
       fetchImpl: async () => Response.json({
         jsonrpc: '2.0', id: 1,
         result: {
-          status: '0x1', transactionHash: '0x' + 'aa'.repeat(32),
+          status: '0x1', transactionHash: pullTxHash,
           logs: [
             { address: TEMPO_USDC_ASSET, topics: [TRANSFER_TOPIC0, pad32Address('0x1111111111111111111111111111111111111111'), pad32Address(DEFAULT_PAY_TO_BASE)], data: pad32Uint(SPEC.amountAtomic) },
             { address: TEMPO_USDC_ASSET, topics: [TRANSFER_WITH_MEMO_TOPIC0, pad32Address('0x1111111111111111111111111111111111111111'), pad32Address(DEFAULT_PAY_TO_BASE), foreignMemo], data: pad32Uint(SPEC.amountAtomic) },
@@ -418,7 +471,7 @@ test('P1/P2 adversarial hardening: KV fail-closed, pre-flight hash check, foreig
   assert.equal((await rpc502.json()).code, 'SETTLEMENT_UNKNOWN');
 });
 
-test('HEAD /v1/x402/* returns 402 pricing headers (x402 + MPP) with empty body and never invokes engine, while POST stays 405', async () => {
+test('HEAD and POST /v1/x402/* return 402 pricing headers (x402 + MPP) without invoking engine, while PUT stays 405', async () => {
   const env = { GATEWAY_AUTH_MODE: 'open', MPP_SECRET_KEY: SECRET };
   let called = 0;
   const res = await handleX402Request(
@@ -441,11 +494,20 @@ test('HEAD /v1/x402/* returns 402 pricing headers (x402 + MPP) with empty body a
   assert.ok(bad.headers.get('strict-transport-security'));
 
   const post = await handleX402Request(
-    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'POST' }),
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
     env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
   );
-  assert.equal(post.status, 405);
-  assert.equal(post.headers.get('allow'), 'GET, HEAD');
+  assert.equal(post.status, 402);
+  assert.ok(post.headers.get('payment-required'));
+  assert.ok(post.headers.get('www-authenticate')?.startsWith('Payment '));
+  assert.equal(called, 0);
+
+  const put = await handleX402Request(
+    new Request(`${ORIGIN}${SPEC.path}?url=https://example.com`, { method: 'PUT' }),
+    env, ORIGIN, SPEC, async () => { called++; return VALID_RESULT; },
+  );
+  assert.equal(put.status, 405);
+  assert.equal(put.headers.get('allow'), 'GET, HEAD, POST');
   assert.equal(called, 0);
 
   // Red-Team P1-3 regression: malformed JSON escapes ({"\x":1} -> eyJceCI6MX0) MUST return 402, never 500 SyntaxError!

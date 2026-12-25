@@ -2,7 +2,7 @@
 
 import { validateEinvoiceXml } from './engines_compliance.js';
 import { convertAndRepairEudrInput } from './reddit_gap_tools.js';
-import { escXml, fetchJson, hasNonPrintableOrSurrogate, memoSet, round, safeJsonLd } from './utils.js';
+import { createConcurrencyGate, escXml, fetchJson, hasNonPrintableOrSurrogate, memoSet, round, safeJsonLd } from './utils.js';
 
 const EUDR_HIGH_RISK = new Set(['BY', 'KP', 'MM', 'RU']);
 const EUDR_LOW_RISK = new Set([
@@ -36,12 +36,14 @@ function extractCentroid(geom) {
 }
 
 /** Hedged parallel reverse-geocode (BigDataCloud + Nominatim + Photon) with AbortController cleanup. */
-async function reverseGeocodeFast(lat, lon) {
+async function reverseGeocodeFast(lat, lon, gate) {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
   const hit = GEO_MEMO.get(key);
-  if (hit) return hit;
+  if (hit) return { ...hit };
+  const run = typeof gate === 'function' ? gate : (fn) => fn();
   const ctrl = new AbortController();
   const timers = [];
+  let sawValidEmpty = false;
   const waitAbortable = (ms) => new Promise((resolve, reject) => {
     if (ctrl.signal.aborted) return reject(new Error('aborted'));
     const onAbort = () => { clearTimeout(t); reject(new Error('aborted')); };
@@ -50,38 +52,48 @@ async function reverseGeocodeFast(lat, lon) {
     ctrl.signal.addEventListener('abort', onAbort, { once: true });
   });
   const parseBdc = async () => {
-    const r = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
-    const cc = String(r.data?.countryCode || '').toUpperCase();
-    if (!cc) throw new Error('empty');
-    return { cc, country: r.data?.countryName || '', region: r.data?.principalSubdivision || '' };
+    const r = await run(() => fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal }));
+    if (r.ok && r.status === 200 && r.data && typeof r.data === 'object') {
+      const cc = String(r.data.countryCode || '').toUpperCase();
+      if (!cc) { sawValidEmpty = true; throw new Error('empty'); }
+      return { ok: true, cc, country: r.data.countryName || '', region: r.data.principalSubdivision || '' };
+    }
+    throw new Error('bdc_unavailable');
   };
   const parseNom = async () => {
     await waitAbortable(450);
-    const r = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=6`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
-    const cc = String(r.data?.address?.country_code || '').toUpperCase();
-    if (!cc) throw new Error('empty');
-    return { cc, country: r.data?.address?.country || '', region: r.data?.address?.state || r.data?.address?.region || '' };
+    const r = await run(() => fetchJson(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=6`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal }));
+    if (r.ok && r.status === 200 && r.data && typeof r.data === 'object') {
+      const cc = String(r.data.address?.country_code || '').toUpperCase();
+      if (!cc) { sawValidEmpty = true; throw new Error('empty'); }
+      return { ok: true, cc, country: r.data.address?.country || '', region: r.data.address?.state || r.data.address?.region || '' };
+    }
+    throw new Error('nom_unavailable');
   };
   const parsePho = async () => {
     await waitAbortable(650);
-    const r = await fetchJson(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal });
-    const p = r.data?.features?.[0]?.properties || {};
-    const cc = String(p.countrycode || '').toUpperCase();
-    if (!cc) throw new Error('empty');
-    return { cc, country: p.country || '', region: p.state || p.county || '' };
+    const r = await run(() => fetchJson(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}`, { timeoutMs: 4500, retries: 0, cfCacheTtl: 86400, signal: ctrl.signal }));
+    if (r.ok && r.status === 200 && Array.isArray(r.data?.features)) {
+      const p = r.data.features[0]?.properties || {};
+      const cc = String(p.countrycode || '').toUpperCase();
+      if (!cc) { sawValidEmpty = true; throw new Error('empty'); }
+      return { ok: true, cc, country: p.country || '', region: p.state || p.county || '' };
+    }
+    throw new Error('pho_unavailable');
   };
   try {
     const res = await Promise.any([parseBdc(), parseNom(), parsePho()]);
-    return memoSet(GEO_MEMO, key, res, 128);
+    return { ...memoSet(GEO_MEMO, key, res, 128) };
   } catch {
-    return { cc: '', country: 'Unknown / Ocean', region: '' };
+    if (sawValidEmpty) return { ok: true, cc: '', country: 'Unknown / Ocean', region: '' };
+    return { ok: false, cc: '', country: null, region: '' };
   } finally {
     ctrl.abort();
     for (const t of timers) clearTimeout(t);
   }
 }
 
-export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee', operatorName = 'EU Operator GmbH') {
+export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee', operatorName = 'EU Operator GmbH', shared = null) {
   const repaired = convertAndRepairEudrInput(rawInput);
   if (!repaired.repaired_geojson?.features?.length) return { ok: false, error: repaired.errors?.[0] || repaired.diagnostics?.flatMap(d => d.errors || [])[0] || 'Invalid EUDR geometry input.', repaired };
   const feat = repaired.repaired_geojson.features[0];
@@ -89,35 +101,51 @@ export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee'
   if (!centroid) return { ok: false, error: 'Could not extract valid WGS84 centroid.', repaired };
   const [lon, lat] = centroid;
   const declaredCc = String(feat.properties?.ProducerCountry || '').toUpperCase();
-  const stacReq = (datetime) => fetchJson('https://earth-search.aws.element84.com/v1/search', {
+  const gate = typeof shared?.gate === 'function' ? shared.gate : createConcurrencyGate(4);
+  const stacReq = (datetime) => gate(() => fetchJson('https://earth-search.aws.element84.com/v1/search', {
     method: 'POST', timeoutMs: 6500, retries: 0,
     jsonBody: { collections: ['sentinel-2-l2a'], intersects: { type: 'Point', coordinates: [lon, lat] }, datetime, query: { 'eo:cloud_cover': { lt: 30 } }, limit: 1 },
-  });
+  }));
 
   const nowMs = Date.now();
   const recentWindow = `${new Date(nowMs - 420 * 86_400_000).toISOString().slice(0, 19)}Z/${new Date(nowMs).toISOString().slice(0, 19)}Z`;
   const [geo, elevRes, s2020Res, s2026Res] = await Promise.all([
-    reverseGeocodeFast(lat, lon),
-    fetchJson(`https://api.open-meteo.com/v1/elevation?latitude=${lat}&longitude=${lon}`, { timeoutMs: 5000, retries: 0, cfCacheTtl: 86400 }),
+    reverseGeocodeFast(lat, lon, gate),
+    gate(() => fetchJson(`https://api.open-meteo.com/v1/elevation?latitude=${lat}&longitude=${lon}`, { timeoutMs: 5000, retries: 0, cfCacheTtl: 86400 })),
     stacReq('2020-01-01T00:00:00Z/2020-12-31T23:59:59Z'),
     stacReq(recentWindow),
   ]);
-  const resolvedCc = geo.cc, countryName = geo.country || 'Unknown / Ocean', region = geo.region || '';
+  const unavailable = [];
+  if (!geo.ok) unavailable.push('reverse_geocode');
+  if (!elevRes.ok || !Array.isArray(elevRes.data?.elevation)) unavailable.push('elevation');
+  if (!s2020Res.ok || !Array.isArray(s2020Res.data?.features)) unavailable.push('sentinel2_2020');
+  if (!s2026Res.ok || !Array.isArray(s2026Res.data?.features)) unavailable.push('sentinel2_recent');
+  const partial = unavailable.length > 0;
+  const resolvedCc = geo.ok ? geo.cc : '';
+  const countryName = geo.ok ? (geo.country || 'Unknown / Ocean') : null;
+  const region = geo.ok ? (geo.region || '') : '';
   const elevationM = Array.isArray(elevRes.data?.elevation) ? elevRes.data.elevation[0] : null;
-  const scene2020 = s2020Res.data?.features?.[0] || null, scene2026 = s2026Res.data?.features?.[0] || null;
-  const effectiveCc = resolvedCc || declaredCc;
-  const euCountryTier = EUDR_HIGH_RISK.has(effectiveCc) ? 'HIGH_RISK_ENHANCED_DD' : EUDR_LOW_RISK.has(effectiveCc) ? 'LOW_RISK_SIMPLIFIED_DD' : 'STANDARD_RISK_FULL_DD';
+  const scene2020 = s2020Res.ok && Array.isArray(s2020Res.data?.features) ? (s2020Res.data.features[0] || null) : null;
+  const scene2026 = s2026Res.ok && Array.isArray(s2026Res.data?.features) ? (s2026Res.data.features[0] || null) : null;
+  const effectiveCc = geo.ok ? resolvedCc : '';
+  const euCountryTier = !geo.ok || !effectiveCc
+    ? null
+    : EUDR_HIGH_RISK.has(effectiveCc) ? 'HIGH_RISK_ENHANCED_DD'
+    : EUDR_LOW_RISK.has(effectiveCc) ? 'LOW_RISK_SIMPLIFIED_DD'
+    : 'STANDARD_RISK_FULL_DD';
   const flags = [
-    !resolvedCc && 'OCEAN-OR-UNMAPPED: Coordinates do not resolve to a terrestrial sovereign country.',
+    !geo.ok && 'GEOCODE-UNAVAILABLE: Reverse-geocoding upstreams failed; country risk tier withheld.',
+    geo.ok && !resolvedCc && 'OCEAN-OR-UNMAPPED: Coordinates do not resolve to a terrestrial sovereign country.',
+    (!s2020Res.ok || !s2026Res.ok) && 'SENTINEL2-UNAVAILABLE: Copernicus Sentinel-2 STAC imagery unavailable.',
     declaredCc && resolvedCc && declaredCc !== resolvedCc && `COUNTRY-MISMATCH: Declared ProducerCountry="${declaredCc}" != GPS country="${resolvedCc}" (${countryName}).`,
     Math.abs(lat) <= 23.5 && 'TROPICAL-BIOME-BAND: Plot lies in tropical belt (|lat| <= 23.5°) — verify Dec 31, 2020 canopy via attached Sentinel-2 scenes.',
     !repaired.valid_original && `GEOMETRY-REPAIRED: Fixed ${repaired.total_errors_found} geometry error(s) and ${repaired.pre_fixes_applied.length} schema fix(es).`,
   ].filter(Boolean);
 
-  const ddsXmlStub = `<?xml version="1.0" encoding="UTF-8"?>\n<eudr:DueDiligenceStatement xmlns:eudr="urn:eu:ec:traces:eudr:dds:v2">\n  <eudr:OperatorName>${escXml(operatorName)}</eudr:OperatorName>\n  <eudr:Commodity>${escXml(String(commodity || 'coffee').trim().slice(0, 60))}</eudr:Commodity>\n  <eudr:CountryOfProduction>${escXml(effectiveCc || 'XX')}</eudr:CountryOfProduction>\n  <eudr:EuCountryRiskTier>${escXml(euCountryTier)}</eudr:EuCountryRiskTier>\n  <eudr:CutoffDate>2020-12-31</eudr:CutoffDate>\n  <eudr:PlotCount>${repaired.feature_count}</eudr:PlotCount>\n  <eudr:TotalAreaHa>${repaired.total_area_ha}</eudr:TotalAreaHa>\n  <eudr:CentroidLonLat>${lon},${lat}</eudr:CentroidLonLat>\n  <eudr:BaselineSentinel2Scene2020>${escXml(scene2020?.id || 'UNAVAILABLE')}</eudr:BaselineSentinel2Scene2020>\n  <eudr:VerificationSentinel2Scene2026>${escXml(scene2026?.id || 'UNAVAILABLE')}</eudr:VerificationSentinel2Scene2026>\n</eudr:DueDiligenceStatement>`;
+  const ddsXmlStub = `<?xml version="1.0" encoding="UTF-8"?>\n<eudr:DueDiligenceStatement xmlns:eudr="urn:eu:ec:traces:eudr:dds:v2">\n  <eudr:OperatorName>${escXml(operatorName)}</eudr:OperatorName>\n  <eudr:Commodity>${escXml(String(commodity || 'coffee').trim().slice(0, 60))}</eudr:Commodity>\n  <eudr:CountryOfProduction>${escXml(effectiveCc || 'XX')}</eudr:CountryOfProduction>\n  <eudr:EuCountryRiskTier>${escXml(euCountryTier || 'UNAVAILABLE')}</eudr:EuCountryRiskTier>\n  <eudr:CutoffDate>2020-12-31</eudr:CutoffDate>\n  <eudr:PlotCount>${repaired.feature_count}</eudr:PlotCount>\n  <eudr:TotalAreaHa>${repaired.total_area_ha}</eudr:TotalAreaHa>\n  <eudr:CentroidLonLat>${lon},${lat}</eudr:CentroidLonLat>\n  <eudr:BaselineSentinel2Scene2020>${escXml(scene2020?.id || 'UNAVAILABLE')}</eudr:BaselineSentinel2Scene2020>\n  <eudr:VerificationSentinel2Scene2026>${escXml(scene2026?.id || 'UNAVAILABLE')}</eudr:VerificationSentinel2Scene2026>\n</eudr:DueDiligenceStatement>`;
 
   return {
-    ok: true, checked_at_utc: new Date().toISOString(), centroid_lon_lat: [lon, lat], elevation_meters: elevationM,
+    ok: true, partial, unavailable, checked_at_utc: new Date().toISOString(), centroid_lon_lat: [lon, lat], elevation_meters: elevationM,
     sovereign_location: { country_code: resolvedCc || null, country_name: countryName, region, declared_country: declaredCc || null },
     eu_commission_2025_1093_tier: euCountryTier,
     satellite_evidence_sentinel2: {

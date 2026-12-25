@@ -78,5 +78,16 @@ jobs:
             const demo = await demoRes.json();
             if (demo.company?.ticker !== "NVDA" || !demo.receipt_sha256) fail("Demo equity-dd malformed");
             console.log("OK free sandbox NVDA equity-dd (receipt=" + demo.receipt_sha256.slice(0, 12) + ")");
+
+            // 7. Live USITC HTS schedule confirmation + duty estimate check
+            const htsRes = await fetch(ORIGIN + "/v1/tariff-hts-lookup?keyword=8471.30.0100&limit=1");
+            if (htsRes.status !== 200) fail("HTS lookup HTTP " + htsRes.status);
+            const hts = await htsRes.json();
+            if (hts.schedule?.status !== "confirmed") fail("HTS schedule not confirmed: " + JSON.stringify(hts.schedule));
+            const dutyRes = await fetch(ORIGIN + "/v1/import-duty-calc?hts=8471300100&value_usd=100");
+            if (dutyRes.status !== 200) fail("Duty calc HTTP " + dutyRes.status);
+            const duty = await dutyRes.json();
+            if (duty.data?.[0]?.estimate_available !== true) fail("Duty estimate unavailable: " + JSON.stringify(duty.data?.[0]?.estimate_status));
+            console.log("OK HTS schedule confirmed (" + (hts.schedule.verified_via || "datagov") + ") & duty estimate available");
           })().catch(e => fail(String(e)));
           '

@@ -4,7 +4,7 @@ import { decodeAtom, filingWindow } from './sec_window.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
-  assertSafePublicHttpUrl, clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
+  clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
   hasAsciiControl, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
 import { runEdgeCached } from './edge_cache.js';
@@ -125,33 +125,24 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
   return mapConcurrent(list, 4, async (raw) => {
     const t0 = Date.now();
     const local = renderLocal?.(raw);
-    let initialOrigin = '';
-    if (!local && checkAux) {
-      try { initialOrigin = assertSafePublicHttpUrl(raw).origin; } catch { /* SSRF/invalid handled by page fetch */ }
-    }
-    const auxCtrl = initialOrigin ? new AbortController() : null;
-    const fetchAuxFiles = (o, sig = null) => Promise.all([
-      gate(() => safeFetchText(`${o}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
-      gate(() => safeFetchText(`${o}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
-      gate(() => safeFetchText(`${o}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536, signal: sig })),
+    const fetchAuxFiles = (o) => Promise.all([
+      gate(() => safeFetchText(`${o}/robots.txt`, { timeoutMs: 5000, maxBytes: 65_536 })),
+      gate(() => safeFetchText(`${o}/llms.txt`, { timeoutMs: 5000, maxBytes: 65_536 })),
+      gate(() => safeFetchText(`${o}/sitemap.xml`, { timeoutMs: 5000, maxBytes: 65_536 })),
     ]);
-    const auxPromise = initialOrigin ? fetchAuxFiles(initialOrigin, auxCtrl.signal) : null;
-    if (auxPromise) auxPromise.catch(() => {});
+    // Always prioritize the primary HTML page fetch ahead of auxiliary discovery files.
     const page = local?.page || await gate(() => safeFetchText(raw, { maxBytes: 512_000 }));
     const ttfb = Date.now() - t0;
     if (page.blocked_ssrf) {
-      auxCtrl?.abort();
       return { url: String(raw), http_status: 400, blocked_ssrf: true, error: page.error, seo_score: 0, ai_geo_score: 0, issues: [page.error] };
     }
     if (page.status !== 200 || incompletePage(page) || !hasText(page.text)) {
-      auxCtrl?.abort();
       const error = 'The storefront did not return a readable page.';
       return { url:String(raw), http_status:page.status || 0, error, seo_score:null, ai_geo_score:null, issues:[error] };
     }
     let origin = '';
     try { origin = new URL(page.url).origin; }
-    catch { auxCtrl?.abort(); return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
-    if (auxCtrl && initialOrigin && origin !== initialOrigin) auxCtrl.abort();
+    catch { return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
     const html = page.text || '';
     const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim();
     const metaDesc = (html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] || '').trim();
@@ -164,7 +155,7 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     let hasRobots = null, hasSitemap = null, hasLlms = null, blockedAiBots = [];
     const unavailable = [];
     if (checkAux) {
-      const [rob, llms, sm] = local?.files || await (origin === initialOrigin && auxPromise ? auxPromise : fetchAuxFiles(origin));
+      const [rob, llms, sm] = local?.files || await fetchAuxFiles(origin);
       // Only a completed check can establish absence. A denial is different from a missing file.
       const observed = (res, file, valid) => {
         if (!incompletePage(res)) {
@@ -230,7 +221,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 6800, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
+      maxBytes: 1_500_000, timeoutMs: 5500, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
       headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8' },
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
@@ -360,11 +351,32 @@ async function fetchPodcastBatch(kws, safeLimit, shared) {
       retries: 1,
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
-    if (!completeJson(r) || !completePodcastRecord(r.data) || !validPage(r.data.results, r.data.resultCount) ||
-        r.data.results.some(p => !completePodcastRecord(p) || !hasText(p.collectionName))) {
-      throw new FeedUnavailable('PODCASTS', r.status);
+    if (completeJson(r) && completePodcastRecord(r.data) && validPage(r.data.results, r.data.resultCount) &&
+        !r.data.results.some(p => !completePodcastRecord(p) || !hasText(p.collectionName))) {
+      return r.data.results.slice(0, safeLimit).map((p) => ({ kw, p }));
     }
-    return r.data.results.slice(0, safeLimit).map((p) => ({ kw, p }));
+    if (r.status === 429 || r.status === 503) {
+      const fy = await fetchJson(`https://api.fyyd.de/0.2/search/podcast?title=${encodeURIComponent(kw)}&count=${safeLimit}`, {
+        requireFull200: true,
+        timeoutMs: 5500,
+        retries: 0,
+        redirect: 'manual',
+        ...(shared === true ? { cfCacheTtl: 180 } : {}),
+      });
+      if (fy.ok && fy.data?.status === 1 && Array.isArray(fy.data.data) &&
+          fy.data.data.every((p) => p && typeof p === 'object' && hasText(p.title))) {
+        return fy.data.data.slice(0, safeLimit).map((p) => ({
+          kw,
+          p: {
+            collectionName: p.title,
+            artistName: typeof p.author === 'string' ? p.author : '',
+            feedUrl: typeof p.xmlURL === 'string' ? p.xmlURL : '',
+            primaryGenreName: '',
+          },
+        }));
+      }
+    }
+    throw new FeedUnavailable('PODCASTS', r.status);
   });
   const candidates = searchResults.flat().slice(0, safeLimit * 2);
   return mapConcurrent(candidates, 4, async ({ kw, p }) => {

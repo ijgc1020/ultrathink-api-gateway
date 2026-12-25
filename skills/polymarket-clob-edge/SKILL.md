@@ -4,7 +4,7 @@ description: Inspect Polymarket order books, size-dependent average prices and a
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.10.1"
+  version: "4.11.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 

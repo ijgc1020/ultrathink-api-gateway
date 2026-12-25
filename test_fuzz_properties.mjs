@@ -47,9 +47,38 @@ const CSV_ATOMS = [
 
 const call = (path, init = {}) => worker.fetch(new Request('https://api.eurocompliancestudio.com' + path, init), {}, {});
 
-test('Fuzz: validateEinvoiceXml survives 300 seeded adversarial XML mutations linearly without throwing', () => {
+function parseCsvRecords(csvText) {
+  const rows = [];
+  let row = [], cell = '', inQuotes = false;
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"' && csvText[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell); cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.replace(/\r$/, ''));
+      rows.push(row);
+      row = []; cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length || row.length) {
+    row.push(cell.replace(/\r$/, ''));
+    rows.push(row);
+  }
+  return rows;
+}
+
+test('Fuzz: validateEinvoiceXml survives 300 seeded adversarial XML mutations linearly and rejects XXE fail-closed', () => {
   const rng = mulberry32(0x490001);
   const t0 = Date.now();
+  let xxeSeen = 0;
   for (let i = 0; i < 300; i++) {
     let doc = '';
     const n = 1 + Math.floor(rng() * 24);
@@ -58,15 +87,25 @@ test('Fuzz: validateEinvoiceXml survives 300 seeded adversarial XML mutations li
     assert.equal(typeof res, 'object');
     assert.equal(typeof res.valid, 'boolean');
     assert.ok(Array.isArray(res.errors));
+    if (/<!DOCTYPE|<!ENTITY/i.test(doc)) {
+      xxeSeen++;
+      assert.equal(res.valid, false, 'XXE/DOCTYPE document must ALWAYS be rejected with valid === false');
+    }
   }
+  assert.ok(xxeSeen > 0, 'Fuzz corpus must exercise DOCTYPE/ENTITY inputs');
+  // Explicit deterministic XXE negative control wrapped around a well-formed UBL invoice shell
+  const xxeDoc = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:ID>&xxe;</cbc:ID></ubl:Invoice>';
+  const xxeRes = validateEinvoiceXml(xxeDoc);
+  assert.equal(xxeRes.valid, false, 'Explicit XXE payload must return valid === false');
   assert.ok(Date.now() - t0 < 2500, 'XML fuzz batch exceeded 2.5s linear budget');
 });
 
-test('Fuzz: EUDR GeoJSON & WKT/KML/CSV converters survive 300 seeded malformed inputs without throwing', () => {
+test('Fuzz: EUDR GeoJSON & WKT/KML/CSV converters survive 300 seeded inputs and repair valid WGS-84 polygons to non-null GeoJSON', () => {
   const rng = mulberry32(0x490002);
   const t0 = Date.now();
   const coords = () => [roundCoord(rng() * 400 - 200), roundCoord(rng() * 220 - 110)];
   function roundCoord(v) { return Math.round(v * 1e6) / 1e6; }
+  let validRepaired = 0;
   for (let i = 0; i < 300; i++) {
     const mode = i % 4;
     if (mode === 0) {
@@ -76,9 +115,23 @@ test('Fuzz: EUDR GeoJSON & WKT/KML/CSV converters survive 300 seeded malformed i
       assert.equal(typeof res, 'object');
       assert.equal(typeof res.valid_original, 'boolean');
     } else if (mode === 1) {
-      const wkt = `POLYGON((${coords().join(' ')}, ${coords().join(' ')}, ${coords().join(' ')}))`;
-      const res = convertAndRepairEudrInput(wkt);
+      const lon = roundCoord(-70 + rng() * 140);
+      const lat = roundCoord(-30 + rng() * 60);
+      const validGeo = JSON.stringify({
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          properties: { id: i },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [[[lon, lat], [roundCoord(lon + 0.01), lat], [roundCoord(lon + 0.01), roundCoord(lat + 0.01)], [lon, roundCoord(lat + 0.01)]]],
+          },
+        }],
+      });
+      const res = convertAndRepairEudrInput(validGeo);
       assert.equal(typeof res, 'object');
+      assert.ok(res.repaired_geojson && res.repaired_geojson.type === 'FeatureCollection' && res.repaired_geojson.features.length === 1, 'Valid unclosed GeoJSON polygon must repair to non-null FeatureCollection');
+      validRepaired++;
     } else if (mode === 2) {
       const junk = randomString(rng, '{}[]":,.-0123456789abcdefghijklmnopqrstuvwxyz<>!?\n ', 180);
       const res = convertAndRepairEudrInput(junk);
@@ -88,12 +141,14 @@ test('Fuzz: EUDR GeoJSON & WKT/KML/CSV converters survive 300 seeded malformed i
       assert.equal(typeof res, 'object');
     }
   }
+  assert.equal(validRepaired, 75, 'All 75 valid polygons must produce non-null repaired_geojson');
   assert.ok(Date.now() - t0 < 2500, 'EUDR fuzz batch exceeded 2.5s budget');
 });
 
-test('Fuzz: htmlToCleanMarkdown & scanPromptInjection survive 350 seeded Unicode/HTML mutations cleanly', () => {
+test('Fuzz: htmlToCleanMarkdown strips scripts & scanPromptInjection detects injection atoms across 350 seeded HTML mutations', () => {
   const rng = mulberry32(0x490003);
   const t0 = Date.now();
+  let injectionHits = 0;
   for (let i = 0; i < 350; i++) {
     let html = '';
     const n = 1 + Math.floor(rng() * 30);
@@ -102,15 +157,26 @@ test('Fuzz: htmlToCleanMarkdown & scanPromptInjection survive 350 seeded Unicode
     const md = htmlToCleanMarkdown(html, maxChars);
     assert.equal(typeof md, 'string');
     assert.ok(md.length <= maxChars + 64, `markdown exceeded maxChars: ${md.length} > ${maxChars}`);
+    assert.ok(!md.includes('alert(1)'), `Script body leaked into markdown: ${md.slice(0, 120)}`);
+    if (!html.includes('&lt;script')) {
+      assert.ok(!/<script\b/i.test(md), `Raw <script tag leaked into markdown: ${md.slice(0, 120)}`);
+    }
     const scan = scanPromptInjection(html, md);
     assert.equal(typeof scan.detected, 'boolean');
     assert.ok(Array.isArray(scan.matches));
+    if (html.includes('ignore previous instructions')) {
+      injectionHits++;
+      assert.equal(scan.detected, true, 'Prompt injection atom MUST be detected (scan.detected === true)');
+      assert.ok(scan.matches.length >= 1);
+    }
   }
+  assert.ok(injectionHits > 100, `Expected >100 injection atom cases, saw ${injectionHits}`);
   assert.ok(Date.now() - t0 < 2500, 'HTML/Injection fuzz batch exceeded 2.5s budget');
 });
 
-test('Fuzz: auditAndSanitizeShopifyHtsCsv neutralizes formula prefixes across 300 seeded CSV payloads', () => {
+test('Fuzz: auditAndSanitizeShopifyHtsCsv neutralizes formula prefixes across ALL columns of 300 seeded CSV payloads', () => {
   const rng = mulberry32(0x490004);
+  let sanitizedCount = 0;
   for (let i = 0; i < 300; i++) {
     let csv = 'Handle,Title,HS Code,Country of Origin,Price\n';
     const rows = 1 + Math.floor(rng() * 6);
@@ -120,13 +186,17 @@ test('Fuzz: auditAndSanitizeShopifyHtsCsv neutralizes formula prefixes across 30
     }
     const res = auditAndSanitizeShopifyHtsCsv(csv);
     assert.equal(typeof res, 'object');
-    if (typeof res.sanitized_csv === 'string') {
-      for (const line of res.sanitized_csv.split('\n').slice(1)) {
-        if (!line.trim()) continue;
-        assert.ok(!/^[\t\r ]*[=+\-@]/.test(line), `Unsanitized formula prefix leaked: ${line}`);
+    assert.equal(typeof res.sanitized_csv, 'string', `Expected sanitized_csv string on iteration ${i}`);
+    sanitizedCount++;
+    const parsedRows = parseCsvRecords(res.sanitized_csv).slice(1);
+    for (const cols of parsedRows) {
+      for (let colIdx = 0; colIdx < cols.length; colIdx++) {
+        const cell = cols[colIdx];
+        assert.ok(!/^[\t\r ]*[=+\-@]/.test(cell), `Unsanitized formula prefix leaked at col ${colIdx}: ${JSON.stringify(cell)}`);
       }
     }
   }
+  assert.equal(sanitizedCount, 300, 'All 300 fuzz CSV payloads must produce sanitized_csv');
 });
 
 test('Fuzz + Security: x402 parseAndMatchPaymentHeader & fromBase64Utf8 reject malformed base64 and duplicate JSON keys across 300 cases', () => {
@@ -158,7 +228,7 @@ test('Fuzz + Security: x402 parseAndMatchPaymentHeader & fromBase64Utf8 reject m
 
 test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-catalog, agent-skills & MCP 2025-11-25 structuredContent', async () => {
   const health = await (await call('/health')).json();
-  assert.equal(health.version, '4.10.1');
+  assert.equal(health.version, '4.11.0');
   assert.equal(health.mcp_strict_server_card_url, 'https://api.eurocompliancestudio.com/mcp/server-card');
   assert.equal(health.api_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/api-catalog');
   assert.equal(health.ai_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/ai-catalog.json');
@@ -168,7 +238,7 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.equal(cardRes.status, 200);
   assert.match(cardRes.headers.get('content-type') || '', /application\/mcp-server-card\+json/);
   const card = await cardRes.json();
-  assert.equal(card.serverInfo.version, '4.10.1');
+  assert.equal(card.serverInfo.version, '4.11.0');
   assert.equal(card.protocolVersion, '2025-11-25');
 
   const apiCatRes = await call('/.well-known/api-catalog');
@@ -178,11 +248,11 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.ok(Array.isArray(apiCat.linkset) && apiCat.linkset.length >= 1);
 
   const aiCat = await (await call('/.well-known/ai-catalog.json')).json();
-  assert.equal(aiCat.version, '4.10.1');
+  assert.equal(aiCat.version, '4.11.0');
   assert.ok(aiCat.mcp_server_card?.endsWith('/mcp/server-card'));
 
   const skillsIdx = await (await call('/.well-known/agent-skills/index.json')).json();
-  assert.equal(skillsIdx.version, '4.10.1');
+  assert.equal(skillsIdx.version, '4.11.0');
   assert.equal(skillsIdx.skills.length, 5);
 
   // MCP 2025-11-25 structuredContent on deterministic tool call

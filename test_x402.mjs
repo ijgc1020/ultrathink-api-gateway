@@ -174,7 +174,7 @@ test('two-tier edge cache (L1 HIT/MISS, clone isolation, never caches errors) an
   // Free demo sandbox returns 200 on allowlisted demo & strict 402 on non-demo targets
   const demoOk = await call('/v1/demo/web-extract?url=https://eurocompliancestudio.com');
   assert.equal(demoOk.status, 200);
-  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.10.1');
+  assert.equal(demoOk.headers.get('x-ultrathink-version'), '4.11.0');
   assert(demoOk.headers.get('server-timing')?.includes('engine;dur='));
   assert(demoOk.headers.get('x-feedback-code')?.startsWith('ut-'));
   const demoJson = await demoOk.json();
@@ -733,7 +733,10 @@ test('SEC paid routes reject unsupported filters before a quote, execution, or a
       }
     }
     assert.equal((await call(path,{headers:{'x-payment':'invalid-fixture'}})).status,400);
-    assert.equal((await call(path+'?cursor=old',{method:'POST'})).status,405);
+    assert.equal((await call(path+'?cursor=old',{method:'POST'})).status,400);
+    const putBad = await call(path+'?cursor=old',{method:'PUT'});
+    assert.equal(putBad.status,405);
+    assert.equal(putBad.headers.get('allow'),'GET, HEAD, POST');
     assert.equal((await call(path+'?cursor=old',{method:'OPTIONS'})).status,204);
   }
 });

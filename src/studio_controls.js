@@ -37,7 +37,7 @@ function showTab(n, btn, navigate = true) {
     tab.setAttribute('aria-selected',String(selected));
     tab.tabIndex = selected ? 0 : -1;
   });
-  if (navigate && location.hash !== '#'+sections[n-1]) history.pushState(null,'','#'+sections[n-1]);
+  if (navigate && location.hash !== '#'+sections[n-1]) history.replaceState(null,'','#'+sections[n-1]);
   btn.parentElement.scrollLeft = Math.max(0,btn.offsetLeft - btn.parentElement.offsetLeft - 12);
   document.querySelector('.hero-split').dataset.workspace = sections[n-1];
 }
@@ -101,7 +101,9 @@ wireCheck('proKeyInput','verify','proBadge',async signal => {
   const key = $('proKeyInput').value.trim();
   const response = await getResult('/v1/auth-check',{headers:{'x-api-key':key}},signal);
   if (signal.aborted) return;
-  $('proBadge').textContent = response.valid ? text.pass : text.fail;
+  $('proBadge').textContent = response.valid
+    ? text.pass + ' (Direct Pro / Polar key active)'
+    : 'Key not recognized — use a Direct Pro or Polar license key (RapidAPI keys work on *.p.rapidapi.com only).';
   $('proBadge').className = response.valid ? 'good' : 'err';
 }, () => { $('proBadge').className = ''; }, '');
 // Do not restore or persist a commercial key between visits.

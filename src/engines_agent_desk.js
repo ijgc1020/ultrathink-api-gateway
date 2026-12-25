@@ -603,7 +603,6 @@ export async function engineEquityDd({ ticker = 'NVDA', limit = 5, transactionTy
           method: 'POST',
           timeoutMs: 6500,
           requireFull200: true,
-          retries: 1,
           jsonBody: {
             fields: ['Award ID', 'Recipient Name', 'Award Amount', 'Awarding Agency', 'Start Date'],
             filters: {
@@ -1427,7 +1426,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
         const res = await fetchGoPlus();
         const parsed = goPlusEvidence(res, matches, isSol);
         const gpCode = Number(res?.data?.code);
-        if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 20_000;
+        if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 10_000;
         if (parsed.status.status === 'ok') return { ok: true, status: 200, data: res.data };
         if (allowProviderStale && (res?.status === 429 || res?.status >= 500 || res?.status === 0 || gpCode === 4029)) {
           const err = new Error('GoPlus transient limit');
@@ -1435,7 +1434,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
           throw err;
         }
         return { partial: true, __raw: res };
-      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 3600 } : null);
+      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 86400 } : null);
       return unwrapCached(entry);
     } catch (err) {
       if (err && Object.prototype.hasOwnProperty.call(err, GP_DEGRADED)) return err[GP_DEGRADED];
@@ -1901,10 +1900,10 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
   return clean.slice(0, maxChars);
 }
 
-/** O(n) single-pass hidden CSS / [hidden] prompt-injection detector (scans up to 512 KB, handles nested subtrees). */
+/** O(n) single-pass hidden CSS / [hidden] prompt-injection detector (aligned with htmlToCleanMarkdown up to 1.2 MB). */
 function detectHiddenCssInjectionLinear(html, preLower = null) {
   const raw = String(html || '');
-  const s = raw.length > 512_000 ? raw.slice(0, 512_000) : raw;
+  const s = raw.length > 1_200_000 ? raw.slice(0, 1_200_000) : raw;
   const low = preLower && preLower.length >= s.length ? preLower.slice(0, s.length) : foldAsciiLower(s);
   const len = s.length;
   const hiddenStack = [];
@@ -2045,14 +2044,14 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
 export function scanPromptInjection(html, markdown, preLower = null) {
   const matches = [];
   const rawHtml = String(html || '');
-  const boundedHtml = rawHtml.slice(0, 250_000);
-  const boundedLow512 = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 512_000) : null;
+  const boundedHtml = rawHtml.slice(0, 1_200_000);
+  const boundedLow = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 1_200_000) : null;
   const boundedMd = String(markdown || '').slice(0, 250_000);
   for (const p of PROMPT_INJECTION_PATTERNS) {
     const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
     if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
   }
-  const hiddenHit = detectHiddenCssInjectionLinear(rawHtml.slice(0, 512_000), boundedLow512);
+  const hiddenHit = detectHiddenCssInjectionLinear(boundedHtml, boundedLow);
   if (hiddenHit) matches.push(hiddenHit);
   const risk = matches.some((m) => m.severity === 'HIGH')
     ? 'HIGH'

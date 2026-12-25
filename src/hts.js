@@ -1,15 +1,24 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
+import { hasRepeatedJsonKeys } from './site_inputs.js';
 import { archiveURL, newestEdition, newestReststopEdition, releaseListURL } from './usitc_release.js';
-import { fetchText, foldAsciiLower, hasAsciiControl } from './utils.js';
+import { decodeUtf8, encodeUtf8, fetchText, foldAsciiLower, hasAsciiControl, sha256Hex } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
 const EDITION_RE = /^(\d{4}) HTS (?:Revision \d+|Basic Edition)$/;
 // The Data.gov identifier is stable across the 2025 -> 2026 title change.
 const catalog = 'https://catalog.data.gov/dataset/harmonized-tariff-schedule-of-the-united-states-2025';
+const ATTESTATION_URL = 'https://raw.githubusercontent.com/ijgc1020/ultrathink-api-gateway/hts-attestation/hts_attestation.json';
+const GITHUB_JWKS_URL = 'https://token.actions.githubusercontent.com/.well-known/jwks';
+const OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
+const OIDC_REPO = 'ijgc1020/ultrathink-api-gateway';
+const OIDC_REPO_OWNER_ID = '154393382';
+const OIDC_REF = 'refs/heads/main';
+const OIDC_WORKFLOW_REF = 'ijgc1020/ultrathink-api-gateway/.github/workflows/upstream-canaries.yml@refs/heads/main';
 const reference = { edition, published, url, sha256, archive:archiveURL, catalog, live:false };
 const HOUR = 3600000;
 let observed;
 let cachedIndex = null;
+let cachedJwks = null;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
@@ -18,13 +27,21 @@ async function readIndexPayload(assets) {
       res.body?.cancel?.().catch(() => {});
       throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
     }
-    return res.json();
+    try {
+      return await res.json();
+    } catch {
+      throw Object.assign(new Error('Published HTS schedule asset malformed JSON.'), { statusCode: 503 });
+    }
   }
   if (typeof process !== 'undefined' && process.versions?.node) {
     const fsMod = 'node:' + 'fs/promises';
     const { readFile } = await import(fsMod);
     const raw = await readFile(new URL('../assets/_internal/hts.json', import.meta.url), 'utf8');
-    return JSON.parse(raw);
+    try {
+      return JSON.parse(raw);
+    } catch {
+      throw Object.assign(new Error('Published HTS schedule asset malformed JSON.'), { statusCode: 503 });
+    }
   }
   throw Object.assign(new Error('Published HTS schedule asset binding unavailable.'), { statusCode: 503 });
 }
@@ -53,6 +70,112 @@ export function clearHtsIndexCache() {
 
 export function clearHtsScheduleCache() {
   observed = undefined;
+  cachedJwks = null;
+}
+
+function decodeBase64UrlBytes(b64u) {
+  if (typeof b64u !== 'string' || !b64u || !/^[A-Za-z0-9_-]+$/.test(b64u)) return null;
+  const std = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = std.length % 4;
+  if (pad === 1) return null;
+  try {
+    const bin = atob(std + (pad ? '='.repeat(4 - pad) : ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure WebCrypto RS256 verifier for secretless GitHub Actions OIDC HTS dual-source attestations.
+ * Split JWT fields (`oidc_header_b64u`, `oidc_payload_b64u`, `oidc_sig_b64u`) avoid literal JWT strings.
+ */
+export async function verifyOidcAttestation(attText, jwksText, now = Date.now()) {
+  if (!Number.isFinite(now)) return null;
+  let att, jwks;
+  const rawAtt = String(attText || '');
+  const rawJwks = String(jwksText || '');
+  try {
+    att = JSON.parse(rawAtt);
+    jwks = JSON.parse(rawJwks);
+  } catch {
+    return null;
+  }
+  if (hasRepeatedJsonKeys(rawAtt) || hasRepeatedJsonKeys(rawJwks)) return null;
+  if (!att || typeof att !== 'object' || Array.isArray(att) || att.v !== 1) return null;
+  if (!Array.isArray(att.sources) || !att.sources.includes('usitc_reststop') || !att.sources.includes('usitc_archive')) return null;
+  if (typeof att.edition !== 'string' || !EDITION_RE.test(att.edition)) return null;
+  if (typeof att.published !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(att.published)) return null;
+  if (typeof att.url !== 'string' || !/^https:\/\/www\.usitc\.gov\/sites\/default\/files\/tata\/hts\/[a-z0-9_]+\.json$/i.test(att.url)) return null;
+  const isoZRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+  if (typeof att.checked_at !== 'string' || !isoZRe.test(att.checked_at) || typeof att.expires_at !== 'string' || !isoZRe.test(att.expires_at)) return null;
+
+  const checkedAtMs = Date.parse(att.checked_at);
+  const expiresAtMs = Date.parse(att.expires_at);
+  if (!Number.isFinite(checkedAtMs) || !Number.isFinite(expiresAtMs)) return null;
+  const checkedYear = new Date(checkedAtMs).getUTCFullYear();
+  const yearRolloverMs = Date.UTC(checkedYear + 1, 0, 1);
+  if (new Date(now).getUTCFullYear() !== checkedYear || expiresAtMs > yearRolloverMs) return null;
+  if (checkedAtMs > now + 60_000 || expiresAtMs <= now || expiresAtMs - checkedAtMs <= 0 || expiresAtMs - checkedAtMs > 48 * HOUR) return null;
+
+  const headerBytes = decodeBase64UrlBytes(att.oidc_header_b64u);
+  const payloadBytes = decodeBase64UrlBytes(att.oidc_payload_b64u);
+  const sigBytes = decodeBase64UrlBytes(att.oidc_sig_b64u);
+  if (!headerBytes || !payloadBytes || !sigBytes || sigBytes.length < 64) return null;
+
+  let header, payload;
+  const headerJson = decodeUtf8(headerBytes);
+  const payloadJson = decodeUtf8(payloadBytes);
+  try {
+    header = JSON.parse(headerJson);
+    payload = JSON.parse(payloadJson);
+  } catch {
+    return null;
+  }
+  if (hasRepeatedJsonKeys(headerJson) || hasRepeatedJsonKeys(payloadJson)) return null;
+  if (!header || header.alg !== 'RS256' || header.crit !== undefined || typeof header.kid !== 'string' || !header.kid.trim()) return null;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (payload.iss !== OIDC_ISSUER || payload.repository !== OIDC_REPO || payload.ref !== OIDC_REF) return null;
+  if (String(payload.repository_owner_id || '') !== OIDC_REPO_OWNER_ID) return null;
+  if (payload.job_workflow_ref !== OIDC_WORKFLOW_REF) return null;
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || Math.abs(payload.iat * 1000 - checkedAtMs) > 300_000) return null;
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= payload.iat) return null;
+  if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf * 1000 > now + 60_000)) return null;
+
+  const canonical = `hts-attestation-v1\n${att.edition}\n${att.published}\n${att.url}\n${att.checked_at}\n${att.expires_at}`;
+  const digestHex = await sha256Hex(canonical);
+  if (payload.aud !== `hts-attestation-v1:${digestHex}`) return null;
+
+  if (!Array.isArray(jwks?.keys)) return null;
+  const jwk = jwks.keys.find((k) => k && k.kid === header.kid && k.kty === 'RSA' && k.alg === 'RS256' && k.use === 'sig' && typeof k.n === 'string' && typeof k.e === 'string');
+  if (!jwk) return null;
+
+  try {
+    const pubKey = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig', ext: true },
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    const signingInput = encodeUtf8(`${att.oidc_header_b64u}.${att.oidc_payload_b64u}`);
+    const sigOk = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', pubKey, sigBytes, signingInput);
+    if (!sigOk) return null;
+  } catch {
+    return null;
+  }
+
+  return {
+    edition: att.edition,
+    published: att.published,
+    url: att.url,
+    checked_at: att.checked_at,
+    expires_at: att.expires_at,
+    checkedAtMs,
+    expiresAtMs,
+  };
 }
 
 export function catalogStatus(html,now) {
@@ -153,6 +276,56 @@ async function schedule() {
         fallbackErr = `${fallbackErr || 'datagov_stale'}|archive:${arch.status || 0}:${arch.error || ''}`;
       }
     }
+    // Step 4: Secretless GitHub Actions OIDC RS256 dual-source attestation (ONLY when Data.gov, reststop & archive
+    // were unavailable/blocked and reststop did NOT return an authoritative JSON rejection).
+    if (!latest && !restAuthoritativeJson && new Date(doneAt).getUTCFullYear() >= editionYear) {
+      const attRes = await fetchText(ATTESTATION_URL, {
+        maxBytes: 16384, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual',
+      });
+      doneAt = Date.now();
+      const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
+      if (attOk) {
+        const fetchFreshJwks = async () => {
+          const jwksRes = await fetchText(GITHUB_JWKS_URL, {
+            maxBytes: 32768, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual',
+          });
+          doneAt = Date.now();
+          if (jwksRes.ok && !jwksRes.capped && jwksRes.status === 200 && !jwksRes.headers?.has('content-range') && jwksRes.headers?.get('cf-mitigated') !== 'challenge') {
+            cachedJwks = { text: jwksRes.text, until: doneAt + HOUR };
+            return jwksRes.text;
+          }
+          return null;
+        };
+        const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > doneAt);
+        let jwksText = jwksFromCache ? cachedJwks.text : await fetchFreshJwks();
+        let verified = jwksText ? await verifyOidcAttestation(attRes.text, jwksText, doneAt) : null;
+        // Eliminate metastable failure on mid-hour GitHub JWKS key rotation: retry once with fresh JWKS.
+        if (!verified && jwksFromCache) {
+          const refreshed = await fetchFreshJwks();
+          if (refreshed && refreshed !== jwksText) {
+            jwksText = refreshed;
+            verified = await verifyOidcAttestation(attRes.text, jwksText, doneAt);
+          }
+        }
+        const attEdMatch = verified && EDITION_RE.exec(verified.edition);
+        if (verified && attEdMatch && Number(attEdMatch[1]) >= editionYear) {
+          if (verified.edition !== edition || (verified.published === published && verified.url === url)) {
+            latest = {
+              latest_edition: verified.edition,
+              catalog_updated: verified.checked_at.slice(0, 10),
+              verified_via: 'usitc_oidc_attestation',
+              attestation_expires_at: verified.expires_at,
+            };
+          } else {
+            fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:metadata_mismatch`;
+          }
+        } else {
+          fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:${jwksText ? 'verify_failed' : 'jwks_unavailable'}`;
+        }
+      } else {
+        fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc_att:${attRes.status || 0}:${attRes.error || ''}`;
+      }
+    }
   }
   const status = !latest ? 'unconfirmed' : latest.latest_edition===edition ? 'confirmed' : 'superseded';
   if (status === 'unconfirmed' && fallbackErr) {
@@ -161,9 +334,10 @@ async function schedule() {
   const info = { ...reference, status, ...latest, checked_at: new Date(doneAt).toISOString() };
   if (latest) {
     const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
+    const attExpMs = latest.attestation_expires_at ? Date.parse(latest.attestation_expires_at) : Infinity;
     // Re-check at the next UTC New Year boundary (never in the past once we cross Jan 1).
     const nextRollover = Date.UTC(new Date(doneAt).getUTCFullYear() + 1, 0, 1);
-    observed = { info, at: doneAt, until: Math.min(doneAt + HOUR, expires, nextRollover) };
+    observed = { info, at: doneAt, until: Math.min(doneAt + HOUR, expires, attExpMs, nextRollover) };
   } else {
     observed = { info, at:doneAt, until:doneAt+60_000 };
   }

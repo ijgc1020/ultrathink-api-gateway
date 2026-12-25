@@ -18,7 +18,6 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
 export const TEMPO_CHAIN_ID = 4217;
 export const TEMPO_RPC_URL = 'https://rpc.tempo.xyz';
 export const TEMPO_USDC_ASSET = '0x20C000000000000000000000b9537d11c60E8b50';
-export const TEMPO_DECIMALS = 6;
 export const MPP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 export const MPP_REPLAY_TTL_SEC = 7 * 86400;
 
@@ -325,9 +324,218 @@ export function encodeMppReceiptHeader({ method = 'tempo', reference, status = '
 }
 
 // ============================================================================
+// Bounded Canonical RLP Decoder & EIP-2718 / Tempo TIP-20 Pre-Flight Verifier
+// ============================================================================
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const SECP256K1_HALF_N = SECP256K1_N >> 1n;
+const MAX_RLP_DEPTH = 6;
+
+function hexToBytes(hex) {
+  const s = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
+  if (!s.length || (s.length & 1) !== 0 || !/^[0-9a-fA-F]+$/.test(s)) return null;
+  const out = new Uint8Array(s.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i << 1, (i << 1) + 2), 16);
+  return out;
+}
+
+function bytesToHexLower(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += HEX_LUT[bytes[i]];
+  return out;
+}
+
+function bytesToBigInt(bytes) {
+  if (!(bytes instanceof Uint8Array)) return null;
+  let n = 0n;
+  for (let i = 0; i < bytes.length; i++) n = (n << 8n) | BigInt(bytes[i]);
+  return n;
+}
+
+function rlpCanonicalUint(node) {
+  if (!(node instanceof Uint8Array)) return null;
+  if (node.length > 1 && node[0] === 0) return null; // non-canonical leading zero
+  if (node.length === 1 && node[0] === 0) return null; // integer 0 must be empty bytes in RLP
+  if (node.length > 32) return null;
+  return bytesToBigInt(node);
+}
+
+function decodeRlpNode(bytes, offset, depth) {
+  if (depth > MAX_RLP_DEPTH || offset >= bytes.length) return null;
+  const b = bytes[offset];
+  if (b <= 0x7f) {
+    return { val: bytes.subarray(offset, offset + 1), next: offset + 1 };
+  }
+  if (b <= 0xb7) {
+    const len = b - 0x80;
+    const start = offset + 1;
+    const end = start + len;
+    if (end > bytes.length) return null;
+    if (len === 1 && bytes[start] < 0x80) return null;
+    return { val: bytes.subarray(start, end), next: end };
+  }
+  if (b <= 0xbf) {
+    const lenOfLen = b - 0xb7;
+    if (lenOfLen > 4 || offset + 1 + lenOfLen > bytes.length || bytes[offset + 1] === 0) return null;
+    let len = 0;
+    for (let i = 0; i < lenOfLen; i++) len = len * 256 + bytes[offset + 1 + i];
+    if (len < 56 || offset + 1 + lenOfLen + len > bytes.length) return null;
+    const start = offset + 1 + lenOfLen;
+    return { val: bytes.subarray(start, start + len), next: start + len };
+  }
+  let start;
+  let end;
+  if (b <= 0xf7) {
+    const len = b - 0xc0;
+    start = offset + 1;
+    end = start + len;
+    if (end > bytes.length) return null;
+  } else {
+    const lenOfLen = b - 0xf7;
+    if (lenOfLen > 4 || offset + 1 + lenOfLen > bytes.length || bytes[offset + 1] === 0) return null;
+    let len = 0;
+    for (let i = 0; i < lenOfLen; i++) len = len * 256 + bytes[offset + 1 + i];
+    if (len < 56 || offset + 1 + lenOfLen + len > bytes.length) return null;
+    start = offset + 1 + lenOfLen;
+    end = start + len;
+  }
+  const list = [];
+  let pos = start;
+  while (pos < end) {
+    const item = decodeRlpNode(bytes, pos, depth + 1);
+    if (!item || item.next > end) return null;
+    list.push(item.val);
+    pos = item.next;
+  }
+  return pos === end ? { val: list, next: end } : null;
+}
+
+function isCanonicalSecp256k1Pair(r, s) {
+  return r !== null && s !== null && r >= 1n && r < SECP256K1_N && s >= 1n && s <= SECP256K1_HALF_N;
+}
+
+function matchesTip20TransferCalldata(data, recipientHexLower, minAmountBig, realm = '', challengeId = '') {
+  if (!(data instanceof Uint8Array)) return { ok: false, reason: 'invalid_transaction_target' };
+  if (data.length < 68) return { ok: false, reason: 'invalid_transaction_target' };
+  const sel = bytesToHexLower(data.subarray(0, 4));
+  const isTransfer = sel === 'a9059cbb' && data.length === 68;
+  const isTransferWithMemo = sel === '95777d59' && data.length === 100;
+  if (!isTransfer && !isTransferWithMemo) return { ok: false, reason: 'invalid_transaction_target' };
+  // ABI address occupies bytes [4..36): first 12 bytes must be zero
+  for (let i = 4; i < 16; i++) if (data[i] !== 0) return { ok: false, reason: 'invalid_transaction_target' };
+  if (bytesToHexLower(data.subarray(16, 36)) !== recipientHexLower) return { ok: false, reason: 'invalid_transaction_target' };
+  const amt = bytesToBigInt(data.subarray(36, 68));
+  if (amt === null || amt < minAmountBig) return { ok: false, reason: 'invalid_transaction_target' };
+  if (isTransferWithMemo && realm && challengeId) {
+    const memoHex = '0x' + bytesToHexLower(data.subarray(68, 100));
+    if (memoHex.startsWith(MPP_ATTRIBUTION_TAG) && !verifyMppAttributionMemo(memoHex, realm, challengeId)) {
+      return { ok: false, reason: 'foreign_challenge_memo' };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Strictly parses an EIP-2718 (0x01/0x02/0x04), Tempo AA (0x76), or Legacy EIP-155 signed tx.
+ * Validates chainId, non-zero canonical signature (r, s), target `to === currency`, and
+ * TIP-20 `transfer` (0xa9059cbb) or `transferWithMemo` (0x95777d59) encoding exact recipient & amount >= atomic.
+ */
+export function verifySignedTempoTransaction(sigHex, { currency, recipient, minAmount, chainId = TEMPO_CHAIN_ID, realm = '', challengeId = '' }) {
+  if (typeof sigHex !== 'string' || !/^0x[0-9a-fA-F]{128,32768}$/.test(sigHex) || (sigHex.length & 1) !== 0) {
+    return { ok: false, reason: 'invalid_signed_transaction' };
+  }
+  const rawBytes = hexToBytes(sigHex);
+  if (!rawBytes || rawBytes.length < 64) return { ok: false, reason: 'invalid_signed_transaction' };
+  const wantCurrency = currency.replace(/^0x/i, '').toLowerCase();
+  const wantRecipient = recipient.replace(/^0x/i, '').toLowerCase();
+  const wantMinAmount = BigInt(minAmount);
+  const wantChain = BigInt(chainId);
+  const txType = rawBytes[0];
+
+  const matchCall = (toNode, dataNode) => {
+    if (!(toNode instanceof Uint8Array) || toNode.length !== 20) return { ok: false, reason: 'invalid_transaction_target' };
+    if (bytesToHexLower(toNode) !== wantCurrency) return { ok: false, reason: 'invalid_transaction_target' };
+    return matchesTip20TransferCalldata(dataNode, wantRecipient, wantMinAmount, realm, challengeId);
+  };
+
+  if (txType === 0x02 || txType === 0x01 || txType === 0x04) {
+    const decoded = decodeRlpNode(rawBytes, 1, 0);
+    if (!decoded || decoded.next !== rawBytes.length || !Array.isArray(decoded.val)) {
+      return { ok: false, reason: 'invalid_transaction_rlp' };
+    }
+    const items = decoded.val;
+    const expectedLen = txType === 0x01 ? 11 : txType === 0x02 ? 12 : 13;
+    if (items.length !== expectedLen) return { ok: false, reason: 'invalid_transaction_rlp' };
+    if (rlpCanonicalUint(items[0]) !== wantChain) return { ok: false, reason: 'invalid_transaction_chain_id' };
+    const toIdx = txType === 0x01 ? 4 : 5;
+    const dataIdx = txType === 0x01 ? 6 : 7;
+    const yp = rlpCanonicalUint(items[expectedLen - 3]);
+    const r = rlpCanonicalUint(items[expectedLen - 2]);
+    const s = rlpCanonicalUint(items[expectedLen - 1]);
+    if (yp === null || yp > 1n || !isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+    const callRes = matchCall(items[toIdx], items[dataIdx]);
+    if (!callRes.ok) return callRes;
+    return { ok: true, rawBytes, expectedTxHash: keccak256Hex(rawBytes) };
+  }
+
+  if (txType === 0x76) {
+    const decoded = decodeRlpNode(rawBytes, 1, 0);
+    if (!decoded || decoded.next !== rawBytes.length || !Array.isArray(decoded.val) || decoded.val.length < 13) {
+      return { ok: false, reason: 'invalid_transaction_rlp' };
+    }
+    const items = decoded.val;
+    if (rlpCanonicalUint(items[0]) !== wantChain) return { ok: false, reason: 'invalid_transaction_chain_id' };
+    const calls = items[4];
+    if (!Array.isArray(calls) || !calls.length) return { ok: false, reason: 'invalid_transaction_target' };
+    const sigNode = items[items.length - 1];
+    if (!(sigNode instanceof Uint8Array) || sigNode.length < 65) return { ok: false, reason: 'invalid_transaction_signature' };
+    if (sigNode.length === 65) {
+      const r = bytesToBigInt(sigNode.subarray(0, 32));
+      const s = bytesToBigInt(sigNode.subarray(32, 64));
+      if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+    } else if (sigNode[0] === 0x00) {
+      if (sigNode.length !== 66) return { ok: false, reason: 'invalid_transaction_signature' };
+      const r = bytesToBigInt(sigNode.subarray(1, 33));
+      const s = bytesToBigInt(sigNode.subarray(33, 65));
+      if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+    } else if (sigNode[0] > 0x03 || !sigNode.some((x) => x !== 0)) {
+      return { ok: false, reason: 'invalid_transaction_signature' };
+    }
+    let hasValidCall = false;
+    for (const c of calls) {
+      if (!Array.isArray(c) || c.length < 3) continue;
+      const callRes = matchCall(c[0], c[2]);
+      if (callRes.reason === 'foreign_challenge_memo') return callRes;
+      if (callRes.ok) hasValidCall = true;
+    }
+    if (!hasValidCall) return { ok: false, reason: 'invalid_transaction_target' };
+    return { ok: true, rawBytes, expectedTxHash: keccak256Hex(rawBytes) };
+  }
+
+  if (txType >= 0xc0) {
+    const decoded = decodeRlpNode(rawBytes, 0, 0);
+    if (!decoded || decoded.next !== rawBytes.length || !Array.isArray(decoded.val) || decoded.val.length !== 9) {
+      return { ok: false, reason: 'invalid_transaction_rlp' };
+    }
+    const items = decoded.val;
+    const v = rlpCanonicalUint(items[6]);
+    if (v === null || v < 35n || ((v - 35n) >> 1n) !== wantChain) {
+      return { ok: false, reason: 'invalid_transaction_chain_id' };
+    }
+    const r = rlpCanonicalUint(items[7]);
+    const s = rlpCanonicalUint(items[8]);
+    if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+    const callRes = matchCall(items[3], items[5]);
+    if (!callRes.ok) return callRes;
+    return { ok: true, rawBytes, expectedTxHash: keccak256Hex(rawBytes) };
+  }
+
+  return { ok: false, reason: 'invalid_transaction_rlp' };
+}
+
+// ============================================================================
 // Tempo JSON-RPC Settlement & Receipt Verification (Bounded + Fail-Closed)
 // ============================================================================
-const CLIENT_RPC_REJECT_RE = /invalid transaction|nonce too low|insufficient funds|intrinsic gas|execution reverted|invalid sender|underpriced|invalid rlp|oversized data|already known|bad instruction|chain id/i;
+const CLIENT_RPC_REJECT_RE = /invalid transaction|nonce too low|insufficient funds|intrinsic gas|execution reverted|invalid sender|underpriced|invalid rlp|oversized data|bad instruction|chain id/i;
 
 function isDefinitiveClientRpcError(rpcError) {
   if (!rpcError || typeof rpcError !== 'object') return false;
@@ -343,7 +551,7 @@ async function tempoRpc(rpcUrl, method, params, fetchImpl = fetch, timeoutMs = T
   try {
     const res = await fetchImpl(rpcUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'accept-encoding': 'identity' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       redirect: 'manual',
       signal: controller.signal,
@@ -565,17 +773,20 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
     return { ok: false, status: 402, reason: 'challenge_route_mismatch' };
   }
 
+  let expectedTxHash = null;
   if (payload.type === 'transaction') {
-    if (typeof payload.signature !== 'string' || !/^0x[0-9a-fA-F]{128,32768}$/.test(payload.signature)) {
-      return { ok: false, status: 402, reason: 'invalid_signed_transaction' };
+    const txCheck = verifySignedTempoTransaction(payload.signature, {
+      currency: wantCurrency,
+      recipient: payToBase,
+      minAmount: String(spec.amountAtomic),
+      chainId: wantChainId,
+      realm: expectedRealm,
+      challengeId: ch.id,
+    });
+    if (!txCheck.ok) {
+      return { ok: false, status: 402, reason: txCheck.reason };
     }
-    // Pre-flight target sanity check: signed TIP-20 transfer tx must contain both currency & recipient 20-byte addresses
-    const sigLow = payload.signature.toLowerCase();
-    const curBytes = wantCurrency.toLowerCase().slice(2);
-    const recBytes = payToBase.toLowerCase().slice(2);
-    if (!sigLow.includes(curBytes) || !sigLow.includes(recBytes)) {
-      return { ok: false, status: 402, reason: 'invalid_transaction_target' };
-    }
+    expectedTxHash = txCheck.expectedTxHash.toLowerCase();
   } else if (payload.type === 'hash') {
     if (typeof payload.hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(payload.hash)) {
       return { ok: false, status: 402, reason: 'invalid_transaction_hash' };
@@ -586,6 +797,7 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
 
   const replayKeys = [`mpp:id:${ch.id}`];
   if (payload.type === 'hash') replayKeys.push(`mpp:tx:${payload.hash.toLowerCase()}`);
+  else if (expectedTxHash) replayKeys.push(`mpp:tx:${expectedTxHash}`);
 
   // Synchronous in-flight check BEFORE any async await (closes same-isolate TOCTOU race)
   for (const k of replayKeys) {
@@ -658,6 +870,7 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
     realm: expectedRealm,
     rpcUrl,
     inFlightKeys: replayKeys,
+    expectedTxHash,
     preVerifiedPush,
   };
 }
@@ -732,6 +945,7 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
       realm,
       challengeId: challenge.id,
       requireBoundMemo: false,
+      expectedTxHash: verified.expectedTxHash || null,
     });
     if (!check.ok) {
       recordLocalReplay(idKey);
@@ -740,13 +954,30 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
 
     const finalTx = String(check.txHash || txHash).toLowerCase();
     const txKey = `mpp:tx:${finalTx}`;
-    const replayCheck = await checkReplayState(env, [txKey]);
-    if (!replayCheck.ok) return { ok: false, status: 502, reason: replayCheck.reason };
-    if (replayCheck.replayed) return { ok: false, status: 402, reason: 'transaction_already_used' };
+    // Skip inFlight check for the txKey we ourselves reserved in pre-flight; still check seenReplayKeys + KV!
+    const alreadyReserved = Array.isArray(verified.inFlightKeys) && verified.inFlightKeys.includes(txKey);
+    if (seenReplayKeys.has(txKey) || (!alreadyReserved && inFlightReplayKeys.has(txKey))) {
+      return { ok: false, status: 402, reason: 'transaction_already_used' };
+    }
+    if (!alreadyReserved) {
+      const replayCheck = await checkReplayState(env, [txKey]);
+      if (!replayCheck.ok) return { ok: false, status: 502, reason: replayCheck.reason };
+      if (replayCheck.replayed) return { ok: false, status: 402, reason: 'transaction_already_used' };
+    } else if (env?.MPP_REPLAY_KV) {
+      try {
+        const kvHit = await env.MPP_REPLAY_KV.get(txKey);
+        if (kvHit !== null) {
+          recordLocalReplay(txKey);
+          return { ok: false, status: 402, reason: 'transaction_already_used' };
+        }
+      } catch {
+        return { ok: false, status: 502, reason: 'replay_store_unavailable' };
+      }
+    }
 
     const persisted = await persistReplayKeys(env, [idKey, txKey], JSON.stringify({ tx: finalTx, at: new Date().toISOString() }));
     if (!persisted) {
-      return { ok: false, status: 503, reason: 'replay_store_write_failed', txHash: finalTx };
+      return { ok: false, status: 502, reason: 'replay_store_write_failed', txHash: finalTx };
     }
 
     const timestamp = new Date().toISOString();

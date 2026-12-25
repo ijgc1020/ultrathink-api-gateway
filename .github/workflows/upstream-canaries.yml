@@ -2,37 +2,71 @@ name: Upstream HTS & Feed Canaries
 
 on:
   schedule:
-    - cron: '0 6 * * *'
-  workflow_dispatch:
+    - cron: '0 */6 * * *'
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/publish_hts_attestation.mjs'
+      - 'data/hts_meta.json'
+      - '.github/workflows/upstream-canaries.yml'
+
+permissions: {}
 
 jobs:
   hts-canary:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - name: Check USITC HTS archive & Data.gov freshness vs data/hts_meta.json
+      - name: Generate & self-verify dual-source OIDC RS256 HTS attestation
+        run: node scripts/publish_hts_attestation.mjs /tmp/hts_attestation.json
+      - name: Force-push single-commit orphan branch hts-attestation
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          cp /tmp/hts_attestation.json "$WORK_DIR/hts_attestation.json"
+          cd "$WORK_DIR"
+          git init -b hts-attestation
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hts_attestation.json
+          git commit -m "chore(hts): refresh dual-source OIDC attestation"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin hts-attestation
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check bundled data/hts_meta.json drift & Data.gov API freshness
         run: |
           node --input-type=module <<'EOF'
           import { readFileSync } from 'node:fs';
-          import { newestEdition, archiveURL } from './src/usitc_release.js';
 
           const meta = JSON.parse(readFileSync('./data/hts_meta.json', 'utf8'));
-          const res = await fetch(archiveURL, { headers: { 'user-agent': 'Ultrathink-Canary/4.9.0' } });
-          if (!res.ok) throw new Error(`USITC archive HTTP ${res.status}`);
-          const html = await res.text();
-          const latest = newestEdition(html);
+          const att = JSON.parse(readFileSync('/tmp/hts_attestation.json', 'utf8'));
           console.log('Bundled edition:', meta.edition);
-          console.log('USITC latest edition:', latest);
-          const nowYear = new Date().getUTCFullYear();
-          const bundledYear = Number(String(meta.edition).slice(0, 4));
-          if (nowYear > bundledYear) {
-            throw new Error(`Calendar year rollover! Bundled ${bundledYear}, current UTC year ${nowYear}. Run scripts/build_hts.mjs.`);
+          console.log('Attested USITC edition:', att.edition, 'published:', att.published);
+
+          try {
+            const dgRes = await fetch('https://catalog.data.gov/api/v1/dataset/harmonized-tariff-schedule-of-the-united-states-2025', {
+              headers: { 'user-agent': 'Ultrathink-Canary/4.11.0', accept: 'application/json' },
+              signal: AbortSignal.timeout(10_000),
+            });
+            console.log('Data.gov API diagnostic HTTP:', dgRes.status);
+          } catch (err) {
+            console.log('Data.gov API diagnostic error:', err?.message || String(err));
           }
-          if (!latest || latest.edition !== meta.edition) {
-            throw new Error(`HTS revision drift detected! Bundled=${meta.edition}, USITC=${latest?.edition}. Run scripts/build_hts.mjs.`);
+
+          if (att.edition !== meta.edition) {
+            throw new Error(`HTS revision drift detected! Bundled=${meta.edition}, USITC=${att.edition}. Attestation published; run scripts/build_hts.mjs to update bundled index.`);
           }
-          console.log('PASS: USITC HTS archive matches bundled edition.');
+          console.log('PASS: Bundled edition matches dual-source USITC OIDC attestation.');
           EOF

@@ -69,7 +69,7 @@ runs:
           const host = url.hostname.replace(/\.$/, '');
           const domain = host.replace(/^www\./, '');
           const labels = domain.split('.');
-          const reserved = /(?:^|\.)(?:local|localhost|internal|lan|localtest\.me|nip\.io|sslip\.io|xip\.io|metadata\.goog)$/;
+          const reserved = /(?:^|\.)(?:local|localhost|internal|lan|arpa|home\.arpa|localtest\.me|lvh\.me|vcap\.me|nip\.io|sslip\.io|xip\.io|metadata\.goog|metadata\.google\.internal)$/;
           if (url.port || url.username || url.password || host.length > 253 || labels.length < 2 ||
               reserved.test(domain) || /^\d+$/.test(labels.at(-1)) ||
               labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {

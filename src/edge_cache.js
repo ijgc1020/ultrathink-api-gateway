@@ -1,4 +1,4 @@
-import { completePublicHit, regionalCache } from './utils.js';
+import { adjustIsolateCacheBytes, completePublicHit, ISOLATE_CACHE_MAX_BYTES, isolateCacheBytes, regionalCache, sha256Hex } from './utils.js';
 
 /**
  * Two-Tier Cloudflare Edge Data Cache (L1 isolate TTL LRU + L2 caches.default)
@@ -12,6 +12,8 @@ import { completePublicHit, regionalCache } from './utils.js';
 
 const L1_CACHE = new Map();
 const L1_MAX_ENTRIES = 128;
+const L1_MAX_SINGLE_BYTES = 2 * 1024 * 1024;
+let l1TrackedBytes = 0;
 
 export const DEMO_EQUITY_TICKERS = new Set([
   'NVDA', 'AAPL', 'MSFT', 'GOOGL', 'TSLA',
@@ -45,25 +47,44 @@ function safeClone(val) {
   }
 }
 
+function estimateBytes(val) {
+  try { return JSON.stringify(val).length * 2; } catch { return 4096; }
+}
+
+function l1Delete(k) {
+  const existing = L1_CACHE.get(k);
+  if (!existing) return;
+  L1_CACHE.delete(k);
+  l1TrackedBytes = Math.max(0, l1TrackedBytes - (existing.bytes || 0));
+  adjustIsolateCacheBytes(-(existing.bytes || 0));
+}
+
 function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '') {
+  const entryBytes = estimateBytes(data);
+  if (entryBytes > L1_MAX_SINGLE_BYTES) return;
+  if (L1_CACHE.has(hashedKey)) l1Delete(hashedKey);
   const now = Date.now();
-  if (L1_CACHE.size >= L1_MAX_ENTRIES) {
+  if (L1_CACHE.size >= L1_MAX_ENTRIES || isolateCacheBytes() + entryBytes > ISOLATE_CACHE_MAX_BYTES) {
     for (const [k, v] of L1_CACHE) {
-      if (Math.max(v.expires, v.staleUntil || 0) <= now) L1_CACHE.delete(k);
+      if (Math.max(v.expires, v.staleUntil || 0) <= now) l1Delete(k);
     }
   }
-  while (L1_CACHE.size >= L1_MAX_ENTRIES) {
+  while (L1_CACHE.size >= L1_MAX_ENTRIES || (L1_CACHE.size > 0 && isolateCacheBytes() + entryBytes > ISOLATE_CACHE_MAX_BYTES)) {
     const oldest = L1_CACHE.keys().next().value;
     if (oldest === undefined) break;
-    L1_CACHE.delete(oldest);
+    l1Delete(oldest);
   }
+  if (isolateCacheBytes() + entryBytes > ISOLATE_CACHE_MAX_BYTES) return;
   L1_CACHE.set(hashedKey, {
     key: rawKey,
+    bytes: entryBytes,
     expires: now + ttlMs,
     staleUntil: staleUntilMs,
     fetchedAt: fetchedAt || new Date(now).toISOString(),
     data: safeClone(data),
   });
+  l1TrackedBytes += entryBytes;
+  adjustIsolateCacheBytes(entryBytes);
 }
 
 function hashCacheKey(raw) {
@@ -132,7 +153,7 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
     if (staleSec > 0 && l1.key === cacheKey && l1.staleUntil > now) {
       l1Stale = { data: safeClone(l1.data), fetchedAt: l1.fetchedAt };
     } else {
-      L1_CACHE.delete(hashedKey);
+      l1Delete(hashedKey);
     }
   }
 
@@ -145,12 +166,14 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
 async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale = null) {
   const edgeCache = regionalCache();
   let cacheReq = null;
+  let keyDigest = null;
   let staleCandidate = l1Stale;
   if (edgeCache) {
     try {
-      cacheReq = buildCacheRequest(hashedKey);
+      keyDigest = await sha256Hex(rawKey);
+      cacheReq = buildCacheRequest(keyDigest);
       const hit = await edgeCache.match(cacheReq);
-      if (completePublicHit(hit)) {
+      if (completePublicHit(hit) && hit.headers.get('x-ut-cache-key') === keyDigest) {
         const expires = Number(hit.headers.get('x-ut-expires'));
         const staleUntil = Number(hit.headers.get('x-ut-stale-until') || 0);
         const parsed = await hit.json();
@@ -198,11 +221,13 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
     l1Set(hashedKey, rawKey, data, Math.min(safeTtl, 60) * 1000, l1StaleUntil, fetchedAt);
     if (edgeCache && cacheReq) {
       try {
+        const digest = keyDigest || await sha256Hex(rawKey);
         const l2MaxAge = safeTtl + staleSec;
         const resp = new Response(JSON.stringify(data), {
           status: 200,
           headers: {
             'content-type': 'application/json; charset=utf-8',
+            'x-ut-cache-key': digest,
             'x-ut-expires': String(now + safeTtl * 1000),
             ...(staleSec > 0 ? { 'x-ut-stale-until': String(now + l2MaxAge * 1000), 'x-ut-fetched-at': fetchedAt } : {}),
             'cache-control': `public, max-age=${l2MaxAge}, s-maxage=${l2MaxAge}`,
@@ -221,6 +246,8 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
 }
 
 export function clearL1EdgeCache() {
+  if (l1TrackedBytes > 0) adjustIsolateCacheBytes(-l1TrackedBytes);
+  l1TrackedBytes = 0;
   L1_CACHE.clear();
 }
 

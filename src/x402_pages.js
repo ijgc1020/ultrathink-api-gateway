@@ -9,6 +9,7 @@ import { SEC_TRIAL_URL, trialHtml } from './trial.js';
 
 import { BASE_NETWORK, BASE_USDC_ASSET, buildPaymentRequiredObject, getFacilitatorList, getPayToConfig, SOLANA_NETWORK, SOLANA_USDC_ASSET, X402_ENDPOINTS, X402_VERSION } from './x402.js';
 import { SCOPED_MCP_ENDPOINTS } from './engines_ucp.js';
+import { getDirectProCheckoutUrl } from './utils.js';
 
 // Keep the HTML trial reachable when agents carry an Accept header for Markdown or JSON.
 export const SEC_EXPORT_URL = SEC_TRIAL_URL+'?format=html';
@@ -68,6 +69,7 @@ export function buildX402Catalog(origin, env) {
       mcp_endpoint: `${o}/mcp`,
       scoped_mcp_endpoints: SCOPED_MCP_ENDPOINTS,
       openapi_json: `${o}/openapi.json`,
+      pro_checkout: getDirectProCheckoutUrl(env),
       npm_cli: 'npx -y ultrathink-decision-desk equity NVDA --free --json',
       unsigned_quote: 'npx -y ultrathink-decision-desk quote insider-trades NVDA --json',
       agent_skill_install: 'npx skills add ijgc1020/ultrathink-api-gateway',
@@ -136,7 +138,7 @@ export function renderBenchmarksMarkdown(origin, env) {
     SEC_EXPORT_GUIDE,
     `- [Free SEC response for nvda.json](${o}/v1/demo/equity-dd?ticker=NVDA&limit=5)`,
     '',
-    `Base URL: \`${o}\` · x402 Catalog: \`${o}/.well-known/x402\` · Install Skill: \`${o}/skill.md\` · MCP: \`POST ${o}/mcp\` (or scoped \`/mcp/desk\`)`,
+    `Base URL: \`${o}\` · x402 Catalog: \`${o}/.well-known/x402\` · Direct Pro ($9/mo): ${getDirectProCheckoutUrl(env)} · Install Skill: \`${o}/skill.md\` · MCP: \`POST ${o}/mcp\` (or scoped \`/mcp/desk\`)`,
     '',
     `Receiving wallets (public): Base USDC \`${payTo.base}\` · Solana USDC \`${payTo.solana}\``,
     '',
@@ -193,8 +195,8 @@ ${actorGuide}
 - OpenAPI 3.1 Spec: \`GET ${o}/openapi.json\`
 - Remote Streamable HTTP MCP (All 41 tools): \`POST https://api.eurocompliancestudio.com/mcp\`
 - Scoped Vertical MCP Routes (~85% fewer schema tokens): \`/mcp/desk\` (5 flagship tools), \`/mcp/sec\`, \`/mcp/markets\`, \`/mcp/crypto\`, \`/mcp/eu\`, \`/mcp/web\` (or \`?toolset=desk,sec\` / \`X-MCP-Toolsets\`)
-- Access Tiers: (1) **Free 5-Asset Sandbox ($0, no key)**, (2) **Instant Keyless x402 v2 / Tempo MPP USDC ($0.015–$0.05 per call — works immediately with no signup)**, (3) **RapidAPI REST Proxy** (\`*.p.rapidapi.com\` only — do not pass RapidAPI keys in direct \`X-API-Key\`) or Direct Pro Key.
-- Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk@1.7.2\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data@2.3.0\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
+- Access Tiers: (1) **Free 5-Asset Sandbox ($0, no key)**, (2) **Instant Keyless x402 v2 / Tempo MPP USDC ($0.015–$0.05 per call — works immediately with no signup; supports GET, HEAD & POST JSON)**, (3) **Direct Pro ($9/mo via Polar)**: ${getDirectProCheckoutUrl(env)} (pass license key in \`X-API-Key\`, \`X-Polar-License-Key\`, or \`Authorization: Bearer\`), or (4) **RapidAPI REST Proxy** (\`*.p.rapidapi.com\` only).
+- Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk@1.7.4\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data@2.3.0\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)
 SEC limits count filings. Equity accepts 1–8 and insider trades accepts 1–10. Each filing may contain multiple transactions. Name, date and cursor filters are unsupported.

@@ -10,7 +10,7 @@ import { GAP_TOOLS } from './tool_catalog.js';
 import { incompleteReport, incompleteUcp, incompleteEu } from './incomplete.js';
 import { benchmarkFacts } from './leaderboard_html.js';
 import { BENCHMARK_BY_DOMAIN, UCP_BENCHMARK_META, UCP_BENCHMARK_ROWS } from './ucp_top100_data.js';
-import { BASE_HEADERS, checkNotModified, createConcurrencyGate, escHtml, fnv1aEtag, memoSet } from './utils.js';
+import { createConcurrencyGate, escHtml, memoSet } from './utils.js';
 
 const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -90,22 +90,6 @@ export function wantsMarkdownForAgents(request,url) {
     (/text\/markdown/i.test(request.headers.get('accept')||'') && pageFormat(request,url)==='md');
 }
 
-export function markdownAgentResponse(markdown, origin, request = null, status = 200) {
-  const body = String(markdown || '');
-  const etag = fnv1aEtag(body);
-  const headers = {
-    'content-type': 'text/markdown; charset=utf-8', ...BASE_HEADERS,
-    'cache-control': 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400',
-    etag, vary: 'Accept', 'x-markdown-tokens': String(Math.max(1, Math.ceil(body.length / 4))),
-    'content-signal': 'ai-train=yes, search=yes, ai-input=yes', link: buildAgenticLinkHeader(origin),
-  };
-  if (request?.headers?.get?.('if-none-match')) {
-    const nm = checkNotModified(request, etag, headers);
-    if (nm) return nm;
-  }
-  return new Response(request?.method==='HEAD' ? null : body, { status, headers });
-}
-
 export function buildA2aAgentCard(origin, mcpToolCount = 41) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
@@ -139,17 +123,20 @@ export function buildA2aAgentCard(origin, mcpToolCount = 41) {
 }
 
 /** Head-to-head Google UCP comparison with 10-minute isolate memo (eliminates repeat 12-subrequest fan-out). */
-export async function compareTwoDomainsUcp(rawA, rawB) {
+export async function compareTwoDomainsUcp(rawA, rawB, opts = null) {
   const domA = normalizePublicDomain(rawA), domB = normalizePublicDomain(rawB);
   if (!domA || !domB) return { error: 'Supply two valid public domains in query params "a" and "b" (e.g. ?a=allbirds.com&b=amazon.com).', status: 400 };
+  const noCacheReq = Boolean(opts?.noCache);
   const key = `${domA}|${domB}`;
-  const hit = COMPARE_MEMO.get(key);
-  if (hit && hit.exp > Date.now()) return hit.data;
+  if (!noCacheReq) {
+    const hit = COMPARE_MEMO.get(key);
+    if (hit && hit.exp > Date.now()) return structuredClone(hit.data);
+  }
 
   const gate = createConcurrencyGate(4);
   const [resA, resB] = await Promise.all([
-    auditUcpAndAgenticCommerce(`https://${domA}`, { gate }),
-    auditUcpAndAgenticCommerce(`https://${domB}`, { gate }),
+    auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq }),
+    auditUcpAndAgenticCommerce(`https://${domB}`, { gate, noCache: noCacheReq }),
   ]);
   if (resA.blocked_ssrf || resB.blocked_ssrf) return { error: 'Private, loopback, or forbidden domain blocked by SSRF guard.', status: 400 };
   if (incompleteUcp(resA) || incompleteUcp(resB)) {
@@ -164,7 +151,9 @@ export async function compareTwoDomainsUcp(rawA, rawB) {
     summary: winner === 'tie' ? `${domA} and ${domB} tied at ${scoreA}/100 on Google UCP & AI-Search Readiness.` : `${winner} leads by +${margin} points (${Math.max(scoreA, scoreB)}/100 vs ${Math.min(scoreA, scoreB)}/100) on 2026 Google UCP & AI-Search Readiness.`,
     domain_a: resA, domain_b: resB,
   };
-  memoSet(COMPARE_MEMO, key, { data, exp: Date.now() + 600_000 }, 128);
+  if (!noCacheReq && !resA.__privateUpstream && !resB.__privateUpstream) {
+    memoSet(COMPARE_MEMO, key, { data: structuredClone(data), exp: Date.now() + 600_000 }, 128);
+  }
   return data;
 }
 
@@ -232,7 +221,7 @@ export function renderCompareHtml(origin, cmp, slug = '') {
 <section class="spec-hd"><div class="kicker"><span class="dot"></span><span>${cmp.snapshot ? `Snapshot ${escHtml(cmp.snapshot_date)} UTC` : 'Storefront discovery'}</span></div>
 <h1>${escHtml(domA)} vs ${escHtml(domB)} — Google UCP &amp; AI-Search</h1><p class="sub">${escHtml(cmp.summary)}</p></section>
 ${snapBanner}<div class="vs-grid"><div class="side ${cmp.winner === domA ? 'win' : ''}"><span class="st ${cmp.winner === domA ? 'g' : 'w'}">${cmp.winner === domA ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domA)}</h2><div class="sc" style="color:${col(sA)}">${sA}/100</div><a class="btn" href="/audit/${encodeURIComponent(domA)}">Full Audit Report →</a></div><div class="vs-sep">VS</div><div class="side ${cmp.winner === domB ? 'win' : ''}"><span class="st ${cmp.winner === domB ? 'g' : 'w'}">${cmp.winner === domB ? 'Leader' : cmp.winner==='tie' ? 'Tied' : 'Challenger'}</span><h2 style="margin:10px 0 0">${escHtml(domB)}</h2><div class="sc" style="color:${col(sB)}">${sB}/100</div><a class="btn" href="/audit/${encodeURIComponent(domB)}">Full Audit Report →</a></div></div>
-<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><strong>Discovery checks</strong><div class="row"><button class="pri sm" onclick="copyTxt(location.href,'Comparison link copied')">${IC.copy}Copy comparison link</button><a class="btn sm" href="${escHtml(xShare)}" target="_blank" rel="noopener">Post on X</a><a class="btn sm" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div>
+<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:14px"><strong>Discovery checks</strong><div class="row"><button type="button" class="pri sm" onclick="copyTxt(location.href,'Comparison link copied')">${IC.copy}Copy comparison link</button><a class="btn sm" href="${escHtml(xShare)}" target="_blank" rel="noopener">Post on X</a><a class="btn sm" href="${escHtml(liShare)}" target="_blank" rel="noopener">LinkedIn</a></div></div>
 <div class="tbl-wrap"><table><thead><tr><th>2026 Agentic Signal</th><th>${escHtml(domA)}</th><th>${escHtml(domB)}</th></tr></thead><tbody>
 ${row('Google UCP (/.well-known/ucp)', st(a.ucp_valid, `Valid (${escHtml(a.ucp_version)})`, a.has_ucp_manifest ? 'Invalid' : 'Missing'), st(b.ucp_valid, `Valid (${escHtml(b.ucp_version)})`, b.has_ucp_manifest ? 'Invalid' : 'Missing'))}
 ${row('UCP Capabilities Count', escHtml(String((a.ucp_capabilities || []).length)), escHtml(String((b.ucp_capabilities || []).length)))}
@@ -303,13 +292,13 @@ ${lines}
     return `# ${pCfg.h1} (${extra.mcpTools.length} tools)\n\n> ${pCfg.capsule}\n\n- **Streamable HTTP MCP Endpoint:** \`POST ${o}/mcp\`\n- **SEP-1649 Server Card:** ${o}/.well-known/mcp/server-card.json\n- **OpenAPI 3.1 Spec (50 REST endpoints):** ${o}/openapi.json\n- **x402 v2 Catalog:** ${o}/.well-known/x402\n- **Free SEC Trial & Benchmarks:** ${o}/benchmarks\n\n## All ${extra.mcpTools.length} MCP Tools\n\n${rows}\n`;
   }
   if (path === '/integrations') {
-    return `# Ultrathink Data — Integrations & Setup Guide\n\n> Review SEC transactions in a spreadsheet, connect 41 remote MCP tools (or scoped 1–21 tool verticals), audit pages in Chrome, query from Google Sheets, screen Shopify catalogs, or schedule n8n and Apify workflows.\n\n## SEC Filing Research & CSV Export\n${SEC_EXPORT_GUIDE}\n\n## Remote MCP & Standalone CLI\n- **Streamable HTTP MCP Endpoint (All 41 tools):** \`POST https://api.eurocompliancestudio.com/mcp\`\n- **Scoped Vertical Endpoints (~85% fewer schema tokens):** \`/mcp/desk\` (5 tools), \`/mcp/sec\`, \`/mcp/markets\`, \`/mcp/crypto\`, \`/mcp/eu\`, \`/mcp/web\` (or \`?toolset=desk,sec\` / \`X-MCP-Toolsets\`)\n- **SEP-1649 Server Card:** ${o}/.well-known/mcp/server-card.json\n- **41 MCP Tools Directory:** ${o}/mcp-tools-directory\n- **npm CLI & Stdio Bridge (\`ultrathink-decision-desk@1.7.2\`):** \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)\n- **Verified Ecosystem:** [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway)\n\n## Google Sheets, Chrome, Shopify, n8n & Apify\n- **Google Sheets (\`#sheets\`):** Import SEC CSV exports directly or call \`https://api.eurocompliancestudio.com/v1/*\` via Google Apps Script \`UrlFetchApp.fetch()\`. RapidAPI keys work on \`*.p.rapidapi.com\` only (not direct \`X-API-Key\`).\n- **Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor):** https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj\n- **Shopify App (GEO & Recall Shield):** https://app.eurocompliancestudio.com/\n- **Self-Hosted n8n Community Node (\`n8n-nodes-ultrathink-data@2.3.0\`):** https://www.npmjs.com/package/n8n-nodes-ultrathink-data\n- **Apify Actor Directory:** ${o}/actors (${o}/actors.json)\n\n## Support & Policies\n- **Support Issues:** https://github.com/ijgc1020/ultrathink-labs-hub/issues\n- **Privacy Policy:** ${o}/privacy · **Terms of Service:** ${o}/terms\n`;
+    return `# Ultrathink Data — Integrations & Setup Guide\n\n> Review SEC transactions in a spreadsheet, connect 41 remote MCP tools (or scoped 1–21 tool verticals), audit pages in Chrome, query from Google Sheets, screen Shopify catalogs, or schedule n8n and Apify workflows.\n\n## SEC Filing Research & CSV Export\n${SEC_EXPORT_GUIDE}\n\n## Remote MCP & Standalone CLI\n- **Streamable HTTP MCP Endpoint (All 41 tools):** \`POST https://api.eurocompliancestudio.com/mcp\`\n- **Scoped Vertical Endpoints (~85% fewer schema tokens):** \`/mcp/desk\` (5 tools), \`/mcp/sec\`, \`/mcp/markets\`, \`/mcp/crypto\`, \`/mcp/eu\`, \`/mcp/web\` (or \`?toolset=desk,sec\` / \`X-MCP-Toolsets\`)\n- **SEP-1649 Server Card:** ${o}/.well-known/mcp/server-card.json\n- **41 MCP Tools Directory:** ${o}/mcp-tools-directory\n- **npm CLI & Stdio Bridge (\`ultrathink-decision-desk@1.7.4\`):** \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)\n- **Verified Ecosystem:** [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway)\n\n## Google Sheets, Chrome, Shopify, n8n & Apify\n- **Google Sheets (\`#sheets\`):** Import SEC CSV exports directly or call \`https://api.eurocompliancestudio.com/v1/*\` via Google Apps Script \`UrlFetchApp.fetch()\`. RapidAPI keys work on \`*.p.rapidapi.com\` only (not direct \`X-API-Key\`).\n- **Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor):** https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj\n- **Shopify App (GEO & Recall Shield):** https://app.eurocompliancestudio.com/\n- **Self-Hosted n8n Community Node (\`n8n-nodes-ultrathink-data@2.3.0\`):** https://www.npmjs.com/package/n8n-nodes-ultrathink-data\n- **Apify Actor Directory:** ${o}/actors (${o}/actors.json)\n\n## Support & Policies\n- **Support Issues:** https://github.com/ijgc1020/ultrathink-labs-hub/issues\n- **Privacy Policy:** ${o}/privacy · **Terms of Service:** ${o}/terms\n`;
   }
   if (path === '/privacy') {
-    return `# Privacy Policy — Ultrathink Labs & EuroCompliance Studio\n\n> Updated December 13, 2026 · Ultrathink Labs (Ian G.)\n\n## Zero-Storage Commitment\nEuroCompliance Studio, the GEO & llms.txt SEO Auditor Chrome Extension, the Shopify GEO & Recall Shield app, and the Ultrathink Edge Data API are engineered for stateless processing. We do not store, sell, log, or train AI models on uploaded XML invoices, GeoJSON plot polygons, scanned web pages, or merchant product catalogs.\n\n## 1. Chrome Extension (GEO & llms.txt SEO Auditor)\nInspects headings, metadata, links, and structured data locally in the active tab; requests five same-site discovery files without cookies. Version 1.3 clears the old activation flag and does not save optional keys to disk.\n\n## 2. Ultrathink Data for Sheets\nSends only formula arguments over HTTPS to \`api.eurocompliancestudio.com\`. Google Apps Script may cache complete results up to ten minutes. Optional direct keys can be removed via **Remove saved key**.\n\n## 3. EuroCompliance Studio & Edge API Gateway\n- E-Invoice XML (XRechnung / ZUGFeRD / Factur-X) and EUDR GeoJSON payloads are validated in volatile Cloudflare Worker memory and immediately discarded.\n- Zero invoice PDFs, XML documents, IBANs, or GeoJSON files are written to disk, KV, R2, or third-party storage.\n- Public registry endpoints query official government APIs (EU TED, TWSE, USITC, UK HMRC, INSEE/BODACC, BOE, EMA CTIS, CPSC, RappelConso).\n\n## 4. Payments & Billing\nCommercial subscriptions are processed exclusively by RapidAPI, Apify, Shopify Billing, or Stripe. Ultrathink Labs never sees or stores payment card details.\n\n## 5. GDPR / DSGVO & Contact\nUse your billing provider support channel or ${o}/integrations#help.\n`;
+    return `# Privacy Policy — Ultrathink Labs & EuroCompliance Studio\n\n> Updated December 13, 2026 · Ultrathink Labs (Ian G.)\n\n## Zero-Storage Commitment\nEuroCompliance Studio, the GEO & llms.txt SEO Auditor Chrome Extension, the Shopify GEO & Recall Shield app, and the Ultrathink Edge Data API are engineered for stateless processing. We do not store, sell, log, or train AI models on uploaded XML invoices, GeoJSON plot polygons, scanned web pages, or merchant product catalogs.\n\n## 1. Chrome Extension (GEO & llms.txt SEO Auditor)\nInspects headings, metadata, links, and structured data locally in the active tab; requests five same-site discovery files without cookies. Version 1.3 clears the old activation flag and does not save optional keys to disk.\n\n## 2. Ultrathink Data for Sheets\nSends only formula arguments over HTTPS to \`api.eurocompliancestudio.com\`. Google Apps Script may cache complete results up to ten minutes. Optional direct keys can be removed via **Remove saved key**.\n\n## 3. EuroCompliance Studio & Edge API Gateway\n- E-Invoice XML (XRechnung / ZUGFeRD / Factur-X) and EUDR GeoJSON payloads are validated in volatile Cloudflare Worker memory and immediately discarded.\n- Zero invoice PDFs, XML documents, IBANs, or GeoJSON files are written to disk, KV, R2, or third-party storage.\n- Public registry endpoints query official government APIs (EU TED, TWSE, USITC, UK HMRC, INSEE/BODACC, BOE, EMA CTIS, CPSC, RappelConso).\n\n## 4. Payments & Billing\nCommercial subscriptions are processed exclusively by Polar.sh (Merchant of Record), RapidAPI, Apify, Shopify Billing, or Stripe. Ultrathink Labs never sees or stores payment card details.\n\n## 5. GDPR / DSGVO & Contact\nUse your billing provider support channel or ${o}/integrations#help.\n`;
   }
   if (path === '/terms') {
-    return `# Terms of Service — Ultrathink Labs & EuroCompliance Studio\n\n> Effective Date: December 1, 2026 · Provider: Ultrathink Labs\n\n## 1. Scope of Automated Diagnostics\nEuroCompliance Studio, Ultrathink Edge Data APIs, Chrome Extension, Apify Actors, and Shopify tools provide deterministic automated pre-flight checks, format conversions, and public-registry normalization. Outputs do not constitute legal, tax, customs, or regulatory advice; users remain responsible for official filings.\n\n## 2. Acceptable Use\nDo not abuse rate limits, attempt SSRF against private networks, bypass access controls, or resell personal data in violation of GDPR/DSGVO or official open-data licenses.\n\n## 3. Pro Subscriptions & Refunds\nSubscriptions billed via RapidAPI, Apify, Shopify, or Stripe may be canceled anytime from the respective billing portal before the next renewal date.\n\n## 4. Disclaimer & Liability\nSoftware and APIs are provided "AS IS" without warranty of uninterrupted upstream availability. Aggregate liability is limited to fees paid in the prior 30 days.\n\n- Canonical page: ${o}/terms\n`;
+    return `# Terms of Service — Ultrathink Labs & EuroCompliance Studio\n\n> Effective Date: December 1, 2026 · Provider: Ultrathink Labs\n\n## 1. Scope of Automated Diagnostics\nEuroCompliance Studio, Ultrathink Edge Data APIs, Chrome Extension, Apify Actors, and Shopify tools provide deterministic automated pre-flight checks, format conversions, and public-registry normalization. Outputs do not constitute legal, tax, customs, or regulatory advice; users remain responsible for official filings.\n\n## 2. Acceptable Use\nDo not abuse rate limits, attempt SSRF against private networks, bypass access controls, or resell personal data in violation of GDPR/DSGVO or official open-data licenses.\n\n## 3. Pro Subscriptions & Refunds\nSubscriptions billed via Polar.sh (Merchant of Record), RapidAPI, Apify, Shopify, or Stripe may be canceled anytime from the respective billing portal before the next renewal date.\n\n## 4. Disclaimer & Liability\nSoftware and APIs are provided "AS IS" without warranty of uninterrupted upstream availability. Aggregate liability is limited to fees paid in the prior 30 days.\n\n- Canonical page: ${o}/terms\n`;
   }
   const pCfg = PSEO_PAGES[path];
   if (pCfg) {

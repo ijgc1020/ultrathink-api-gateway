@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, csvSafeCell, fetchJson, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
+import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -677,7 +677,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   const u = parsed.toString(), origin = parsed.origin, domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
   const local = renderOwnHomepage?.(u);
   const sharedHit = shared?.origin === origin ? shared : null;
-  const run = typeof shared?.gate === 'function' ? shared.gate : (fn) => fn();
+  const run = typeof shared?.gate === 'function' ? shared.gate : createConcurrencyGate(4);
   const aux = (path, maxBytes = 16384) => run(() => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200: path.endsWith('.txt'), signal }));
   const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
     local?.page || run(() => safeFetchText(u, { maxBytes: 512_000, signal })),
