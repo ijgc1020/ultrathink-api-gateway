@@ -224,54 +224,67 @@ export function stripCommentLinear(html) {
 export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'template']) {
   const s = String(html || '');
   const tags = tagNames instanceof Set ? tagNames : new Set(tagNames);
+  const firstChars = new Set();
+  for (const t of tags) if (t.length) firstChars.add(t.charCodeAt(0));
   const low = foldAsciiLower(s);
   const len = s.length;
-  let out = '';
+  const parts = [];
+  let lastEmit = 0;
   let i = 0;
   while (i < len) {
     const lt = s.indexOf('<', i);
-    if (lt === -1) { out += s.slice(i); break; }
-    if (lt > i) out += s.slice(i, lt);
+    if (lt === -1) break;
     const gt = findTagEnd(s, lt);
     if (gt === -1) {
-      out += '<';
       i = lt + 1;
       continue;
     }
     let p = lt + 1;
     while (p < gt && low.charCodeAt(p) <= 32) p++;
-    let endName = p;
-    while (endName < gt) {
-      const c = low.charCodeAt(endName);
-      if (c <= 32 || c === 47) break;
-      endName++;
-    }
-    const tagName = low.slice(p, endName);
-    if (tags.has(tagName) && isTagBoundaryChar(low[endName])) {
-      if (s.charCodeAt(gt - 1) === 47) { out += ' '; i = gt + 1; continue; }
-      const closeNeedle = `</${tagName}`;
-      let searchClose = gt + 1;
-      let closedAt = -1;
-      while (searchClose < len) {
-        const cIdx = low.indexOf(closeNeedle, searchClose);
-        if (cIdx === -1) break;
-        if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
-          searchClose = cIdx + closeNeedle.length;
+    if (p < gt && firstChars.has(low.charCodeAt(p))) {
+      let endName = p;
+      while (endName < gt) {
+        const c = low.charCodeAt(endName);
+        if (c <= 32 || c === 47) break;
+        endName++;
+      }
+      const tagName = low.slice(p, endName);
+      if (tags.has(tagName) && isTagBoundaryChar(low[endName])) {
+        if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
+        parts.push(' ');
+        if (s.charCodeAt(gt - 1) === 47) {
+          i = gt + 1;
+          lastEmit = i;
           continue;
         }
-        const cEnd = findTagEnd(s, cIdx);
-        closedAt = cEnd === -1 ? len : cEnd + 1;
-        break;
+        const closeNeedle = `</${tagName}`;
+        let searchClose = gt + 1;
+        let closedAt = -1;
+        while (searchClose < len) {
+          const cIdx = low.indexOf(closeNeedle, searchClose);
+          if (cIdx === -1) break;
+          if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
+            searchClose = cIdx + closeNeedle.length;
+            continue;
+          }
+          const cEnd = findTagEnd(s, cIdx);
+          closedAt = cEnd === -1 ? len : cEnd + 1;
+          break;
+        }
+        if (closedAt === -1) {
+          lastEmit = len;
+          break;
+        }
+        i = closedAt;
+        lastEmit = i;
+        continue;
       }
-      out += ' ';
-      if (closedAt === -1) break;
-      i = closedAt;
-      continue;
     }
-    out += s.slice(lt, gt + 1);
     i = gt + 1;
   }
-  return out;
+  if (lastEmit === 0) return s;
+  if (lastEmit < len) parts.push(s.slice(lastEmit));
+  return parts.join('');
 }
 export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 export const memoSet = (map, k, v, max = 256) => { if (!map.has(k) && map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
@@ -391,8 +404,8 @@ function isForbiddenHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/\.+$/, '');
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
-    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' ||
-    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me)$/.test(h)
+    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' ||
+    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st)$/.test(h)
   ) return true;
   if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
   if (/^[0-9.]+$/.test(h)) return isPrivateIpv4(h);
@@ -656,25 +669,48 @@ export async function sha256Hex(str) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const POLAR_L1 = new Map();
-const POLAR_L1_MAX = 256;
+const POLAR_POS_L1 = new Map();
+const POLAR_NEG_L1 = new Map();
+const POLAR_POS_L1_MAX = 128;
+const POLAR_NEG_L1_MAX = 256;
 const POLAR_KEY_RE = /^[\x21-\x7e]{8,256}$/;
 
 export function clearPolarAuthCache() {
-  POLAR_L1.clear();
+  POLAR_POS_L1.clear();
+  POLAR_NEG_L1.clear();
 }
 
 function polarL1Set(keyHash, entitled, ttlSec) {
   const now = Date.now();
-  if (POLAR_L1.size >= POLAR_L1_MAX) {
-    for (const [k, v] of POLAR_L1) if (v.expiresAt <= now) POLAR_L1.delete(k);
+  const isPos = Boolean(entitled);
+  const target = isPos ? POLAR_POS_L1 : POLAR_NEG_L1;
+  const other = isPos ? POLAR_NEG_L1 : POLAR_POS_L1;
+  const maxEntries = isPos ? POLAR_POS_L1_MAX : POLAR_NEG_L1_MAX;
+  other.delete(keyHash);
+  if (target.size >= maxEntries) {
+    for (const [k, v] of target) if (v.expiresAt <= now) target.delete(k);
   }
-  while (POLAR_L1.size >= POLAR_L1_MAX) {
-    const oldest = POLAR_L1.keys().next().value;
+  while (target.size >= maxEntries) {
+    const oldest = target.keys().next().value;
     if (oldest === undefined) break;
-    POLAR_L1.delete(oldest);
+    target.delete(oldest);
   }
-  POLAR_L1.set(keyHash, { entitled: Boolean(entitled), expiresAt: now + ttlSec * 1000 });
+  target.delete(keyHash);
+  target.set(keyHash, { entitled: isPos, expiresAt: now + ttlSec * 1000 });
+}
+
+function polarL1Get(keyHash, now) {
+  for (const map of [POLAR_POS_L1, POLAR_NEG_L1]) {
+    const hit = map.get(keyHash);
+    if (!hit) continue;
+    if (hit.expiresAt > now) {
+      map.delete(keyHash);
+      map.set(keyHash, hit);
+      return hit;
+    }
+    map.delete(keyHash);
+  }
+  return null;
 }
 
 export function hasProEntitlement(request, env) {
@@ -714,20 +750,18 @@ export async function resolveProEntitlement(request, env, ctx = null) {
     }
   }
   const orgId = String(env?.POLAR_ORG_ID || '').trim();
-  const candidate = (h.get('x-api-key') || h.get('x-polar-license-key') || bearer || '').trim();
+  const candidate = (h.get('x-polar-license-key') || h.get('x-api-key') || bearer || '').trim();
   if (!orgId || !candidate || !POLAR_KEY_RE.test(candidate)) {
     return { entitled: false, source: 'none' };
   }
 
-  const keyHash = await sha256Hex(`polar-v1:${orgId}:${candidate}`);
+  const benefitId = String(env?.POLAR_BENEFIT_ID || '').trim();
+  const keyHash = await sha256Hex(`polar-v1:${orgId}:${benefitId}:${candidate}`);
   const now = Date.now();
-  const l1 = POLAR_L1.get(keyHash);
-  if (l1 && l1.expiresAt > now) {
-    POLAR_L1.delete(keyHash);
-    POLAR_L1.set(keyHash, l1);
+  const l1 = polarL1Get(keyHash, now);
+  if (l1) {
     return { entitled: l1.entitled, source: l1.entitled ? 'polar' : 'none', cached: 'L1' };
   }
-  if (l1) POLAR_L1.delete(keyHash);
 
   const edgeCache = regionalCache();
   const cacheReq = edgeCache ? new Request(`https://api.eurocompliancestudio.com/__polar_auth/v1/${keyHash}`, { method: 'GET' }) : null;
@@ -781,7 +815,8 @@ export async function resolveProEntitlement(request, env, ctx = null) {
   if (res.status === 200 && res.ok && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
     const expMs = res.data.expires_at != null ? Date.parse(String(res.data.expires_at)) : null;
     const orgMatch = typeof res.data.organization_id === 'string' && res.data.organization_id === orgId;
-    const valid = res.data.status === 'granted' && orgMatch && (expMs === null || (Number.isFinite(expMs) && expMs > Date.now()));
+    const benefitMatch = !benefitId || String(res.data.benefit_id || '') === benefitId;
+    const valid = res.data.status === 'granted' && orgMatch && benefitMatch && (expMs === null || (Number.isFinite(expMs) && expMs > Date.now()));
     if (valid) {
       const ttlSec = expMs === null ? 300 : Math.max(1, Math.min(300, Math.floor((expMs - Date.now()) / 1000)));
       await writeCache(true, ttlSec);
@@ -796,12 +831,6 @@ export async function resolveProEntitlement(request, env, ctx = null) {
   }
   // Transient errors (0 / 429 / >=500 / malformed): NEVER cache!
   return { entitled: false, source: 'none', unavailable: true };
-}
-
-export function checkAuth(request, env) {
-  if (String(env?.GATEWAY_AUTH_MODE || 'open').toLowerCase() !== 'enforced') return null;
-  if (hasProEntitlement(request, env)) return null;
-  return jsonResponse({ error: 'Unauthorized. Supply X-API-Key, Authorization: Bearer, or RapidAPI subscription headers.' }, 401);
 }
 
 export async function checkAuthAsync(request, env, ctx = null) {

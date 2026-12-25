@@ -497,8 +497,12 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
       const r = bytesToBigInt(sigNode.subarray(1, 33));
       const s = bytesToBigInt(sigNode.subarray(33, 65));
       if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
-    } else if (sigNode[0] > 0x03 || !sigNode.some((x) => x !== 0)) {
-      return { ok: false, reason: 'invalid_transaction_signature' };
+    } else {
+      const sigType = sigNode[0];
+      const minLen = sigType === 0x01 || sigType === 0x02 ? 129 : sigType === 0x03 ? 66 : 0;
+      if (!minLen || sigNode.length < minLen || !sigNode.subarray(1).some((x) => x !== 0)) {
+        return { ok: false, reason: 'invalid_transaction_signature' };
+      }
     }
     let hasValidCall = false;
     for (const c of calls) {
@@ -767,9 +771,9 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   if (String(reqObj.currency || '').toLowerCase() !== wantCurrency.toLowerCase()) return { ok: false, status: 402, reason: 'currency_mismatch' };
   if (String(reqObj.recipient || '').toLowerCase() !== payToBase.toLowerCase()) return { ok: false, status: 402, reason: 'recipient_mismatch' };
   const reqChainId = reqObj.methodDetails?.chainId ?? reqObj.chainId;
-  if (reqChainId !== undefined && Number(reqChainId) !== wantChainId) return { ok: false, status: 402, reason: 'chain_id_mismatch' };
+  if (reqChainId === undefined || Number(reqChainId) !== wantChainId) return { ok: false, status: 402, reason: 'chain_id_mismatch' };
 
-  if (opaqueObj?.route && opaqueObj.route !== spec.path) {
+  if (!opaqueObj || opaqueObj.route !== spec.path) {
     return { ok: false, status: 402, reason: 'challenge_route_mismatch' };
   }
 

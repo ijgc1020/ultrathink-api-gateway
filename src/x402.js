@@ -738,6 +738,10 @@ async function extractX402InputEntries(request, spec) {
   const raw = await readBoundedText(request, MAX_X402_POST_BYTES);
   if (raw === null) return { status: 413, error: 'Payload Too Large (max 16 KB).' };
   if (!raw.trim()) return { entries: [...sp] };
+  const ct = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') {
+    return { status: 415, error: 'Unsupported Media Type. Send Content-Type: application/json for POST bodies.' };
+  }
   let body;
   try {
     body = JSON.parse(raw);
@@ -756,7 +760,7 @@ async function extractX402InputEntries(request, spec) {
       return { status: 400, error: `Invalid value type for ${k}.` };
     }
     if (typeof v === 'number') {
-      const rule = spec.inputSchema[k];
+      const rule = Object.hasOwn(spec.inputSchema, k) ? spec.inputSchema[k] : null;
       const isIntField = rule?.type === 'integer' || X402_INT_FIELDS.has(k);
       if (!isIntField) return { status: 400, error: `Provide a nonempty string for ${k}.` };
       entries.push([k, Number.isFinite(v) ? String(v) : 'NaN']);

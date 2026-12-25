@@ -28,7 +28,7 @@ import { renderMcpDirectoryHtml } from './directory.js';
 import { cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG, renderPage } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { ensureGapTools, GAP_TOOL_PATHS, GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
-import { BASE_HEADERS, checkAuthAsync, checkNotModified, clampInt, corsPreflightResponse, createConcurrencyGate, fnv1aEtag, getDirectProCheckoutUrl, HTML_SEC_HEADERS, jsonResponse, logGatewayError, parseCsv, parseOptionalNumber, readBoundedText, resolveProEntitlement, safeDecodeUri, SEC_HEADERS, textResponse } from './utils.js';
+import { BASE_HEADERS, checkAuthAsync, checkNotModified, clampInt, corsPreflightResponse, createConcurrencyGate, fnv1aEtag, getDirectProCheckoutUrl, hasProEntitlement, HTML_SEC_HEADERS, jsonResponse, logGatewayError, parseCsv, parseOptionalNumber, readBoundedText, resolveProEntitlement, safeDecodeUri, SEC_HEADERS, textResponse } from './utils.js';
 import { buildA2aAgentCard, buildAgenticLinkHeader, buildSnapshotComparison, compareTwoDomainsUcp, CURATED_MAP, normalizePublicDomain, renderCompareHtml, renderCompareOgSvg, renderEmbedWidgetJs, renderPageMarkdown, pageFormat, wantsMarkdownForAgents } from './viral_agentic.js';
 import { auditAndSanitizeShopifyHtsCsv, buildEuGpsrBlock, buildWooCommerceUcpBundle } from './wave2_gap_tools.js';
 import { buildEuCbamReport, buildEuDppPassport, generateEn16931Invoice, screenEudrDeforestationRisk } from './wave3_gap_tools.js';
@@ -57,7 +57,13 @@ const STUDIO_MAP = new Map([
   ...PSEO_ROUTES.map(([slug, lang, tab]) => [slug, { lang, tab }]),
 ]);
 async function ensureUiAssets(assets) {
-  await Promise.all([ensurePseoCatalog(assets), ensureGapTools(assets), ensureLegalPages(assets)]);
+  await Promise.all([ensurePseoCatalog(assets), ensureGapTools(assets), ensureLegalPages(assets), ensureActors(assets)]);
+}
+const SELF_SITE_HOST_RE = /^(?:www\.)?eurocompliancestudio\.com$/i;
+const SELF_UI_TOOLS = new Set(['seo_geo_audit', 'ucp_commerce_audit', 'ucp_compare', 'eu_site_compliance', 'generate_bfsg_statement', 'company_compliance_dd', 'safe_web_extract']);
+function targetsOwnSite(value) {
+  if (!value) return false;
+  return /eurocompliancestudio\.com/i.test(typeof value === 'string' ? value : JSON.stringify(value));
 }
 const SITE_PAGES = new Set(['/actors', '/integrations', '/privacy', '/terms', '/contact', '/impressum', '/accessibility', '/barrierefreiheit', '/ucp-leaderboard', '/benchmarks', '/sitemap.xml', '/feed.xml', '/compare']);
 const SITE_ORIGIN = 'https://eurocompliancestudio.com';
@@ -444,7 +450,18 @@ function logMcpToolCall(tool, vertical, status, freeSandbox, request) {
 
 async function handleMcp(request, env, origin, ctx, pathVertical = '') {
   const url = new URL(request.url);
-  const scope = resolveMcpScope(url, request, pathVertical);
+  let cachedScope = null;
+  const scope = {
+    label: pathVertical || (url.searchParams.get('toolset') || request.headers.get('x-mcp-toolsets') || 'all').slice(0, 48),
+    async getToolsJson() {
+      if (!cachedScope) {
+        await ensureMcpMeta(env?.ASSETS);
+        cachedScope = resolveMcpScope(url, request, pathVertical);
+        scope.label = cachedScope.label;
+      }
+      return cachedScope.toolsJson;
+    },
+  };
   const hdrVer = request.headers.get('mcp-protocol-version') || '';
   const mcpProtoVer = SUPPORTED_MCP_VERSIONS.has(hdrVer) ? hdrVer : '2025-11-25';
   const verHdr = { 'mcp-protocol-version': mcpProtoVer };
@@ -512,12 +529,14 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     if (params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))) {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Invalid prompts/list parameters.' } }, 200, { ...verHdr, 'cache-control': 'no-store' });
     }
+    await ensureMcpMeta(env?.ASSETS);
     return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { prompts: getMcpMeta().prompts } }, 200, verHdr);
   }
   if (method === 'prompts/get') {
     if (!params || typeof params !== 'object' || Array.isArray(params) || typeof params.name !== 'string') {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Supply prompt name in params.' } }, 200, { ...verHdr, 'cache-control': 'no-store' });
     }
+    await ensureMcpMeta(env?.ASSETS);
     const metaPrompt = getMcpMeta().prompts.find((p) => p.name === params.name);
     const renderPrompt = MCP_PROMPT_RENDERERS.get(params.name);
     if (!metaPrompt || !renderPrompt) {
@@ -551,12 +570,15 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     if (!(typeof id==='string' || Number.isSafeInteger(id))) {
       return jsonResponse({jsonrpc:'2.0',id:null,error:{code:-32600,message:'Invalid request ID.'}},200,{...verHdr,'cache-control':'no-store'});
     }
-    if (method === 'resources/read') await ensureActors(env?.ASSETS);
+    if (method === 'resources/read' || method === 'resources/list') await ensureActors(env?.ASSETS);
     const res = actorResourceRequest(method,params,rpcId);
     res.headers.set('mcp-protocol-version', mcpProtoVer);
     return res;
   }
-  if (method === 'tools/list') return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${scope.toolsJson}}}`, 200, verHdr);
+  if (method === 'tools/list') {
+    const toolsJson = await scope.getToolsJson();
+    return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${toolsJson}}}`, 200, verHdr);
+  }
   if (method === 'tools/call') {
     const handler = MCP_TOOL_HANDLERS.get(params?.name);
     if (!handler) {
@@ -635,6 +657,7 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     }
     try {
       const t0 = Date.now();
+      if (SELF_UI_TOOLS.has(params.name) && targetsOwnSite(args)) await ensureUiAssets(env?.ASSETS);
       const options = requestOptions(request,env,ctx);
       const reqSp = new URL(request.url).searchParams;
       if ([...reqSp.keys()].some((k) => k !== 'toolset' && k !== 'tools')) {
@@ -760,7 +783,16 @@ function renderHealth(origin) {
 // homepage. The response identifies local rendering and omits network timing.
 function renderOwnHomepage(value) {
   const origin = 'https://eurocompliancestudio.com';
-  if (![origin, origin + '/', 'eurocompliancestudio.com'].includes(value)) return null;
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  let parsed;
+  try { parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); }
+  catch { return null; }
+  if (parsed.protocol !== 'https:' || !SELF_SITE_HOST_RE.test(parsed.hostname) ||
+      parsed.port || parsed.username || parsed.password ||
+      parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    return null;
+  }
   const document = text => ({ ok: true, status: 200, text });
   return {
     legal: {
@@ -922,10 +954,13 @@ export default {
       }
       const x402Spec = X402_ROUTE_MAP.get(path);
       if (x402Spec) {
-        if (path === '/v1/x402/company-compliance-dd' || path === '/v1/x402/web-extract') await ensureUiAssets(env?.ASSETS);
         const route = DECISIONS.get(path);
-        // Insider trades shares SEC parsing with equity, with a 10-filing limit.
-        const execute = route ? async args => (await route.handler(args, { anonymous: true, ctx, goplusToken: String(env?.GOPLUS_ACCESS_TOKEN || '').trim() }))[0] :
+        const execute = route ? async args => {
+          if ((path === '/v1/x402/company-compliance-dd' || path === '/v1/x402/web-extract') && targetsOwnSite(args)) {
+            await ensureUiAssets(env?.ASSETS);
+          }
+          return (await route.handler(args, { anonymous: true, ctx, goplusToken: String(env?.GOPLUS_ACCESS_TOKEN || '').trim() }))[0];
+        } :
           args => engineEquityDd({ticker:args.ticker,limit:args.limit,transactionType:args.transaction_type,
             formType:args.form_type,engineName:'x402-insider-trades'});
         return await handleX402Request(request,env,url.origin,x402Spec,execute,{cacheTtlSec:route ? PAID_TTL[route.demoKind] : 180,ctx});
@@ -942,13 +977,16 @@ export default {
         };
         const demoAuthErr = await checkAuthAsync(request, env, ctx);
         if (demoAuthErr) return finalizeDemo(demoAuthErr);
-        if (path === '/v1/demo/company-compliance-dd' || path === '/v1/demo/web-extract') await ensureUiAssets(env?.ASSETS);
         const paidSpec = X402_ROUTE_MAP.get(dCfg.path);
         const {args,error} = decisionInput(paidSpec,url.searchParams,'demo');
         if (error) return finalizeDemo(jsonResponse({error,charged:false,settled:false},400,{'cache-control':'no-store'}));
-        const ent = await resolveProEntitlement(request, env, ctx);
+        const freeAllowed = isFreeDemoAllowed(dCfg.demoKind, args);
+        const hasExplicitPolar = Boolean(request.headers.get('x-polar-license-key')?.trim());
+        const ent = (freeAllowed && !hasExplicitPolar && !hasProEntitlement(request, env))
+          ? { entitled: false, source: 'none' }
+          : await resolveProEntitlement(request, env, ctx);
         const isPro = ent.entitled;
-        if (!isPro && !isFreeDemoAllowed(dCfg.demoKind,args)) {
+        if (!isPro && !freeAllowed) {
           if (ent.unavailable) {
             return finalizeDemo(jsonResponse({ error: 'License key verification temporarily unavailable. Retry shortly.', code: 'VERIFICATION_UNAVAILABLE' }, 503, { 'cache-control': 'no-store' }));
           }
@@ -968,6 +1006,9 @@ export default {
           }));
         }
         try {
+          if ((path === '/v1/demo/company-compliance-dd' || path === '/v1/demo/web-extract') && targetsOwnSite(args)) {
+            await ensureUiAssets(env?.ASSETS);
+          }
           const share = !isPro && requestOptions(request,env,ctx).anonymous;
           const cached = await publicToolSample(dCfg.toolName,dCfg.handler,args,dCfg.demoKind,ctx,share,env);
           const stamped = await stampReceipt({
@@ -1007,7 +1048,6 @@ export default {
           const ver = SUPPORTED_MCP_VERSIONS.has(hdrVer) ? hdrVer : '2025-11-25';
           if (request.method === 'DELETE') return new Response(null, { status: 204, headers: { ...BASE_HEADERS, 'mcp-protocol-version': ver, 'cache-control': 'no-store' } });
           if (request.method === 'POST') {
-            await Promise.all([ensureUiAssets(env?.ASSETS), ensureMcpMeta(env?.ASSETS)]);
             return await handleMcp(request, env, url.origin, ctx, mcpVertical);
           }
           return methodNotAllowed('POST, DELETE');
@@ -1257,7 +1297,10 @@ export default {
       if (path === '/ai.txt') return cachedStatic(request, `aitxt:${origin}`, () => buildAiTxt(origin), 'text/plain', CC_HTML, { link: linkHdr });
       if (path === `/${INDEXNOW_KEY}.txt`) return cachedStatic(request, 'idxnow', () => INDEXNOW_KEY, 'text/plain', CC_ASSET);
       if (path === '/.well-known/x402' || path === '/.well-known/x402.json' || path === '/.well-known/x402-bazaar.json') return cachedStatic(request, catalogKey(url.origin, env, 'x402cat'), () => JSON.stringify(buildX402Catalog(url.origin, env)), 'application/json', CC_HTML, { link: linkHdr });
-      if (path === '/skill.md' || path === '/SKILL.md') return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
+      if (path === '/skill.md' || path === '/SKILL.md') {
+        await ensureActors(env?.ASSETS);
+        return cachedStatic(request, `skillmd:${url.origin}:${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`, () => renderAgentSkillMd(url.origin, env), 'text/markdown', CC_HTML, { link: linkHdr });
+      }
       if (path === '/benchmarks') {
         const payKey = `${env?.X402_PAY_TO_BASE || ''}:${env?.X402_PAY_TO_SOLANA || ''}`;
         if (format === 'json') {
@@ -1279,7 +1322,7 @@ export default {
       if (path === '/.well-known/ucp') return cachedStatic(request, `wkucp:${origin}`, () => JSON.stringify(buildSelfUcpManifest(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agent-card.json' || path === '/.well-known/agent.json') return cachedStatic(request, `wka2a:${origin}`, () => JSON.stringify(buildA2aAgentCard(origin, MCP_TOOL_HANDLERS.size)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/mcp' || path === '/.well-known/mcp.json' || path === '/.well-known/mcp/server-card.json') {
-        await ensureMcpMeta(env?.ASSETS);
+        await Promise.all([ensureMcpMeta(env?.ASSETS), ensureActors(env?.ASSETS)]);
         return cachedStatic(request, `wkmcp:${origin}`, () => JSON.stringify(buildMcpDiscoveryJson(origin, getMcpMeta().discoveryTools)), 'application/json', CC_HTML, { link: linkHdr });
       }
       if (path === '/mcp/server-card') return cachedStatic(request, `mcpcard:${origin}`, () => JSON.stringify(buildStrictMcpServerCard(origin, MCP_TOOL_HANDLERS.size)), 'application/mcp-server-card+json', CC_HTML, { link: linkHdr });
@@ -1325,7 +1368,7 @@ export default {
           'text/plain',400,{'cache-control':'no-store'});
         const label = path === '/badge/ucp' ? 'UCP score' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU checks';
         const color = sc >= 85 ? '#047857' : sc >= 60 ? '#1d4ed8' : '#b45309';
-        return cachedStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Self-reported`, color), 'image/svg+xml', CC_ASSET);
+        return cachedOgStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Self-reported`, color), 'image/svg+xml', CC_ASSET);
       }
 
       // Dynamic prefix routes: /compare, /og/, /audit/
@@ -1392,7 +1435,8 @@ export default {
           const cardSub = slug === 'ucp-leaderboard'
             ? `${snapshot.slice(0,10)} · ${UCP_BENCHMARK_META.complete_count} of ${UCP_BENCHMARK_META.brands_audited} complete · ${UCP_BENCHMARK_META.ucp_adopted_pct}% UCP · ${UCP_BENCHMARK_META.llms_txt_pct}% /llms.txt · ${UCP_BENCHMARK_META.a2a_agent_card_pct}% A2A`
             : pCfg?.desc || gCfg?.ogSub || gCfg?.desc || 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools';
-          return cachedStatic(request, `og:${snapshot}:${slug}`, () => renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', CC_ASSET);
+          const ogKey = slug === 'ucp-leaderboard' ? `og:${snapshot}:${slug}` : `og:${slug}`;
+          return cachedStatic(request, ogKey, () => renderOgCardSvg(cardTitle, cardSub), 'image/svg+xml', CC_ASSET);
         }
         if (auditDom) {
           return cachedOgStatic(request, `og:audit:${auditDom}`, () => renderOgCardSvg(`${auditDom} — Live UCP & Compliance Audit`, 'Free Zero-Storage EU Compliance, Google UCP Validator & 41 Remote MCP Tools'), 'image/svg+xml', CC_ASSET);

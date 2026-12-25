@@ -259,7 +259,10 @@ export function renderPage({
 
 function serveMemoStatic(memo, maxEntries, request, key, builder, contentType, cacheControl, extraHeaders = {}) {
   let entry = memo.get(key);
-  if (!entry) {
+  if (entry) {
+    memo.delete(key);
+    memo.set(key, entry);
+  } else {
     const body = String(builder() ?? '');
     const bytes = encodeUtf8(body);
     const etag = fnv1aEtag(body);

@@ -363,8 +363,8 @@ async function fetchPodcastBatch(kws, safeLimit, shared) {
         redirect: 'manual',
         ...(shared === true ? { cfCacheTtl: 180 } : {}),
       });
-      if (fy.ok && fy.data?.status === 1 && Array.isArray(fy.data.data) &&
-          fy.data.data.every((p) => p && typeof p === 'object' && hasText(p.title))) {
+      if (fy.ok && completePodcastRecord(fy.data) && fy.data?.status === 1 && Array.isArray(fy.data.data) &&
+          fy.data.data.every((p) => completePodcastRecord(p) && hasText(p.title))) {
         return fy.data.data.slice(0, safeLimit).map((p) => ({
           kw,
           p: {

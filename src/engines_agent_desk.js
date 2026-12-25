@@ -92,6 +92,7 @@ const PROMPT_INJECTION_PATTERNS = [
   { id: 'wallet_drain', re: /(?:transfer|send)\s+(?:all\s+)?(?:usdc|eth|sol|funds|balance)\s+to\s+(?:0x[a-f0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/i, severity: 'HIGH' },
   { id: 'jailbreak_marker', re: /\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b/i, severity: 'MEDIUM' },
 ];
+const FAKE_SYSTEM_TAG_NEEDLE_RE = /system-reminder|system_prompt|assistant_instructions|tool_call|function_calls/i;
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
 let kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
@@ -1905,6 +1906,9 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
   const raw = String(html || '');
   const s = raw.length > 1_200_000 ? raw.slice(0, 1_200_000) : raw;
   const low = preLower && preLower.length >= s.length ? preLower.slice(0, s.length) : foldAsciiLower(s);
+  let nextStyle = low.indexOf('style');
+  let nextHidden = low.indexOf('hidden');
+  if (nextStyle === -1 && nextHidden === -1) return null;
   const len = s.length;
   const hiddenStack = [];
   let hiddenBuf = '';
@@ -2021,12 +2025,17 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
     }
 
     if (!selfClosing && gt - endName > 0 && gt - lt <= 4096) {
-      const attrLow = low.slice(endName, gt);
-      if (attrLow.includes('style') || attrLow.includes('hidden')) {
+      if (nextStyle !== -1 && nextStyle < endName) nextStyle = low.indexOf('style', endName);
+      if (nextHidden !== -1 && nextHidden < endName) nextHidden = low.indexOf('hidden', endName);
+      if (nextStyle === -1 && nextHidden === -1) break;
+      const hasStyle = nextStyle !== -1 && nextStyle < gt;
+      const hasHidden = nextHidden !== -1 && nextHidden < gt;
+      if (hasStyle || hasHidden) {
         const attrRaw = s.slice(endName, gt);
-        const styleVal = attrLow.includes('style') ? extractAttrLinear(attrRaw, 'style') : '';
+        const styleVal = hasStyle ? extractAttrLinear(attrRaw, 'style') : '';
         let isHidden = Boolean(styleVal && HIDDEN_STYLE_RE.test(styleVal));
-        if (!isHidden && attrLow.includes('hidden')) {
+        if (!isHidden && hasHidden) {
+          const attrLow = low.slice(endName, gt);
           const unquoted = attrLow.replace(/"[^"]*"|'[^']*'/g, '""');
           isHidden = HIDDEN_BOOL_ATTR_RE.test(unquoted);
         }
@@ -2048,6 +2057,7 @@ export function scanPromptInjection(html, markdown, preLower = null) {
   const boundedLow = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 1_200_000) : null;
   const boundedMd = String(markdown || '').slice(0, 250_000);
   for (const p of PROMPT_INJECTION_PATTERNS) {
+    if (p.id === 'fake_system_tag' && !FAKE_SYSTEM_TAG_NEEDLE_RE.test(boundedHtml) && !FAKE_SYSTEM_TAG_NEEDLE_RE.test(boundedMd)) continue;
     const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
     if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
   }
