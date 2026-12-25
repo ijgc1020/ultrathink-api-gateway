@@ -889,8 +889,8 @@ function renderOwnHomepage(value) {
   return {
     legal: {
       privacy: document(renderPrivacyHtml(origin)),
-      imprint: { ok: false, status: 404 },
-      accessibility: { ok: false, status: 404 },
+      imprint: document(renderImpressumHtml(origin)),
+      accessibility: document(renderAccessibilityHtml(origin)),
     },
     page: { ...document(renderStudioHtml('en', origin, 1, '/')), url: origin + '/' },
     files: [ROBOTS_TXT(origin), renderLlmsTxt(origin), buildSitemapXml(origin, SITEMAP_EXTRA)].map(document),
@@ -934,13 +934,19 @@ const KNOWN_PUBLIC_EXACT_ROUTES = new Set([
   '/badge/ucp', '/badge/geo', '/badge/compliance', '/compare',
 ]);
 function isKnownPublicRoute(path) {
-  return KNOWN_PUBLIC_EXACT_ROUTES.has(path)
-    || GAP_TOOLS.has(path)
-    || STUDIO_MAP.has(path)
-    || publicSchemas.has(path)
-    || (path.startsWith('/compare/') && path.length > 9)
-    || (path.startsWith('/og/') && path.endsWith('.svg'))
-    || (path.startsWith('/audit/') && path.length > 7);
+  if (KNOWN_PUBLIC_EXACT_ROUTES.has(path) || GAP_TOOLS.has(path) || STUDIO_MAP.has(path) || publicSchemas.has(path)) return true;
+  if (path.startsWith('/compare/') && path.length > 9) {
+    const dec = safeDecodeUri(path.slice(9));
+    return dec !== null && CURATED_MAP.has(dec.toLowerCase());
+  }
+  if (path.startsWith('/audit/') && path.length > 7) {
+    const dec = safeDecodeUri(path.slice(7));
+    return dec !== null && Boolean(normalizePublicDomain(dec));
+  }
+  if (path.startsWith('/og/') && path.endsWith('.svg')) {
+    return safeDecodeUri(path.slice(4, -4)) !== null;
+  }
+  return false;
 }
 
 function renderApiOriginHtml(apiOrigin) {

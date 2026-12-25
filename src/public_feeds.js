@@ -16,9 +16,16 @@ async function publicRead(key, options, load, eligible = null, acceptRegional = 
     ttl,
     async()=>{
       const rows = await load();
-      const partial = !rows.length || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
+      const partial = !rows.length || !!rows.stale || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
         rows.some(r=>r.partial || r.error || r.blocked_ssrf);
-      return {rows,partial,sourceIssues:rows.sourceIssues,fetched:new Date().toISOString()};
+      const stamp = rows.fetchedAt || new Date().toISOString();
+      return {
+        rows,
+        partial,
+        sourceIssues: rows.sourceIssues,
+        fetched: stamp,
+        ...(rows.stale ? { stale: true, fetched_at: stamp } : {}),
+      };
     },
     options.ctx,
     acceptRegional,
@@ -26,8 +33,8 @@ async function publicRead(key, options, load, eligible = null, acceptRegional = 
   );
   const rows = data.rows;
   if (data.sourceIssues) rows.sourceIssues = data.sourceIssues;
-  if (stale || cacheStatus === 'STALE-IF-ERROR') {
-    const stamp = fetchedAt || data.fetched_at || data.fetched || new Date().toISOString();
+  if (stale || cacheStatus === 'STALE-IF-ERROR' || rows.stale || data.stale) {
+    const stamp = fetchedAt || data.fetched_at || rows.fetchedAt || data.fetched || new Date().toISOString();
     rows.stale = true;
     rows.fetchedAt = stamp;
     rows.feed = { cache_status: 'STALE-IF-ERROR', fetched_at: stamp, max_age_seconds: 30, stale: true };

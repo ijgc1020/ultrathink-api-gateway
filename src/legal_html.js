@@ -117,6 +117,6 @@ export function renderAccessibilityHtml(origin) {
 <p>Automated checks cannot substitute for manual assistive-technology testing on every browser/screen-reader combination. Third-party external registry documents linked from results are maintained by their respective public authorities.</p>
 <h2>3. Accessibility Feedback</h2>
 <p>If you encounter an accessibility barrier on EuroCompliance Studio, please report it via <a href="/contact">our contact page</a> or <a href="mailto:security@eurocompliancestudio.com">security@eurocompliancestudio.com</a> with the page URL and a short description of the issue.</p>
-<p><a href="/bfsg-accessibility-statement-generator">Try the free EU BFSG Accessibility Statement Generator</a> · <a href="/impressum">Impressum</a> · <a href="/privacy">Privacy Policy</a></p></article>`,
+<p><a href="/bfsg-statement-generator">Try the free EU BFSG Accessibility Statement Generator</a> · <a href="/impressum">Impressum</a> · <a href="/privacy">Privacy Policy</a></p></article>`,
   });
 }

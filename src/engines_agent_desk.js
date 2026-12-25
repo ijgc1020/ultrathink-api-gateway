@@ -1404,7 +1404,6 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
   const gpHeaders = goplusToken ? { authorization: `Bearer ${goplusToken}` } : undefined;
   const fetchGoPlus = () => fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, {
     headers: gpHeaders, requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual',
-    ...(shared && !goplusToken ? { cfCacheTtl: 180 } : {}),
   });
   const fetchDex = () => fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 });
   const fetchRug = () => isSol
@@ -2071,8 +2070,9 @@ function extractAttrLinear(tagStr, attrName) {
     if (m) return (m[1] ?? m[2] ?? '').trim();
   }
   const needle = foldAsciiLower(attrName);
-  const low = foldAsciiLower(tagStr);
   const nLen = needle.length;
+  if (!nLen) return '';
+  const low = foldAsciiLower(tagStr);
   const len = low.length;
   let pos = 0;
   while ((pos = low.indexOf(needle, pos)) !== -1) {

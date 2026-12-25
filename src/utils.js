@@ -489,14 +489,14 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
     if ((skipBodyOnStatuses && skipBodyOnStatuses.has(resp.status)) ||
         (requireFull200 && (resp.status !== 200 || resp.headers.has('content-range') || resp.headers.get('cf-mitigated')==='challenge')) ||
         (redirect === 'manual' && resp.status >= 300 && resp.status < 400)) {
-      resp.body?.cancel?.().catch(() => {});
+      resp.body?.cancel?.().catch?.(() => {});
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
     const prefix = {};
     const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200, decode)
       : resp.body ? await readStream(resp.body, maxBytes, false, null, prefix) : await resp.text();
     if (text === null) {
-      resp.body?.cancel?.().catch(() => {});
+      resp.body?.cancel?.().catch?.(() => {});
       return { ok:false, status:resp.status, text:'', headers:resp.headers, error:requireFull200 ? 'Incomplete or oversized response' : 'Response exceeded byte limit' };
     }
     return { ok: resp.ok, status: resp.status, url: resp.url || url, text, headers: resp.headers, ...prefix };
@@ -513,8 +513,9 @@ const NETWORK_ONLY_STATUSES = new Set([0]);
 export async function fetchText(url, options = {}) {
   const method = String(options.method || 'GET').toUpperCase();
   const idempotent = method === 'GET' || method === 'HEAD';
-  const explicitRetries = options.retries !== undefined;
-  const maxRetries = idempotent ? Math.max(0, Math.min(3, Math.trunc(options.retries ?? 1))) : 0;
+  const rawRetries = Number(options.retries);
+  const explicitRetries = options.retries !== undefined && Number.isFinite(rawRetries);
+  const maxRetries = idempotent ? Math.max(0, Math.min(3, Math.trunc(explicitRetries ? rawRetries : 1))) : 0;
   const retryStatuses = options.retryStatuses
     ? new Set(options.retryStatuses)
     : (explicitRetries || options.retryTransient ? TRANSIENT_HTTP_STATUSES : NETWORK_ONLY_STATUSES);
@@ -547,7 +548,8 @@ export async function safeFetchText(rawUrl, options = {}) {
   catch (err) { return { ok: false, status: 400, url: String(rawUrl || ''), text: '', error: err.message, blocked_ssrf: true }; }
   const method = String(options.method || 'GET').toUpperCase();
   const idempotent = method === 'GET' || method === 'HEAD';
-  const maxRetries = idempotent ? Math.max(0, Math.min(2, Math.trunc(options.retries ?? 0))) : 0;
+  const rawRetries = Number(options.retries);
+  const maxRetries = idempotent ? Math.max(0, Math.min(2, Math.trunc(Number.isFinite(rawRetries) ? rawRetries : 0))) : 0;
   const retryStatuses = options.retryStatuses ? new Set(options.retryStatuses) : TRANSIENT_HTTP_STATUSES;
   const deadline = Date.now() + Math.max(250, options.timeoutMs || DEFAULT_FETCH_TIMEOUT_MS);
   let lastRes = null;

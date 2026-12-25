@@ -270,7 +270,7 @@ test('v4.10.1 P0: Token verdict skips unfunded dust pools, demo absorbs GoPlus 4
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const u = String(url);
     if (u.includes('api.gopluslabs.io')) {
-      if (init?.cf?.cacheTtlByStatus?.['200'] === 180) sawGpCfCache = true;
+      if (init?.cf?.cacheTtlByStatus) sawGpCfCache = true;
       if (gpRateLimited) return Response.json({ code: 4029, message: 'Too many requests' });
       return Response.json({ code: 1, result: { [sol]: { mintable: { status: '0' }, closable: { status: 0 }, freezable: { status: '0' }, transfer_fee: {} } } });
     }
@@ -279,13 +279,13 @@ test('v4.10.1 P0: Token verdict skips unfunded dust pools, demo absorbs GoPlus 4
     return new Response('not found', { status: 404 });
   });
 
-  // 1) Free demo succeeds with dust pool skipped + GoPlus cfCacheTtl=180
+  // 1) Free demo succeeds with dust pool skipped AND GoPlus never sets cf.cacheTtlByStatus (prevents HTTP 200 code:4029 PoP poisoning)
   const d1 = await callApi(`/v1/demo/token-verdict?chain=solana&address=${sol}`);
   assert.equal(d1.status, 200);
   const j1 = await d1.json();
   assert.equal(j1.partial, false);
   assert.equal(j1.liquidity.total_liquidity_usd, 5_000_000);
-  assert.equal(sawGpCfCache, true, 'Shared unauthenticated GoPlus fetch must set cfCacheTtl=180');
+  assert.equal(sawGpCfCache, false, 'fetchGoPlus must NEVER set init.cf.cacheTtlByStatus (HTTP 200 code:4029 poisons PoP cache)');
 
   // 2) After 5 min, GoPlus hits 4029 -> free demo stays complete via gp-v1 staleIfErrorSec!
   clock += 300_000;
@@ -324,12 +324,14 @@ test('v4.10.1 P0: SEC Form 4 scanPurchases survives 1 failing filing in a 2-fili
 });
 
 test('v4.10.1 P1: 405 noise crushed (unknown POST -> 404, known POST -> 405+Allow+no-store) & HEAD works across /v1/*', async (t) => {
-  for (const p of ['/xmlrpc.php', '/wp-login.php', '/nonexistent-audit-probe', '/v1/nonexistent', '/v1/demo/nonexistent']) {
+  for (const p of ['/xmlrpc.php', '/wp-login.php', '/nonexistent-audit-probe', '/v1/nonexistent', '/v1/demo/nonexistent', '/compare/nonexistent-slug', '/audit/not_a_domain']) {
     const r = await callApi(p, { method: 'POST' });
     assert.equal(r.status, 404, `POST ${p} must return 404, not 405`);
   }
   for (const [p, m, wantAllow] of [
     ['/health', 'POST', 'GET, HEAD'],
+    ['/compare/allbirds-vs-amazon', 'POST', 'GET, HEAD'],
+    ['/audit/example.com', 'POST', 'GET, HEAD'],
     ['/v1/google-news', 'POST', 'GET, HEAD'],
     ['/v1/x402/catalog', 'POST', 'GET, HEAD'],
     ['/v1/auth-check', 'POST', 'GET, HEAD'],
@@ -412,4 +414,126 @@ test('v4.10.1 P1: Full HTML CSP/COOP/XFO/Permissions-Policy, www/http HSTS, RFC 
   assert.equal(pub.feed?.cache_status, 'MISS');
   assert.equal(priv.feed, undefined, 'Payment-Authorization must bypass anonymous shared cache');
   assert.equal(calls, 2);
+});
+
+test('v4.10.1 Red-Team P1 regressions: trust-page internal links all 200, /v1/global-recalls stale propagation, podcast L2 double-cache stale integrity & retries:NaN safety', async (t) => {
+  // P1-2: Every internal href="/..." link on /accessibility, /contact, and /impressum must resolve HTTP 200 (zero 404s!)
+  for (const pagePath of ['/accessibility', '/contact', '/impressum']) {
+    const res = await callSite(pagePath, { headers: { accept: 'text/html' } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const hrefs = [...html.matchAll(/href="(\/[^"#?]*)/g)].map((m) => m[1]);
+    assert.ok(hrefs.length >= 4, `${pagePath} expected internal links`);
+    for (const target of new Set(hrefs)) {
+      if (target === '/compare') continue; // /compare fetches external stores unless mocked
+      const linkRes = await callSite(target, { method: 'HEAD', headers: { accept: 'text/html' } });
+      assert.equal(linkRes.status, 200, `Broken internal link on ${pagePath}: ${target} returned ${linkRes.status}`);
+    }
+  }
+
+  // P1-3: /v1/global-recalls propagates stale=true, fetched_at, Warning 110, X-Ultrathink-Cache: STALE-IF-ERROR and never caches stale in outer cachedDynamic
+  clearL1EdgeCache();
+  let clock = Date.UTC(2026, 11, 24, 18, 0, 0);
+  t.mock.method(Date, 'now', () => clock);
+  let usUp = true;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('saferproducts.gov')) {
+      return usUp
+        ? Response.json([{ RecallID: 991, Title: 'Recall Item', RecallDate: '2026-12-20', URL: 'https://www.cpsc.gov/Recalls/991' }])
+        : new Response('cpsc down', { status: 503 });
+    }
+    return new Response('not found', { status: 404 });
+  });
+  const recFresh = await callApi('/v1/global-recalls?source=US&limit=5');
+  assert.equal(recFresh.status, 200);
+  assert.equal((await recFresh.json()).data[0].reference, '991');
+
+  clock += 700_000; // past 600s TTL, inside 86400s stale-if-error
+  usUp = false;
+  const recStale = await callApi('/v1/global-recalls?source=US&limit=5');
+  assert.equal(recStale.status, 200);
+  assert.equal(recStale.headers.get('warning'), '110 - "Response is Stale"');
+  assert.equal(recStale.headers.get('x-ultrathink-cache'), 'STALE-IF-ERROR');
+  assert.equal(recStale.headers.get('cache-control'), 'public, max-age=30');
+  const recStaleJson = await recStale.json();
+  assert.equal(recStaleJson.stale, true);
+  assert.ok(recStaleJson.fetched_at);
+  assert.equal(recStaleJson.data[0].reference, '991');
+
+  // P1-4: JSON-serializing L2 caches.default mock proves publicRead + enginePodcasts never promote stale inner itunes-v1 into fresh outer feed-v1
+  clearL1EdgeCache();
+  const l2Store = new Map();
+  const prevCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  Object.defineProperty(globalThis, 'caches', {
+    configurable: true,
+    value: {
+      default: {
+        async match(req) {
+          const hit = l2Store.get(typeof req === 'string' ? req : req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        async put(req, res) {
+          l2Store.set(typeof req === 'string' ? req : req.url, res.clone());
+        },
+      },
+    },
+  });
+  t.after(() => {
+    if (prevCaches) Object.defineProperty(globalThis, 'caches', prevCaches);
+    else delete globalThis.caches;
+    clearL1EdgeCache();
+  });
+
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  let itunesDown = false;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('itunes.apple.com')) {
+      if (itunesDown) return new Response('rate limit', { status: 429, headers: { 'retry-after': '60' } });
+      return Response.json({
+        resultCount: 2,
+        results: [
+          { collectionName: 'Good Pod L2', artistName: 'Alice', feedUrl: 'https://goodl2.example/rss' },
+          { collectionName: 'Slow Pod L2', artistName: 'Bob', feedUrl: 'https://slowl2.example/rss' },
+        ],
+      });
+    }
+    if (u.includes('goodl2.example')) {
+      return new Response('<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Good Pod L2</title><itunes:email>alice@goodl2.example</itunes:email></channel></rss>');
+    }
+    return new Response('down', { status: 503 });
+  });
+  const p1 = await worker.fetch(new Request(`${API}/v1/podcast-leads?q=SaaS&limit=2`), OPEN_ENV, ctx);
+  await Promise.all(waits.splice(0));
+  assert.equal(p1.status, 200);
+  const seededKeys = new Set(l2Store.keys());
+  assert.equal(seededKeys.size, 1, 'Only inner itunes-v1 should be stored in L2 when 1 RSS host failed');
+
+  // Clear L1, advance past 300s TTL, iTunes 429 -> must read stale inner itunes-v1 from JSON-serialized L2, emit Warning 110 + stale=true, and NEVER write outer feed-v1 as fresh!
+  clearL1EdgeCache();
+  clock += 600_000;
+  itunesDown = true;
+  const p2 = await worker.fetch(new Request(`${API}/v1/podcast-leads?q=SaaS&limit=2`), OPEN_ENV, ctx);
+  await Promise.all(waits.splice(0));
+  assert.equal(p2.status, 200);
+  assert.equal(p2.headers.get('warning'), '110 - "Response is Stale"');
+  assert.equal(p2.headers.get('x-ultrathink-cache'), 'STALE-IF-ERROR');
+  const p2Json = await p2.json();
+  assert.equal(p2Json.stale, true);
+  assert.ok(p2Json.fetched_at);
+  assert.equal(l2Store.size, 1, 'Outer feed-v1 must NEVER cache a stale inner snapshot as fresh');
+
+  // P2-6: retries: NaN must never produce 0 fetch attempts
+  let nanCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    nanCalls++;
+    return new Response('ok-nan', { status: 200 });
+  });
+  const rNan1 = await fetchText('https://example.org/nan1', { retries: Number.NaN, timeoutMs: 2000 });
+  const rNan2 = await safeFetchText('https://example.org/nan2', { retries: Number.NaN, timeoutMs: 2000 });
+  assert.equal(rNan1.ok, true);
+  assert.equal(rNan2.ok, true);
+  assert.equal(nanCalls, 2);
 });

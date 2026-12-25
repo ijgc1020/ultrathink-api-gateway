@@ -595,16 +595,23 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   if (barcode && !/^(?:\d{8}|\d{12,14})$/.test(barcode)) return empty('Use an 8, 12, 13 or 14 digit GTIN.');
   if (barcode && !['ALL','FR','RAPPELCONSO'].includes(src)) return empty('Barcode search is available for RappelConso (FR) only.');
   const tasks = [], feeds = [];
+  let anyStale = false;
+  let earliestStaleAt = '';
   const loadFeed = async (cacheKeyParts, loadFn) => {
     if (!shared) return loadFn();
     const res = await runEdgeCached(
       JSON.stringify(['recall-v1', ...cacheKeyParts]),
       600,
-      async () => ({ rows: await loadFn() }),
+      async () => ({ rows: await loadFn(), fetched: new Date().toISOString() }),
       ctx,
       null,
       { staleIfErrorSec: 86400 },
     );
+    if (res.stale || res.cacheStatus === 'STALE-IF-ERROR') {
+      anyStale = true;
+      const stamp = res.fetchedAt || res.data?.fetched_at || res.data?.fetched || new Date().toISOString();
+      if (!earliestStaleAt || Date.parse(stamp) < Date.parse(earliestStaleAt)) earliestStaleAt = stamp;
+    }
     return res.data.rows;
   };
 
@@ -697,5 +704,10 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   const data = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
     .sort((a,b) => (Date.parse(b.published_date) || 0) - (Date.parse(a.published_date) || 0))
     .slice(0, safeLimit);
-  return Object.assign(data, { coverage: { checked, unavailable } });
+  const out = Object.assign(data, { coverage: { checked, unavailable } });
+  if (anyStale) {
+    out.stale = true;
+    out.fetchedAt = earliestStaleAt || new Date().toISOString();
+  }
+  return out;
 }
