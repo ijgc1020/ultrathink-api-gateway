@@ -9,8 +9,7 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement, sha256Hex } from './utils.js';
-export { sha256Hex };
+import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement } from './utils.js';
 import { completeRecord } from './engines_global.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
@@ -390,6 +389,11 @@ export function fromBase64Utf8(b64) {
   }
 }
 
+export async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encodeUtf8(String(text)));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export async function stampReceipt(payload) {
   const timestamp_utc = new Date().toISOString();
   const base = { ...payload, schema_version: '1.0.0', fields_guaranteed: true, timestamp_utc };
@@ -488,13 +492,12 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
 // One rendered unsigned challenge per route and isolate. Never retain a
 // request, selector, signature, facilitator rejection, or response stream.
 const publicChallenges = new WeakMap();
-export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}, extraHeaders = null) {
-  const isDefaultMsg = arguments.length <= 3 || (errorMessage === 'Payment Required' && !Object.keys(extra).length);
-  const standard = isDefaultMsg && X402_ROUTE_MAP.get(spec.path) === spec;
+export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}) {
+  const standard = arguments.length===3 && X402_ROUTE_MAP.get(spec.path)===spec;
   const key = standard && JSON.stringify([origin,spec.amountAtomic,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
     env?.X402_FACILITATOR_URL?.trim() ? getFacilitatorList(env)[0].solanaFeePayer : FACILITATORS[0].solanaFeePayer]);
   const hit = standard && publicChallenges.get(spec);
-  if (hit && hit.key===key) return jsonResponse(hit.body,402,extraHeaders ? { ...hit.headers, ...extraHeaders } : hit.headers);
+  if (hit && hit.key===key) return jsonResponse(hit.body,402,hit.headers);
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
   const message = encodeUtf8(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
@@ -535,8 +538,7 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
     'access-control-expose-headers':PAYMENT_HEADERS_ALLOW,
   };
   if (standard) publicChallenges.set(spec,{key,body:serialized,headers});
-  const finalHeaders = extraHeaders ? { ...headers, ...extraHeaders } : headers;
-  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,finalHeaders);
+  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,headers);
 }
 
 function addressesEqual(network, a, b) {
@@ -696,10 +698,6 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
         continue;
       }
       const data = await facilitatorReply(res);
-      if (data === null && endpoint === '/verify') {
-        lastErr = `facilitator_invalid_reply_${res.status}`;
-        continue;
-      }
       return { ok: res.status === 200, status: res.status, facilitator: fac.name, data };
     } catch (err) {
       lastErr = err?.name === 'AbortError' ? 'facilitator_timeout' : 'facilitator_network_error';
@@ -712,14 +710,14 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
 }
 
 async function dualPaymentRequiredResponse(spec, origin, env, errorMessage, extra) {
+  const baseRes = errorMessage === undefined && extra === undefined
+    ? paymentRequiredResponse(spec, origin, env)
+    : paymentRequiredResponse(spec, origin, env, errorMessage, extra);
   const mppHeader = await buildMppChallengeHeader(spec, origin, env, getPayToConfig(env).base);
-  const mppHdrs = mppHeader ? { 'www-authenticate': mppHeader } : null;
-  if (errorMessage === undefined && extra === undefined) {
-    return mppHdrs
-      ? paymentRequiredResponse(spec, origin, env, 'Payment Required', {}, mppHdrs)
-      : paymentRequiredResponse(spec, origin, env);
-  }
-  return paymentRequiredResponse(spec, origin, env, errorMessage, extra, mppHdrs);
+  if (!mppHeader) return baseRes;
+  const headers = new Headers(baseRes.headers);
+  headers.set('www-authenticate', mppHeader);
+  return new Response(baseRes.body, { status: baseRes.status, headers });
 }
 
 /**
@@ -882,7 +880,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     try {
       const cacheKey = opts.cacheKey ?? decisionKey(spec,args);
       if (cacheKey && opts.cacheTtlSec > 0) {
-        const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null, null, { clone: false });
+        const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
         result = check(cached.data);
         cacheStatus = cached.cacheStatus;
       } else {

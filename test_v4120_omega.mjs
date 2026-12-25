@@ -292,10 +292,12 @@ test('Omega v3 P1/P2: www/UPPERCASE renderOwnHomepage, POST x402 415 Content-Typ
 });
 
 test('Omega v3 P1: Hermetic cold workerd subprocess proves lazy MCP zero-asset boot and cold actor hydration', () => {
-  const rawActors = readFileSync(`${ROOT}/assets/_internal/actors.json`, 'utf8');
-  const rawMcp = readFileSync(`${ROOT}/assets/_internal/mcp_meta.json`, 'utf8');
   const script = `
     import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    const root = ${JSON.stringify(ROOT)};
+    const rawActors = readFileSync(root + '/assets/_internal/actors.json', 'utf8');
+    const rawMcp = readFileSync(root + '/assets/_internal/mcp_meta.json', 'utf8');
     process.getBuiltinModule = undefined;
     const { default: worker } = await import(${JSON.stringify(`${GW_URL}/src/index.js`)});
     const fetched = [];
@@ -304,8 +306,8 @@ test('Omega v3 P1: Hermetic cold workerd subprocess proves lazy MCP zero-asset b
         fetch: async (req) => {
           const u = typeof req === 'string' ? req : req.url;
           fetched.push(u);
-          if (u.endsWith('/_internal/actors.json')) return new Response(process.env.__ACTORS, { headers: { 'content-type': 'application/json' } });
-          if (u.endsWith('/_internal/mcp_meta.json')) return new Response(process.env.__MCP, { headers: { 'content-type': 'application/json' } });
+          if (u.endsWith('/_internal/actors.json')) return new Response(rawActors, { headers: { 'content-type': 'application/json' } });
+          if (u.endsWith('/_internal/mcp_meta.json')) return new Response(rawMcp, { headers: { 'content-type': 'application/json' } });
           return new Response('unavailable', { status: 503 });
         },
       },
@@ -340,31 +342,22 @@ test('Omega v3 P1: Hermetic cold workerd subprocess proves lazy MCP zero-asset b
     assert.equal(fetched.some((u) => u.endsWith('/_internal/legal.json')), false);
     console.log('OMEGA_COLD_WORKERD_OK');
   `;
-  const run = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
-    encoding: 'utf8',
-    env: { ...process.env, __ACTORS: rawActors, __MCP: rawMcp },
-  });
-  assert.equal(run.status, 0, run.stderr || run.stdout);
+  const run = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr || run.stdout || String(run.error));
   assert.match(run.stdout, /OMEGA_COLD_WORKERD_OK/);
 
   // 4) Cold workerd POST /mcp tools/call hydrates mcp_meta & UI assets on demand (Inquisitor P1-1 & P1-2)
-  const rawLegal = readFileSync(`${ROOT}/assets/_internal/legal.json`, 'utf8');
-  const rawPseo = readFileSync(`${ROOT}/assets/_internal/pseo.json`, 'utf8');
-  const rawGap = readFileSync(`${ROOT}/assets/_internal/gap_tools.json`, 'utf8');
-  const rawHts = readFileSync(`${ROOT}/assets/_internal/hts.json`, 'utf8');
   const callScript = `
     import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    const root = ${JSON.stringify(ROOT)};
+    const assetMap = Object.fromEntries(
+      ['actors.json', 'mcp_meta.json', 'legal.json', 'pseo.json', 'gap_tools.json', 'hts.json']
+        .map((n) => ['/_internal/' + n, readFileSync(root + '/assets/_internal/' + n, 'utf8')])
+    );
     process.getBuiltinModule = undefined;
     const { default: worker } = await import(${JSON.stringify(`${GW_URL}/src/index.js`)});
     const fetched = [];
-    const assetMap = {
-      '/_internal/actors.json': process.env.__ACTORS,
-      '/_internal/mcp_meta.json': process.env.__MCP,
-      '/_internal/legal.json': process.env.__LEGAL,
-      '/_internal/pseo.json': process.env.__PSEO,
-      '/_internal/gap_tools.json': process.env.__GAP,
-      '/_internal/hts.json': process.env.__HTS,
-    };
     const env = {
       ASSETS: {
         fetch: async (req) => {
@@ -399,11 +392,8 @@ test('Omega v3 P1: Hermetic cold workerd subprocess proves lazy MCP zero-asset b
     assert.ok(!wx.result?.isError, JSON.stringify(wx));
     console.log('OMEGA_COLD_TOOLS_CALL_OK');
   `;
-  const run2 = spawnSync(process.execPath, ['--input-type=module', '--eval', callScript], {
-    encoding: 'utf8',
-    env: { ...process.env, __ACTORS: rawActors, __MCP: rawMcp, __LEGAL: rawLegal, __PSEO: rawPseo, __GAP: rawGap, __HTS: rawHts },
-  });
-  assert.equal(run2.status, 0, run2.stderr || run2.stdout);
+  const run2 = spawnSync(process.execPath, ['--input-type=module', '--eval', callScript], { encoding: 'utf8' });
+  assert.equal(run2.status, 0, run2.stderr || run2.stdout || String(run2.error));
   assert.match(run2.stdout, /OMEGA_COLD_TOOLS_CALL_OK/);
 });
 
