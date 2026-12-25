@@ -78,9 +78,15 @@ const KECCAK_PILN = new Uint8Array([
   15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
 ]);
 
+const KECCAK_BC_LO = new Uint32Array(5);
+const KECCAK_BC_HI = new Uint32Array(5);
+const KECCAK_ST_LO = new Uint32Array(25);
+const KECCAK_ST_HI = new Uint32Array(25);
+const KECCAK_BLOCK = new Uint8Array(136);
+
 function keccakF1600(stLo, stHi) {
-  const bcLo = new Uint32Array(5);
-  const bcHi = new Uint32Array(5);
+  const bcLo = KECCAK_BC_LO;
+  const bcHi = KECCAK_BC_HI;
   for (let round = 0; round < 24; round++) {
     for (let i = 0; i < 5; i++) {
       bcLo[i] = stLo[i] ^ stLo[i + 5] ^ stLo[i + 10] ^ stLo[i + 15] ^ stLo[i + 20];
@@ -129,9 +135,12 @@ function keccakF1600(stLo, stHi) {
 export function keccak256Bytes(input) {
   const data = typeof input === 'string' ? encodeUtf8(input) : input;
   const rate = 136; // 1088 bits for Keccak-256
-  const stLo = new Uint32Array(25);
-  const stHi = new Uint32Array(25);
-  const block = new Uint8Array(rate);
+  const stLo = KECCAK_ST_LO;
+  const stHi = KECCAK_ST_HI;
+  const block = KECCAK_BLOCK;
+  stLo.fill(0);
+  stHi.fill(0);
+  block.fill(0);
   let off = 0;
   while (off + rate <= data.length) {
     for (let i = 0; i < rate; i += 8) {
@@ -257,6 +266,31 @@ function randomNonceB64Url() {
   return toBase64UrlBytes(bytes);
 }
 
+const MPP_CHALLENGE_STATIC_CACHE = new Map();
+function getMppChallengeStatic(spec, origin, payToBase, currency, chainId) {
+  const rawDesc = spec.description || spec.summary || spec.id || '';
+  const key = `${spec.path}|${spec.amountAtomic}|${rawDesc}|${origin}|${payToBase}|${currency}|${chainId}`;
+  let hit = MPP_CHALLENGE_STATIC_CACHE.get(key);
+  if (hit) return hit;
+  const realm = new URL(origin).hostname;
+  const requestB64 = toBase64UrlUtf8(canonicalJson({
+    amount: String(spec.amountAtomic),
+    currency,
+    methodDetails: { chainId },
+    recipient: payToBase,
+  }));
+  const desc = sanitizeHeaderDesc(rawDesc);
+  const middle = `", realm="${realm}", method="tempo", intent="charge", request="${requestB64}", description="${desc}", expires="`;
+  const hmacPrefix = `${realm}|tempo|charge|${requestB64}|`;
+  const routeJson = JSON.stringify(spec.path);
+  hit = { realm, requestB64, middle, hmacPrefix, routeJson };
+  if (MPP_CHALLENGE_STATIC_CACHE.size >= 64) {
+    MPP_CHALLENGE_STATIC_CACHE.delete(MPP_CHALLENGE_STATIC_CACHE.keys().next().value);
+  }
+  MPP_CHALLENGE_STATIC_CACHE.set(key, hit);
+  return hit;
+}
+
 /**
  * Generates an RFC 9110 `WWW-Authenticate: Payment ...` Challenge header for Tempo Mainnet USDC.e.
  * Returns null if `env?.MPP_SECRET_KEY` is not configured (fail closed).
@@ -264,23 +298,15 @@ function randomNonceB64Url() {
 export async function buildMppChallengeHeader(spec, origin, env, payToBase) {
   const secretKey = String(env?.MPP_SECRET_KEY || '').trim();
   if (!secretKey || !payToBase) return null;
-  const realm = new URL(origin).hostname;
   const currency = String(env?.MPP_TEMPO_CURRENCY || TEMPO_USDC_ASSET).trim();
   const chainId = Number(env?.MPP_TEMPO_CHAIN_ID || TEMPO_CHAIN_ID);
-  const requestObj = {
-    amount: String(spec.amountAtomic),
-    currency,
-    methodDetails: { chainId },
-    recipient: payToBase,
-  };
-  const requestB64 = toBase64UrlUtf8(canonicalJson(requestObj));
+  const st = getMppChallengeStatic(spec, origin, payToBase, currency, chainId);
   const expires = new Date(Date.now() + MPP_CHALLENGE_TTL_MS).toISOString();
-  const opaque = toBase64UrlUtf8(canonicalJson({ _mpp_nonce: randomNonceB64Url(), route: spec.path }));
-  const id = await computeMppChallengeId({
-    realm, method: 'tempo', intent: 'charge', requestB64, expires, digest: '', opaque,
-  }, secretKey);
-  const desc = sanitizeHeaderDesc(spec.description || spec.summary || spec.id);
-  return `Payment id="${id}", realm="${realm}", method="tempo", intent="charge", request="${requestB64}", description="${desc}", expires="${expires}", opaque="${opaque}"`;
+  const opaque = toBase64UrlUtf8(`{"_mpp_nonce":"${randomNonceB64Url()}","route":${st.routeJson}}`);
+  const key = await getMppHmacKey(secretKey);
+  const mac = await crypto.subtle.sign('HMAC', key, encodeUtf8(`${st.hmacPrefix}${expires}||${opaque}`));
+  const id = toBase64UrlBytes(new Uint8Array(mac));
+  return `Payment id="${id}${st.middle}${expires}", opaque="${opaque}"`;
 }
 
 /**
@@ -330,11 +356,24 @@ const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0
 const SECP256K1_HALF_N = SECP256K1_N >> 1n;
 const MAX_RLP_DEPTH = 6;
 
+const HEX_NIBBLE = new Int8Array(128).fill(-1);
+for (let i = 0; i < 10; i++) HEX_NIBBLE[48 + i] = i;
+for (let i = 0; i < 6; i++) { HEX_NIBBLE[65 + i] = 10 + i; HEX_NIBBLE[97 + i] = 10 + i; }
+
 function hexToBytes(hex) {
-  const s = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
-  if (!s.length || (s.length & 1) !== 0 || !/^[0-9a-fA-F]+$/.test(s)) return null;
-  const out = new Uint8Array(s.length >> 1);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i << 1, (i << 1) + 2), 16);
+  const start = hex.charCodeAt(0) === 48 && (hex.charCodeAt(1) === 120 || hex.charCodeAt(1) === 88) ? 2 : 0;
+  const len = hex.length - start;
+  if (!len || (len & 1) !== 0) return null;
+  const out = new Uint8Array(len >> 1);
+  for (let i = 0, p = start; i < out.length; i++, p += 2) {
+    const c1 = hex.charCodeAt(p);
+    const c2 = hex.charCodeAt(p + 1);
+    if (c1 >= 128 || c2 >= 128) return null;
+    const hi = HEX_NIBBLE[c1];
+    const lo = HEX_NIBBLE[c2];
+    if ((hi | lo) < 0) return null;
+    out[i] = (hi << 4) | lo;
+  }
   return out;
 }
 
@@ -479,24 +518,26 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
 
   if (txType === 0x76) {
     const decoded = decodeRlpNode(rawBytes, 1, 0);
-    if (!decoded || decoded.next !== rawBytes.length || !Array.isArray(decoded.val) || decoded.val.length < 13) {
+    if (!decoded || decoded.next !== rawBytes.length || !Array.isArray(decoded.val) || decoded.val.length < 13 || decoded.val.length > 20) {
       return { ok: false, reason: 'invalid_transaction_rlp' };
     }
     const items = decoded.val;
     if (rlpCanonicalUint(items[0]) !== wantChain) return { ok: false, reason: 'invalid_transaction_chain_id' };
     const calls = items[4];
-    if (!Array.isArray(calls) || !calls.length) return { ok: false, reason: 'invalid_transaction_target' };
+    if (!Array.isArray(calls) || !calls.length || calls.length > 16) return { ok: false, reason: 'invalid_transaction_target' };
     const sigNode = items[items.length - 1];
     if (!(sigNode instanceof Uint8Array) || sigNode.length < 65) return { ok: false, reason: 'invalid_transaction_signature' };
     if (sigNode.length === 65) {
+      const v = sigNode[64];
       const r = bytesToBigInt(sigNode.subarray(0, 32));
       const s = bytesToBigInt(sigNode.subarray(32, 64));
-      if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+      if ((v !== 0 && v !== 1 && v !== 27 && v !== 28) || !isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
     } else if (sigNode[0] === 0x00) {
       if (sigNode.length !== 66) return { ok: false, reason: 'invalid_transaction_signature' };
+      const v = sigNode[65];
       const r = bytesToBigInt(sigNode.subarray(1, 33));
       const s = bytesToBigInt(sigNode.subarray(33, 65));
-      if (!isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
+      if ((v !== 0 && v !== 1 && v !== 27 && v !== 28) || !isCanonicalSecp256k1Pair(r, s)) return { ok: false, reason: 'invalid_transaction_signature' };
     } else {
       const sigType = sigNode[0];
       const minLen = sigType === 0x01 || sigType === 0x02 ? 129 : sigType === 0x03 ? 66 : 0;
@@ -676,17 +717,23 @@ async function checkReplayState(env, keys) {
 }
 
 async function persistReplayKeys(env, keys, meta = '1') {
-  for (const k of keys) recordLocalReplay(k);
-  if (!env?.MPP_REPLAY_KV) return true;
-  let allOk = true;
-  for (const k of keys) {
-    try {
-      await env.MPP_REPLAY_KV.put(k, meta, { expirationTtl: MPP_REPLAY_TTL_SEC });
-    } catch {
-      allOk = false;
+  if (env?.MPP_REPLAY_KV) {
+    const results = await Promise.allSettled(
+      keys.map((k) => env.MPP_REPLAY_KV.put(k, meta, { expirationTtl: MPP_REPLAY_TTL_SEC })),
+    );
+    const failed = results.some((r) => r.status === 'rejected');
+    if (failed) {
+      // Best-effort rollback of any partially persisted keys so client retry after 503 is never self-blocked.
+      if (typeof env.MPP_REPLAY_KV.delete === 'function') {
+        await Promise.allSettled(
+          keys.filter((_, i) => results[i].status === 'fulfilled').map((k) => env.MPP_REPLAY_KV.delete(k)),
+        );
+      }
+      return false;
     }
   }
-  return allOk;
+  for (const k of keys) recordLocalReplay(k);
+  return true;
 }
 
 /**

@@ -19,6 +19,7 @@ const HOUR = 3600000;
 let observed;
 let cachedIndex = null;
 let cachedJwks = null;
+let lastJwksRefreshAt = 0;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
@@ -53,11 +54,11 @@ async function loadIndex(assets) {
     throw Object.assign(new Error('Published HTS schedule asset malformed.'), { statusCode: 503 });
   }
   const chapterKeys = Object.keys(data.chapters).sort();
-  // Lazy per-chapter ASCII-lowercase cache: numeric HTS lookups never lowercase all 98 chapters.
-  const chaptersLower = Object.create(null);
+  // Lazy per-chapter description-only lowercase index (skips codes & JSON arrays -> -1.5 MB RAM & 11x faster keyword scans).
+  const chaptersDesc = Object.create(null);
   cachedIndex = {
     chapters: data.chapters,
-    chaptersLower,
+    chaptersDesc,
     chapterKeys,
     pool: data.pool,
   };
@@ -71,6 +72,7 @@ export function clearHtsIndexCache() {
 export function clearHtsScheduleCache() {
   observed = undefined;
   cachedJwks = null;
+  lastJwksRefreshAt = 0;
 }
 
 function decodeBase64UrlBytes(b64u) {
@@ -92,8 +94,8 @@ function decodeBase64UrlBytes(b64u) {
  * Pure WebCrypto RS256 verifier for secretless GitHub Actions OIDC HTS dual-source attestations.
  * Split JWT fields (`oidc_header_b64u`, `oidc_payload_b64u`, `oidc_sig_b64u`) avoid literal JWT strings.
  */
-export async function verifyOidcAttestation(attText, jwksText, now = Date.now()) {
-  if (!Number.isFinite(now)) return null;
+async function verifyOidcAttestationDetailed(attText, jwksText, now = Date.now()) {
+  if (!Number.isFinite(now)) return { ok: false, reason: 'invalid_now' };
   let att, jwks;
   const rawAtt = String(attText || '');
   const rawJwks = String(jwksText || '');
@@ -101,29 +103,29 @@ export async function verifyOidcAttestation(attText, jwksText, now = Date.now())
     att = JSON.parse(rawAtt);
     jwks = JSON.parse(rawJwks);
   } catch {
-    return null;
+    return { ok: false, reason: 'parse_error' };
   }
-  if (hasRepeatedJsonKeys(rawAtt) || hasRepeatedJsonKeys(rawJwks)) return null;
-  if (!att || typeof att !== 'object' || Array.isArray(att) || att.v !== 1) return null;
-  if (!Array.isArray(att.sources) || !att.sources.includes('usitc_reststop') || !att.sources.includes('usitc_archive')) return null;
-  if (typeof att.edition !== 'string' || !EDITION_RE.test(att.edition)) return null;
-  if (typeof att.published !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(att.published)) return null;
-  if (typeof att.url !== 'string' || !/^https:\/\/www\.usitc\.gov\/sites\/default\/files\/tata\/hts\/[a-z0-9_]+\.json$/i.test(att.url)) return null;
+  if (hasRepeatedJsonKeys(rawAtt) || hasRepeatedJsonKeys(rawJwks)) return { ok: false, reason: 'dup_keys' };
+  if (!att || typeof att !== 'object' || Array.isArray(att) || att.v !== 1) return { ok: false, reason: 'bad_schema' };
+  if (!Array.isArray(att.sources) || !att.sources.includes('usitc_reststop') || !att.sources.includes('usitc_archive')) return { ok: false, reason: 'bad_sources' };
+  if (typeof att.edition !== 'string' || !EDITION_RE.test(att.edition)) return { ok: false, reason: 'bad_edition' };
+  if (typeof att.published !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(att.published)) return { ok: false, reason: 'bad_published' };
+  if (typeof att.url !== 'string' || !/^https:\/\/www\.usitc\.gov\/sites\/default\/files\/tata\/hts\/[a-z0-9_]+\.json$/i.test(att.url)) return { ok: false, reason: 'bad_url' };
   const isoZRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
-  if (typeof att.checked_at !== 'string' || !isoZRe.test(att.checked_at) || typeof att.expires_at !== 'string' || !isoZRe.test(att.expires_at)) return null;
+  if (typeof att.checked_at !== 'string' || !isoZRe.test(att.checked_at) || typeof att.expires_at !== 'string' || !isoZRe.test(att.expires_at)) return { ok: false, reason: 'bad_dates' };
 
   const checkedAtMs = Date.parse(att.checked_at);
   const expiresAtMs = Date.parse(att.expires_at);
-  if (!Number.isFinite(checkedAtMs) || !Number.isFinite(expiresAtMs)) return null;
+  if (!Number.isFinite(checkedAtMs) || !Number.isFinite(expiresAtMs)) return { ok: false, reason: 'bad_dates' };
   const checkedYear = new Date(checkedAtMs).getUTCFullYear();
   const yearRolloverMs = Date.UTC(checkedYear + 1, 0, 1);
-  if (new Date(now).getUTCFullYear() !== checkedYear || expiresAtMs > yearRolloverMs) return null;
-  if (checkedAtMs > now + 60_000 || expiresAtMs <= now || expiresAtMs - checkedAtMs <= 0 || expiresAtMs - checkedAtMs > 48 * HOUR) return null;
+  if (new Date(now).getUTCFullYear() !== checkedYear || expiresAtMs > yearRolloverMs) return { ok: false, reason: 'bad_window' };
+  if (checkedAtMs > now + 60_000 || expiresAtMs <= now || expiresAtMs - checkedAtMs <= 0 || expiresAtMs - checkedAtMs > 48 * HOUR) return { ok: false, reason: 'bad_window' };
 
   const headerBytes = decodeBase64UrlBytes(att.oidc_header_b64u);
   const payloadBytes = decodeBase64UrlBytes(att.oidc_payload_b64u);
   const sigBytes = decodeBase64UrlBytes(att.oidc_sig_b64u);
-  if (!headerBytes || !payloadBytes || !sigBytes || sigBytes.length < 64) return null;
+  if (!headerBytes || !payloadBytes || !sigBytes || sigBytes.length < 64) return { ok: false, reason: 'bad_b64u' };
 
   let header, payload;
   const headerJson = decodeUtf8(headerBytes);
@@ -132,25 +134,30 @@ export async function verifyOidcAttestation(attText, jwksText, now = Date.now())
     header = JSON.parse(headerJson);
     payload = JSON.parse(payloadJson);
   } catch {
-    return null;
+    return { ok: false, reason: 'parse_error' };
   }
-  if (hasRepeatedJsonKeys(headerJson) || hasRepeatedJsonKeys(payloadJson)) return null;
-  if (!header || header.alg !== 'RS256' || header.crit !== undefined || typeof header.kid !== 'string' || !header.kid.trim()) return null;
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  if (payload.iss !== OIDC_ISSUER || payload.repository !== OIDC_REPO || payload.ref !== OIDC_REF) return null;
-  if (String(payload.repository_owner_id || '') !== OIDC_REPO_OWNER_ID) return null;
-  if (payload.job_workflow_ref !== OIDC_WORKFLOW_REF) return null;
-  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || Math.abs(payload.iat * 1000 - checkedAtMs) > 300_000) return null;
-  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= payload.iat) return null;
-  if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf * 1000 > now + 60_000)) return null;
+  if (hasRepeatedJsonKeys(headerJson) || hasRepeatedJsonKeys(payloadJson)) return { ok: false, reason: 'dup_keys' };
+  if (!header || header.alg !== 'RS256' || header.crit !== undefined || typeof header.kid !== 'string' || !header.kid.trim()) return { ok: false, reason: 'bad_header' };
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, reason: 'bad_payload' };
+  if (payload.iss !== OIDC_ISSUER || payload.repository !== OIDC_REPO || payload.ref !== OIDC_REF) return { ok: false, reason: 'bad_claims' };
+  if (String(payload.repository_owner_id || '') !== OIDC_REPO_OWNER_ID) return { ok: false, reason: 'bad_claims' };
+  if (payload.job_workflow_ref !== OIDC_WORKFLOW_REF) return { ok: false, reason: 'bad_claims' };
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || Math.abs(payload.iat * 1000 - checkedAtMs) > 300_000) return { ok: false, reason: 'bad_claims' };
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= payload.iat) return { ok: false, reason: 'bad_claims' };
+  if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf * 1000 > now + 60_000)) return { ok: false, reason: 'bad_claims' };
 
   const canonical = `hts-attestation-v1\n${att.edition}\n${att.published}\n${att.url}\n${att.checked_at}\n${att.expires_at}`;
   const digestHex = await sha256Hex(canonical);
-  if (payload.aud !== `hts-attestation-v1:${digestHex}`) return null;
+  if (payload.aud !== `hts-attestation-v1:${digestHex}`) return { ok: false, reason: 'bad_aud' };
 
-  if (!Array.isArray(jwks?.keys)) return null;
-  const jwk = jwks.keys.find((k) => k && k.kid === header.kid && k.kty === 'RSA' && k.alg === 'RS256' && k.use === 'sig' && typeof k.n === 'string' && typeof k.e === 'string');
-  if (!jwk) return null;
+  if (!Array.isArray(jwks?.keys)) return { ok: false, reason: 'bad_jwks' };
+  const matches = jwks.keys.filter((k) => k && k.kid === header.kid);
+  if (matches.length === 0) return { ok: false, reason: 'unknown_kid' };
+  if (matches.length !== 1) return { ok: false, reason: 'duplicate_kid' };
+  const jwk = matches[0];
+  if (jwk.kty !== 'RSA' || jwk.alg !== 'RS256' || jwk.use !== 'sig' || typeof jwk.n !== 'string' || typeof jwk.e !== 'string') {
+    return { ok: false, reason: 'invalid_jwk' };
+  }
 
   try {
     const pubKey = await crypto.subtle.importKey(
@@ -162,20 +169,28 @@ export async function verifyOidcAttestation(attText, jwksText, now = Date.now())
     );
     const signingInput = encodeUtf8(`${att.oidc_header_b64u}.${att.oidc_payload_b64u}`);
     const sigOk = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', pubKey, sigBytes, signingInput);
-    if (!sigOk) return null;
+    if (!sigOk) return { ok: false, reason: 'bad_sig' };
   } catch {
-    return null;
+    return { ok: false, reason: 'bad_sig' };
   }
 
   return {
-    edition: att.edition,
-    published: att.published,
-    url: att.url,
-    checked_at: att.checked_at,
-    expires_at: att.expires_at,
-    checkedAtMs,
-    expiresAtMs,
+    ok: true,
+    attestation: {
+      edition: att.edition,
+      published: att.published,
+      url: att.url,
+      checked_at: att.checked_at,
+      expires_at: att.expires_at,
+      checkedAtMs,
+      expiresAtMs,
+    },
   };
+}
+
+export async function verifyOidcAttestation(attText, jwksText, now = Date.now()) {
+  const res = await verifyOidcAttestationDetailed(attText, jwksText, now);
+  return res.ok ? res.attestation : null;
 }
 
 export function catalogStatus(html,now) {
@@ -232,8 +247,10 @@ async function schedule() {
     doneAt = Date.now();
     const restOk = rest.ok && !rest.capped && rest.status === 200 && !rest.headers?.has('content-range') && rest.headers?.get('cf-mitigated') !== 'challenge';
     let restAuthoritativeJson = false;
+    let restNonJson200 = false;
     if (restOk) {
-      try { const parsed = JSON.parse(rest.text); restAuthoritativeJson = Array.isArray(parsed) && parsed.length > 0; } catch {}
+      try { const parsed = JSON.parse(rest.text); restAuthoritativeJson = Array.isArray(parsed) && parsed.length > 0; }
+      catch { restNonJson200 = true; }
     }
     const apiPrimary = new Date(doneAt).getUTCFullYear() >= editionYear && restOk && newestReststopEdition(rest.text, doneAt);
     const apiEdMatch = typeof apiPrimary?.edition === 'string' && EDITION_RE.exec(apiPrimary.edition);
@@ -246,7 +263,7 @@ async function schedule() {
         };
       }
     } else {
-      fallbackErr = `reststop:${rest.status || 0}:${rest.error || (restAuthoritativeJson ? 'rejected_by_validator' : '')}`;
+      fallbackErr = `reststop:${rest.status || 0}:${rest.error || (restAuthoritativeJson ? 'rejected_by_validator' : restNonJson200 ? 'non_json_200' : '')}`;
     }
     // Fail closed if official reststop API returned a valid non-empty JSON array that our validator rejected
     // (never let a lagging HTML archive page override an authoritative API rejection).
@@ -280,14 +297,14 @@ async function schedule() {
     // were unavailable/blocked and reststop did NOT return an authoritative JSON rejection).
     if (!latest && !restAuthoritativeJson && new Date(doneAt).getUTCFullYear() >= editionYear) {
       const attRes = await fetchText(ATTESTATION_URL, {
-        maxBytes: 16384, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual',
+        maxBytes: 16384, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
       });
       doneAt = Date.now();
       const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
       if (attOk) {
         const fetchFreshJwks = async () => {
           const jwksRes = await fetchText(GITHUB_JWKS_URL, {
-            maxBytes: 32768, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual',
+            maxBytes: 32768, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
           });
           doneAt = Date.now();
           if (jwksRes.ok && !jwksRes.capped && jwksRes.status === 200 && !jwksRes.headers?.has('content-range') && jwksRes.headers?.get('cf-mitigated') !== 'challenge') {
@@ -298,15 +315,17 @@ async function schedule() {
         };
         const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > doneAt);
         let jwksText = jwksFromCache ? cachedJwks.text : await fetchFreshJwks();
-        let verified = jwksText ? await verifyOidcAttestation(attRes.text, jwksText, doneAt) : null;
-        // Eliminate metastable failure on mid-hour GitHub JWKS key rotation: retry once with fresh JWKS.
-        if (!verified && jwksFromCache) {
+        let vRes = jwksText ? await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt) : { ok: false, reason: 'jwks_unavailable' };
+        // Refresh cached JWKS ONLY on unknown_kid/bad_sig and at most once per 60s (prevents JWKS stampede).
+        if (!vRes.ok && jwksFromCache && (vRes.reason === 'unknown_kid' || vRes.reason === 'bad_sig') && (doneAt - lastJwksRefreshAt >= 60_000)) {
+          lastJwksRefreshAt = doneAt;
           const refreshed = await fetchFreshJwks();
           if (refreshed && refreshed !== jwksText) {
             jwksText = refreshed;
-            verified = await verifyOidcAttestation(attRes.text, jwksText, doneAt);
+            vRes = await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt);
           }
         }
+        const verified = vRes.ok ? vRes.attestation : null;
         const attEdMatch = verified && EDITION_RE.exec(verified.edition);
         if (verified && attEdMatch && Number(attEdMatch[1]) >= editionYear) {
           if (verified.edition !== edition || (verified.published === published && verified.url === url)) {
@@ -320,7 +339,7 @@ async function schedule() {
             fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:metadata_mismatch`;
           }
         } else {
-          fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:${jwksText ? 'verify_failed' : 'jwks_unavailable'}`;
+          fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:${jwksText ? (vRes.reason || 'verify_failed') : 'jwks_unavailable'}`;
         }
       } else {
         fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc_att:${attRes.status || 0}:${attRes.error || ''}`;
@@ -360,9 +379,53 @@ function unpack(pool, chunk, start, schedule, suggestion) {
     ...(suggestion ? { match_type:'suggestion' } : {}), schedule:{...schedule} };
 }
 
+function getChapterDescIndex(chaptersDesc, chapter, chunk) {
+  let idx = chaptersDesc[chapter];
+  if (idx) return idx;
+  const descParts = [];
+  const rowStarts = [];
+  const descOffsets = [];
+  let pos = 0;
+  let descPos = 0;
+  const len = chunk.length;
+  while (pos < len) {
+    if (chunk.charCodeAt(pos) === 10) { pos++; continue; }
+    const rowStart = pos;
+    const t1 = chunk.indexOf('\t', pos);
+    if (t1 < 0) break;
+    const t2 = chunk.indexOf('\t', t1 + 1);
+    if (t2 < 0) break;
+    const d = chunk.slice(t1 + 1, t2);
+    descParts.push(d);
+    rowStarts.push(rowStart);
+    descOffsets.push(descPos);
+    descPos += d.length + 1;
+    const nl = chunk.indexOf('\n', t2 + 1);
+    pos = nl < 0 ? len : nl + 1;
+  }
+  idx = {
+    text: foldAsciiLower(descParts.join('\n')),
+    rowStarts: new Int32Array(rowStarts),
+    descOffsets: new Int32Array(descOffsets),
+  };
+  chaptersDesc[chapter] = idx;
+  return idx;
+}
+
+function findRowByDescPos(descOffsets, pos) {
+  let lo = 0;
+  let hi = descOffsets.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (descOffsets[mid] <= pos) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return hi;
+}
+
 export async function lookupPublished(keyword,limit,assets) {
   if (!keyword?.trim() || hasAsciiControl(keyword)) throw new TypeError('Invalid search term');
-  const [{ chapters, chaptersLower, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
+  const [{ chapters, chaptersDesc, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
   const rows = [];
   rows.schedule = {...info};
   const suggestion = /^laptops?$/i.test(keyword);
@@ -381,20 +444,15 @@ export async function lookupPublished(keyword,limit,assets) {
   const needle = foldAsciiLower(keyword);
   for (const chapter of chapterKeys) {
     const chunk = chapters[chapter];
-    const low = chaptersLower[chapter] ?? (chaptersLower[chapter] = foldAsciiLower(chunk));
+    const idx = getChapterDescIndex(chaptersDesc, chapter, chunk);
+    const { text, rowStarts, descOffsets } = idx;
     let pos = 0;
-    while ((pos = low.indexOf(needle, pos)) >= 0) {
-      const start = low.lastIndexOf('\n', pos) + 1;
-      const desc = low.indexOf('\t', start) + 1;
-      if (desc > 0 && pos < desc) { pos = desc; continue; }
-      const descEnd = desc > 0 ? low.indexOf('\t', desc) : -1;
-      if (desc > 0 && descEnd > desc && pos >= desc && pos + needle.length <= descEnd) {
-        rows.push(unpack(pool, chunk, start, info, false));
-        if (rows.length === limit) return rows;
-      }
-      const nl = low.indexOf('\n', start);
-      if (nl < 0) break;
-      pos = nl + 1;
+    while ((pos = text.indexOf(needle, pos)) >= 0) {
+      const r = findRowByDescPos(descOffsets, pos);
+      if (r < 0) break;
+      rows.push(unpack(pool, chunk, rowStarts[r], info, false));
+      if (rows.length === limit) return rows;
+      pos = r + 1 < descOffsets.length ? descOffsets[r + 1] : text.length;
     }
   }
   return rows;

@@ -4,6 +4,7 @@ import { readInternalAssetJson, readInternalAssetSync } from './asset_loader.js'
 /** 24-page Multilingual Capsule-Content pSEO Catalog, Sitemap XML & /llms-full.txt Builder (asset-backed). */
 
 import { GAP_TOOLS } from './tool_catalog.js';
+import { fillTpl, getUiBundle } from './ui_bundle.js';
 import { escHtml, escXml } from './utils.js';
 
 export const INDEXNOW_KEY = 'ut2026indexnow8f4c9a1e7b3d5a2c';
@@ -68,59 +69,22 @@ export function buildSitemapXml(origin, extraPaths = []) {
 }
 
 export function secDiscoveryGuide(origin) {
-  return `## SEC filing research
-
-${SEC_EXPORT_GUIDE}
-- Free NVDA sample: \`GET ${origin}/v1/demo/equity-dd?ticker=NVDA&limit=5\` or MCP tool \`equity_dd_verdict\`. Free tickers are NVDA, AAPL, MSFT, GOOGL and TSLA.
-- For other issuers, use an eligible Pro key or request a quote from \`GET ${origin}/v1/x402/equity-dd?ticker=NVDA&limit=5\` or \`GET ${origin}/v1/x402/insider-trades?ticker=NVDA&limit=5\`. Both quote 0.020 USDC. Limits count ownership filings, up to 8 for equity and 10 for insider trades.
-- REST returns one SEC record. In MCP, check result.isError before parsing result.content[0].text. Successful calls return JSON with the record at data[0]. Tool errors can be plain text.
-- The separate recent purchase feed (\`GET ${origin}/v1/sec-form4-buys?filings=20&min_usd=10000\`) scans up to 100 recent Atom entries for distinct Form 4 and 4/A filings. Review scan.complete before interpreting an empty result. This feed aggregates priced non-derivative Code P purchases by filing.
-- A demo HTTP 402 or MCP payment_required message points to a separate endpoint. Send an unsigned GET without credentials to request_url, or reuse your arguments on x402_endpoint. Review the PAYMENT-REQUIRED challenge before authorizing that URL and amount. Reconcile uncertain settlement before retrying.
-- Check reporting periods, missing filings and risk flags. Purchase and sale codes can include private transactions.`;
+  return fillTpl(getUiBundle().prose.secDiscoveryGuide, {
+    __SEC_GUIDE__: SEC_EXPORT_GUIDE,
+    __ORIGIN__: origin,
+  });
 }
 
 export function buildLlmsFullTxt(origin) {
   const pseoLines = Object.entries(PSEO_PAGES).map(([slug, p]) => `### ${p.h1}\n- URL: ${origin}${slug} (${p.lang.toUpperCase()})\n- Summary: ${p.capsule}\n`).join('\n');
   const gapLines = [...GAP_TOOLS.values()].map((t) => `- [${t.hub.replace(/^[^A-Za-z0-9]+/, '')}](${origin}${t.path}) — ${t.desc}`).join('\n');
-  return `# Ultrathink Labs — EuroCompliance Studio & Global Edge MCP (Complete Reference)
-
-> 50 REST endpoints, including six x402 routes and five free demos, plus 41 MCP tools for filing research, public registries, site checks and document review.
-
-${secDiscoveryGuide(origin)}
-
-${actorGuide}
-
-## Canonical Machine-Readable Discovery Endpoints
-- Remote MCP Server (Streamable HTTP JSON-RPC 2.0, 41 tools) · \`POST ${origin}/mcp\`
-- MCP Discovery Manifest & Server Card (SEP-1649): ${origin}/.well-known/mcp.json · ${origin}/.well-known/mcp/server-card.json
-- WhatAgentsBuy Grade A Verified: https://whatagentsbuy.com/s/api.eurocompliancestudio.com
-- Glama MCP Connector: https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway
-- Standalone npm CLI, Stdio MCP Bridge & TS SDK (\`ultrathink-decision-desk\`): \`npx -y ultrathink-decision-desk equity NVDA --free --json\` (https://www.npmjs.com/package/ultrathink-decision-desk)
-- npm n8n Community Node (\`n8n-nodes-ultrathink-data\`): https://www.npmjs.com/package/n8n-nodes-ultrathink-data
-- Chrome Web Store Extension v1.3.0 (GEO & llms.txt SEO Auditor): https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj
-- Dual-Chain x402 v2 Agent Decision Desk Catalog (Base + Solana USDC): ${origin}/.well-known/x402
-- Demo measurements · ${origin}/benchmarks?format=json
-- Plug-and-Play Agent Skill: ${origin}/skill.md
-- Google UCP Manifest: ${origin}/.well-known/ucp
-- Google A2A Protocol Agent Card: ${origin}/.well-known/agent-card.json (alias: /.well-known/agent.json)
-- For supported pages request Markdown with \`Accept: text/markdown\` or \`?format=md\`
-- OpenAPI 3.1 specification (50 endpoints) · ${origin}/openapi.json
-- Embeddable Blog/Agency Widget: \`<script src="${origin}/widget.js" data-theme="dark" async></script>\`
-- Free GitHub Action CI/CD Gate: \`uses: ijgc1020/ultrathink-api-gateway@main\`
-- Short AI Index: ${origin}/llms.txt
-- Shopify Partner App (GEO /llms.txt & Recall Shield): https://app.eurocompliancestudio.com/
-- RapidAPI Hub: https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api
-- Apify Store · https://apify.com/ultrathink-labs
-
-## Dated site benchmarks and domain comparisons
-- [2026 Google UCP & /llms.txt Top 100 Brands Leaderboard](${origin}/ucp-leaderboard) — Dated benchmark of Google UCP, /llms.txt and A2A adoption across 100 global brands.
-- Head-to-Head Brand vs Brand Battle Cards: ${origin}/compare/allbirds-vs-amazon · ${origin}/compare/gymshark-vs-nike · ${origin}/compare?a={domainA}&b={domainB}
-- Benchmark snapshot and domain comparison: \`GET ${origin}/v1/ucp-leaderboard\` · \`GET ${origin}/v1/ucp-compare?a=allbirds.com&b=amazon.com\`
-- Live Shareable Domain Scorecards: ${origin}/audit/{domain}
-
-## ${GAP_TOOLS.size} standalone compliance and commerce tools
-${gapLines}
-
-## ${Object.keys(PSEO_PAGES).length} multilingual guides and tools
-${pseoLines}`;
+  return fillTpl(getUiBundle().prose.llmsFullTxt, {
+    __SEC_DISCOVERY__: secDiscoveryGuide(origin),
+    __ACTOR_GUIDE__: actorGuide,
+    __ORIGIN__: origin,
+    __GAP_COUNT__: GAP_TOOLS.size,
+    __GAP_LINES__: gapLines,
+    __PSEO_COUNT__: Object.keys(PSEO_PAGES).length,
+    __PSEO_LINES__: pseoLines,
+  });
 }

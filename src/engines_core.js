@@ -5,7 +5,7 @@ import { decodeAtom, filingWindow } from './sec_window.js';
 
 import {
   clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
-  hasAsciiControl, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, safeFetchJson, safeFetchText, toStringArray,
+  hasAsciiControl, hasText, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, safeFetchJson, safeFetchText, toStringArray, validPage as validPageBase,
 } from './utils.js';
 import { runEdgeCached } from './edge_cache.js';
 import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
@@ -25,13 +25,10 @@ const SHOPIFY_APPS = [
 
 const cleanDomain = (raw) => String(raw || '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
 
-const hasText = value => typeof value === 'string' && value.trim().length > 0;
 const incompletePage = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated') === 'challenge';
 const invalidInput = message => Object.assign(new Error(message), { statusCode: 400 });
-
 // These APIs sometimes omit the total. When supplied it must agree with the first page.
-const validPage = (rows, total) => Array.isArray(rows) && (total === undefined ||
-  (Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0)));
+const validPage = (rows, total) => validPageBase(rows, total, true);
 
 function atsBoard(raw) {
   const [provider, slug, extra] = raw.includes(':') ? raw.split(':') : ['greenhouse', raw];
@@ -221,8 +218,8 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 5500, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
-      headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8' },
+      maxBytes: 1_500_000, timeoutMs: 3600, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
+      headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8', 'accept-encoding': 'identity' },
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     const type = r.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -451,11 +448,8 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20, sh
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     let prod;
-    const homePromise = safeFetchText(`https://${dom}`, {
-      maxBytes: 512_000,
-      ...(shared === true ? { cfCacheTtl: 180 } : {}),
-    });
-    if (shared === true && storeList.length === 1) {
+    const isSharedSingle = shared === true && storeList.length === 1;
+    if (isSharedSingle) {
       const PROD_ERR = Symbol('shopify_prod_err');
       try {
         const cached = await runEdgeCached(
@@ -473,7 +467,7 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20, sh
           },
           ctx,
           null,
-          { staleIfErrorSec: 86400 },
+          { staleIfErrorSec: 86400, clone: false },
         );
         prod = { ok: true, status: 200, data: cached.data.data };
         if (cached.stale || cached.cacheStatus === 'STALE-IF-ERROR') {
@@ -485,13 +479,35 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20, sh
     } else {
       prod = await fetchProducts();
     }
-    const home = await homePromise;
-    if (prod.blocked_ssrf || home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error }];
+    if (prod.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error }];
     if (!validShopifyProducts(prod)) {
       return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable. For your own store, open the Shopify app or use a product export.' }];
     }
-    const apps = home.status === 200 && !incompletePage(home) && hasText(home.text)
-      ? SHOPIFY_APPS.filter(([, re]) => re.test(home.text)).map(([name]) => name) : null;
+    let apps = null;
+    if (isSharedSingle) {
+      const homeCached = await runEdgeCached(
+        `shopify-home-v1:${dom.toLowerCase()}`,
+        300,
+        async () => {
+          const home = await safeFetchText(`https://${dom}`, { maxBytes: 512_000, cfCacheTtl: 180 });
+          if (home.blocked_ssrf) return { partial: true, blocked_ssrf: true, error: home.error };
+          if (home.status === 200 && !incompletePage(home) && hasText(home.text)) {
+            return { ok: true, apps: SHOPIFY_APPS.filter(([, re]) => re.test(home.text)).map(([name]) => name) };
+          }
+          return { partial: true, apps: null };
+        },
+        ctx,
+        null,
+        { clone: false },
+      );
+      if (homeCached.data?.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: homeCached.data.error }];
+      apps = Array.isArray(homeCached.data?.apps) ? [...homeCached.data.apps] : null;
+    } else {
+      const home = await safeFetchText(`https://${dom}`, { maxBytes: 512_000 });
+      if (home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: home.error }];
+      apps = home.status === 200 && !incompletePage(home) && hasText(home.text)
+        ? SHOPIFY_APPS.filter(([, re]) => re.test(home.text)).map(([name]) => name) : null;
+    }
     return (prod.data?.products || []).slice(0, safeLimit).map((p) => {
       const variants = Array.isArray(p.variants) ? p.variants.filter(Boolean) : [];
       const prices = variants.map(v => String(v.price ?? '').trim()).filter(v => /^\d+(?:\.\d+)?$/.test(v)).map(Number).filter(Number.isFinite);

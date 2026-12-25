@@ -36,18 +36,29 @@ export function readSiteTargets(input, schema) {
 // Run only after JSON.parse validates the bounded RPC body. JSON.parse alone
 // drops all but the final occurrence, including escaped spellings of a key.
 export function hasRepeatedJsonKeys(raw) {
-  const stack=[];
-  for (let i=0; i<raw.length; ++i) {
-    if (raw[i]==='{') stack.push(null);
-    else if (raw[i]==='}') stack.pop();
-    else if (raw[i]==='"') {
-      const start=i;
-      while (++i<raw.length && raw[i]!=='"') if (raw[i]==='\\') ++i;
-      let next=i+1;
-      while (next<raw.length && /\s/.test(raw[next])) ++next;
-      if (raw[next]!==':') continue;
-      const key=JSON.parse(raw.slice(start,i+1));
-      const names=stack[stack.length-1] ??= new Set();
+  const stack = [];
+  const len = raw.length;
+  for (let i = 0; i < len; ++i) {
+    const ch = raw.charCodeAt(i);
+    if (ch === 123) stack.push(null); // '{'
+    else if (ch === 125) stack.pop(); // '}'
+    else if (ch === 34) { // '"'
+      const start = i;
+      let escaped = false;
+      while (++i < len) {
+        const c = raw.charCodeAt(i);
+        if (c === 34) break;
+        if (c === 92) { escaped = true; ++i; }
+      }
+      let next = i + 1;
+      while (next < len) {
+        const ws = raw.charCodeAt(next);
+        if (ws === 32 || ws === 9 || ws === 10 || ws === 13) ++next;
+        else break;
+      }
+      if (next >= len || raw.charCodeAt(next) !== 58) continue; // ':'
+      const key = escaped ? JSON.parse(raw.slice(start, i + 1)) : raw.slice(start + 1, i);
+      const names = stack[stack.length - 1] ??= new Set();
       if (names.has(key)) return true;
       names.add(key);
     }

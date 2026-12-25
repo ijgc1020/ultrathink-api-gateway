@@ -1,52 +1,10 @@
 import { IC } from './ssr_kit.js';
+import { getUiBundle } from './ui_bundle.js';
 
-const copy = {
-  en: {
-    sub:'Review electronic invoices, check plot boundaries and test your storefront. No account needed for individual checks.',
-    tabs:['E-invoices','EUDR maps','Website checks','Commerce','APIs & data'],
-    invoice:'Check an invoice', map:'Review a plot', choose:'Choose a file', drop:'or drop it here',
-    paste:'Paste', check:'Check invoice', checkMap:'Check geometry', sample:'Try example', example:'Example',
-    clear:'Clear', print:'Print', preview:'Invoice preview', geo:'Plot preview', seller:'From', buyer:'To', net:'Net', tax:'Tax', gross:'Gross', prepaid:'Prepaid', rounding:'Rounding', due:'Amount due',
-    privacy:'Processed on our server when you run a check. Files are not saved.',
-    guide:'Check selected fields and totals against the original. The CSV is a review worksheet. Account assignment is separate.',
-    batch:'Process multiple files', tools:'More tools', wait:'Run a check to see the result here.', pass:'Checks passed', fail:'Needs review',
-    search:'Find a tool', empty:'No matching tools.', pro:'Verify key', run:'Run check',
-  },
-  de: {
-    sub:'E-Rechnungen prüfen, Flächen abgleichen und den eigenen Shop testen. Einzelprüfungen ohne Anmeldung.',
-    tabs:['E-Rechnung','EUDR-Karten','Webseite','Handel','APIs & Daten'],
-    invoice:'Rechnung prüfen', map:'Fläche prüfen', choose:'Datei wählen', drop:'oder hier ablegen',
-    paste:'Einfügen', check:'Rechnung prüfen', checkMap:'Geometrie prüfen', sample:'Beispiel testen', example:'Beispiel',
-    clear:'Leeren', print:'Drucken', preview:'Rechnungsvorschau', geo:'Kartenvorschau', seller:'Von', buyer:'An', net:'Netto', tax:'Steuer', gross:'Brutto', prepaid:'Anzahlung', rounding:'Rundung', due:'Offener Betrag',
-    privacy:'Verarbeitung auf dem Server erst bei der Prüfung. Keine Dateispeicherung.',
-    guide:'Prüfen Sie Felder und Summen am Original. Die Prüf-CSV enthält keine Kontierung für DATEV.',
-    batch:'Mehrere Dateien prüfen', tools:'Weitere Werkzeuge', wait:'Nach der Prüfung erscheint hier das Ergebnis.', pass:'Prüfungen bestanden', fail:'Prüfung erforderlich',
-    search:'Werkzeug suchen', empty:'Keine Treffer.', pro:'Schlüssel prüfen', run:'Prüfen',
-  },
-  fr: {
-    sub:'Vérifiez vos factures électroniques, les limites de vos parcelles et votre boutique. Les contrôles individuels sont sans inscription.',
-    tabs:['Factur-X','Cartes RDUE','Site web','Commerce','API et données'],
-    invoice:'Vérifier une facture', map:'Vérifier une parcelle', choose:'Choisir un fichier', drop:'ou le déposer ici',
-    paste:'Coller', check:'Vérifier la facture', checkMap:'Vérifier le tracé', sample:'Essayer un exemple', example:'Exemple',
-    clear:'Effacer', print:'Imprimer', preview:'Aperçu de la facture', geo:'Aperçu du tracé', seller:'De', buyer:'À', net:'HT', tax:'TVA', gross:'TTC', prepaid:'Acompte', rounding:'Arrondi', due:'Solde à payer',
-    privacy:'Traitement sur le serveur au lancement du contrôle. Aucun fichier conservé.',
-    guide:'Vérifiez les champs et les totaux avec la facture. Le CSV de contrôle ne contient aucune imputation comptable.',
-    batch:'Traiter plusieurs fichiers', tools:'Autres outils', wait:'Lancez le contrôle pour afficher le résultat.', pass:'Contrôles réussis', fail:'À vérifier',
-    search:'Rechercher un outil', empty:'Aucun résultat.', pro:'Vérifier la clé', run:'Vérifier',
-  },
-  es: {
-    sub:'Revisa facturas electrónicas, comprueba los límites de parcelas y analiza tu tienda. Las consultas individuales no requieren registro.',
-    tabs:['Facturas','Mapas EUDR','Sitio web','Comercio','API y datos'],
-    invoice:'Revisa una factura', map:'Revisa una parcela', choose:'Elige un archivo', drop:'o suéltalo aquí',
-    paste:'Pegar', check:'Revisar factura', checkMap:'Revisar geometría', sample:'Probar ejemplo', example:'Ejemplo',
-    clear:'Borrar', print:'Imprimir', preview:'Vista de la factura', geo:'Vista de la parcela', seller:'De', buyer:'Para', net:'Neto', tax:'IVA', gross:'Bruto', prepaid:'Anticipo', rounding:'Redondeo', due:'Por pagar',
-    privacy:'Procesamos el archivo en el servidor al iniciar la revisión. No se guarda.',
-    guide:'Coteja los datos y los totales con el original. El CSV de revisión no incluye cuentas contables.',
-    batch:'Procesar varios archivos', tools:'Más herramientas', wait:'Ejecuta una revisión para ver el resultado.', pass:'Revisión superada', fail:'Requiere atención',
-    search:'Buscar herramienta', empty:'Sin resultados.', pro:'Verificar clave', run:'Revisar',
-  },
+export const labels = (lang) => {
+  const copy = getUiBundle().i18n.workbench;
+  return copy[lang] || copy.en;
 };
-export const labels = lang => copy[lang] || copy.en;
 
 function exampleInvoice(c) {
   return `<article class="receipt"><header><b>RE-2026-1048</b><time>01.12.2026</time></header><dl><dt>${c.seller}</dt><dd>Nordic Precision GmbH</dd><dt>${c.buyer}</dt><dd>AlpenTech Industrie AG</dd></dl><dl><dt>${c.net}</dt><dd>2,000.00 EUR</dd><dt>${c.tax}</dt><dd>380.00 EUR</dd></dl><div class="balance"><span>${c.due}</span><b>2,380.00 EUR</b></div></article>`;

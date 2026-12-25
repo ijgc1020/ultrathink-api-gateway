@@ -98,6 +98,8 @@ export function buildOpenApiJson(origin) {
 export function buildOpenApi(origin) {
   const o = String(origin || 'https://api.eurocompliancestudio.com').replace(/\/+$/, '');
   const hit = SPEC_MEMO.get(o);
-  if (hit) return hit;
-  return memoSet(SPEC_MEMO, o, JSON.parse(buildOpenApiJson(o)), 16);
+  if (hit) return structuredClone(hit);
+  const parsed = JSON.parse(buildOpenApiJson(o));
+  memoSet(SPEC_MEMO, o, parsed, 16);
+  return structuredClone(parsed);
 }

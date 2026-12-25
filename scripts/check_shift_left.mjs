@@ -61,6 +61,7 @@ for (const rel of [
   '.semgrep/workers-rules.yml',
   'test_fuzz_properties.mjs',
   'test_v4110_overdrive.mjs',
+  'test_v4120_omega.mjs',
 ]) {
   check(existsSync(join(root, rel)), `Missing Shift-Left gate file: ${rel}`);
 }
@@ -73,8 +74,8 @@ if (process.argv.includes('--bundle')) {
   if (m) {
     const rawKib = Number(m[1]);
     const gzipKib = Number(m[2]);
-    check(gzipKib <= 250, `Worker gzip bundle (${gzipKib} KiB) exceeded 250 KiB budget`);
-    console.log(`Bundle budget OK: ${rawKib} KiB raw / ${gzipKib} KiB gzip (limit 250 KiB)`);
+    check(gzipKib <= 200, `Worker gzip bundle (${gzipKib} KiB) exceeded 200 KiB budget`);
+    console.log(`Bundle budget OK: ${rawKib} KiB raw / ${gzipKib} KiB gzip (limit 200 KiB)`);
   }
 }
 

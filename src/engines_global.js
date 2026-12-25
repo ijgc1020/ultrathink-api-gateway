@@ -3,7 +3,7 @@ import { lookupPublished } from './hts.js';
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
 import { FeedUnavailable } from './engines_core.js';
-import { clampInt, completeJson, completeRecord, fetchJson, fetchText, hasAsciiControl, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
+import { clampInt, completeJson, completeRecord, fetchJson, fetchText, hasAsciiControl, hasText, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray, validPage } from './utils.js';
 export { completeJson, completeRecord };
 
 const TW_INDUSTRY_MAP = {
@@ -38,10 +38,7 @@ function inputError(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
 
-// These feeds request the first page only. A positive count with no rows is inconsistent.
-function validPage(rows, total) {
-  return Array.isArray(rows) && Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0);
-}
+// These feeds request the first page only. Uses shared validPage(rows, total) from utils.js.
 
 // The same TWSE endpoint serves a JSON array or a UTF-8 CSV file. Parse
 // complete records, including embedded newlines, before filtering by symbol.
@@ -276,7 +273,6 @@ export class KybInvalidInput extends Error {
   }
 }
 
-const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
 const rowObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 function requirePayload(ok, source) {
@@ -597,7 +593,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   const tasks = [], feeds = [];
   let anyStale = false;
   let earliestStaleAt = '';
-  const loadFeed = async (cacheKeyParts, loadFn) => {
+  const loadFeed = async (cacheKeyParts, loadFn, allowStale = false) => {
     if (!shared) return loadFn();
     const res = await runEdgeCached(
       JSON.stringify(['recall-v1', ...cacheKeyParts]),
@@ -605,7 +601,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
       async () => ({ rows: await loadFn(), fetched: new Date().toISOString() }),
       ctx,
       null,
-      { staleIfErrorSec: 86400 },
+      { staleIfErrorSec: allowStale ? 86400 : 0, clone: false },
     );
     if (res.stale || res.cacheStatus === 'STALE-IF-ERROR') {
       anyStale = true;
@@ -639,7 +635,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
             category: rec.categorie_produit || '', risks: rec.risques_encourus || '', official_url: rec.lien_vers_la_fiche_rappel || '',
           }];
         });
-      });
+      }, !cleanQ && !barcode);
       return rows.slice(0, Math.min(25, safeLimit));
     })());
   }
@@ -671,7 +667,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
             brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
             category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',
           }));
-      });
+      }, !qKey && !barcode);
       return rows.slice(0, Math.min(15, safeLimit));
     })());
   }
@@ -690,7 +686,7 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
           source: 'EU_RASFF', reference: it.link.split('/').pop() || '', published_date: it.pubDate,
           brand: '', product: it.title, gtin: '', category: 'Food/Feed/FCM', risks: 'EU RASFF Safety Notification', official_url: it.link,
         }));
-      });
+      }, !query.trim() && !barcode);
       const qLow = String(query || '').toLowerCase();
       return allNotices
         .filter((it) => !qLow || it.product.toLowerCase().includes(qLow))

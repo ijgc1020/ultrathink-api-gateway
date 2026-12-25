@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
+import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, findTagEnd, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -69,18 +69,6 @@ function isValidIbanMod97(iban) {
     else { const v = code - 55; rem = (rem * 100 + v) % 97; }
   }
   return rem === 1;
-}
-
-/** Find closing '>' outside quoted XML attribute values. */
-function findTagEnd(lower, from) {
-  let q = '';
-  for (let i = from; i < lower.length; i++) {
-    const ch = lower[i];
-    if (q) { if (ch === q) q = ''; }
-    else if (ch === '"' || ch === "'") q = ch;
-    else if (ch === '>') return i;
-  }
-  return -1;
 }
 
 /** Linear-time, ReDoS-safe XML attribute matcher for schemeID / ID = "<value>". */
@@ -515,17 +503,44 @@ function boxesDisjoint(a, b) {
   return a[1] < b[0] || b[1] < a[0] || a[3] < b[2] || b[3] < a[2];
 }
 
-function disjointShells(a, b, budget) {
-  budget.left -= a.length * b.length;
-  if (budget.left < 0) return false;
-  if (boxesDisjoint(ringBounds(a), ringBounds(b))) return true;
-  if (inside(a[0], b) || inside(b[0], a)) return false;
-  for (let i = 1; i < a.length; i++) {
-    for (let j = 1; j < b.length; j++) {
-      if (segmentsIntersect(a[i-1], a[i], b[j-1], b[j])) return false;
+function ringsIntersect(a, b) {
+  const na = a.length - 1;
+  const nb = b.length - 1;
+  if (na <= 0 || nb <= 0) return false;
+  const edges = [];
+  for (let i = 0; i < na; i++) {
+    const p = a[i], q = a[i + 1];
+    edges.push({ g: 0, a: p, b: q, minX: p[0] < q[0] ? p[0] : q[0], maxX: p[0] > q[0] ? p[0] : q[0], minY: p[1] < q[1] ? p[1] : q[1], maxY: p[1] > q[1] ? p[1] : q[1] });
+  }
+  for (let i = 0; i < nb; i++) {
+    const p = b[i], q = b[i + 1];
+    edges.push({ g: 1, a: p, b: q, minX: p[0] < q[0] ? p[0] : q[0], maxX: p[0] > q[0] ? p[0] : q[0], minY: p[1] < q[1] ? p[1] : q[1], maxY: p[1] > q[1] ? p[1] : q[1] });
+  }
+  const k = edges.length;
+  edges.sort((u, v) => u.minX - v.minX);
+  for (let u = 0; u < k; u++) {
+    const e1 = edges[u];
+    const maxX1 = e1.maxX + 1e-12;
+    const minY1 = e1.minY - 1e-12;
+    const maxY1 = e1.maxY + 1e-12;
+    const g1 = e1.g;
+    for (let v = u + 1; v < k; v++) {
+      const e2 = edges[v];
+      if (e2.minX > maxX1) break;
+      if (e2.g === g1) continue;
+      if (e2.minY > maxY1 || e2.maxY < minY1) continue;
+      if (segmentsIntersect(e1.a, e1.b, e2.a, e2.b)) return true;
     }
   }
-  return true;
+  return false;
+}
+
+function disjointShells(a, b, budget) {
+  if (boxesDisjoint(ringBounds(a), ringBounds(b))) return true;
+  budget.left -= a.length * b.length;
+  if (budget.left < 0) return false;
+  if (inside(a[0], b) || inside(b[0], a)) return false;
+  return !ringsIntersect(a, b);
 }
 
 function checkPolygon(poly, errors, warnings, fixes, budget) {
@@ -543,22 +558,14 @@ function checkPolygon(poly, errors, warnings, fixes, budget) {
     const ringBox = ringBounds(ring);
     for (let rIdx = 0; rIdx < rings.length; rIdx++) {
       const other = rings[rIdx];
+      if (rIdx > 0 && boxesDisjoint(ringBox, bounds[rIdx])) continue;
       budget.left -= ring.length * other.length;
       if (budget.left < 0) {
         errors.push('TRACES-LIMIT: Split this plot for a more detailed topology check.');
         return null;
       }
-      if (rIdx > 0 && boxesDisjoint(ringBox, bounds[rIdx])) continue;
-      let invalid = rIdx === 0 ? !inside(ring[0], other) :
-        inside(ring[0], other) || inside(other[0], ring);
-      for (let i = 1; i < ring.length && !invalid; i++) {
-        for (let j = 1; j < other.length; j++) {
-          if (segmentsIntersect(ring[i - 1], ring[i], other[j - 1], other[j])) {
-            invalid = true;
-            break;
-          }
-        }
-      }
+      const invalid = (rIdx === 0 ? !inside(ring[0], other) : inside(ring[0], other) || inside(other[0], ring))
+        || ringsIntersect(ring, other);
       if (invalid) {
         errors.push('TRACES-INTERIOR: An interior ring crosses, overlaps or lies outside its plot.');
         return null;

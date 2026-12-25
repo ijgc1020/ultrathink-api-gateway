@@ -16,6 +16,7 @@ const record = value => () => Response.json(value);
 async function setup(t, path = route) {
   clearL1EdgeCache();
   const calls = [];
+  const verifyHosts = [];
   const replies = {
     verify:record({isValid:true}),
     submissions:record({name:'Example Inc.',cik,tickers:['GOOGL'],filings:{recent:{form:[]}}}),
@@ -29,6 +30,7 @@ async function setup(t, path = route) {
       : pathname.includes('/submissions/') ? 'submissions' : pathname.includes('/companyfacts/') ? 'facts'
       : hostname === 'api.usaspending.gov' ? 'awards' : 'unexpected';
     calls.push(source);
+    if (source === 'verify') verifyHosts.push(hostname);
     if (source === 'unexpected') issues.push('unrecognized request');
     if (source === 'verify' || source === 'settle') {
       const terms = JSON.parse(init.body).paymentRequirements;
@@ -44,6 +46,7 @@ async function setup(t, path = route) {
   assert.deepEqual(calls,[]);
   async function run({network=BASE_NETWORK, amount='20000', value='20000'}={}) {
     calls.length = 0;
+    verifyHosts.length = 0;
     const accepted = {...terms.find(a=>a.network===network),amount};
     const payload = network === BASE_NETWORK
       ? {signature:'0x'+'aa'.repeat(65),authorization:{to:accepted.payTo,value}}
@@ -51,7 +54,7 @@ async function setup(t, path = route) {
     const fixture = toBase64Utf8(JSON.stringify({x402Version:2,accepted,payload}));
     return worker.fetch(new Request(origin+path,{headers:{'payment-signature':fixture}}),{},{});
   }
-  return {run,calls,replies};
+  return {run,calls,verifyHosts,replies};
 }
 
 test('Either chain requires the exact quoted amount before verification. EVM authorization agrees', async t => {
@@ -81,7 +84,7 @@ const badResponses = [
 ];
 for (const phase of ['verify','settle']) {
   test('Incomplete '+phase+' response cannot return data, issue a receipt or submit a second time',async t=>{
-    const {run,replies,calls} = await setup(t);
+    const {run,replies,calls,verifyHosts} = await setup(t);
     const verify = phase==='verify';
     const ok = verify ? {isValid:true} : {success:true,transaction:'offline',network:BASE_NETWORK};
     for (const reply of [...badResponses, ...(!verify ? [record({success:false,status:'pending'})] : [])]) {
@@ -94,8 +97,13 @@ for (const phase of ['verify','settle']) {
       assert.equal(doc.settled,verify ? false : null);
       assert.equal(doc.insider_trades,undefined);
       assert.ok(!response.headers.has('payment-response') && !response.headers.has('payment-required'));
-      assert.deepEqual(calls.filter(x=>x==='verify' || x==='settle'),verify ? ['verify'] : ['verify','settle']);
-      if (verify) assert.deepEqual(calls,['verify']);
+      if (verify) {
+        // Read-only /verify may fail over across distinct configured facilitators (at most once each), never executing engine or /settle.
+        assert.ok(calls.length >= 1 && calls.length <= 2 && calls.every(x => x === 'verify'));
+        assert.equal(new Set(verifyHosts).size, verifyHosts.length, 'Never retry /verify on the same facilitator');
+      } else {
+        assert.deepEqual(calls.filter(x=>x==='verify' || x==='settle'),['verify','settle']);
+      }
     }
   });
 }

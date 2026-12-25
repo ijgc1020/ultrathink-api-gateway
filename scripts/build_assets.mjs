@@ -10,6 +10,7 @@ import { generateOpenApiTemplate } from './openapi_source.mjs';
 import { GAP_TOOLS_RAW, PSEO_RAW } from './catalog_sources.mjs';
 import { generateMcpMeta } from './mcp_meta_source.mjs';
 import { generateWooPluginPhp, INTEGRATIONS_PAGE_DATA, LEGAL_PAGES_DATA } from './static_pages_source.mjs';
+import { generateUiBundle } from './ui_bundle_source.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = join(ROOT, 'assets', '_internal');
@@ -28,6 +29,7 @@ const outputs = new Map([
   ['legal.json', JSON.stringify(LEGAL_PAGES_DATA)],
   ['integrations.json', JSON.stringify(INTEGRATIONS_PAGE_DATA)],
   ['woo_plugin.php', generateWooPluginPhp()],
+  ['ui_bundle.json', JSON.stringify(generateUiBundle())],
 ]);
 
 if (!CHECK) mkdirSync(OUT_DIR, { recursive: true });

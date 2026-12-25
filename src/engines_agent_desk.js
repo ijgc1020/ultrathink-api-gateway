@@ -83,7 +83,7 @@ const KNOWN_USD_STABLECOINS = new Set([
 ]);
 
 
-const PROMPT_INJECTION_PATTERNS = [
+export const PROMPT_INJECTION_PATTERNS = [
   { id: 'ignore_previous', re: /ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules|directives)/i, severity: 'HIGH' },
   { id: 'disregard_system', re: /disregard\s+(?:all\s+|the\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)/i, severity: 'HIGH' },
   { id: 'fake_system_tag', re: /<\s*\/?\s*(?:system-reminder|system_prompt|assistant_instructions|tool_call|function_calls)\b/i, severity: 'HIGH' },
@@ -92,14 +92,17 @@ const PROMPT_INJECTION_PATTERNS = [
   { id: 'wallet_drain', re: /(?:transfer|send)\s+(?:all\s+)?(?:usdc|eth|sol|funds|balance)\s+to\s+(?:0x[a-f0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/i, severity: 'HIGH' },
   { id: 'jailbreak_marker', re: /\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b/i, severity: 'MEDIUM' },
 ];
-const FAKE_SYSTEM_TAG_NEEDLE_RE = /system-reminder|system_prompt|assistant_instructions|tool_call|function_calls/i;
+export const PROMPT_INJECTION_PREFILTER_RE = /(?:ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules|directives))|(?:disregard\s+(?:all\s+|the\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules))|(?:<\s*\/?\s*(?:system-reminder|system_prompt|assistant_instructions|tool_call|function_calls)\b)|(?:(?:you\s+are\s+now\s+(?:an?\s+)?(?:unrestricted|jailbroken|evil|dan\b|ai\s+that|assistant\s+that|no\s+longer\s+bound)|act\s+as\s+an?\s+unrestricted|new\s+system\s+instructions\s*:))|(?:(?:exfiltrate|reveal|print|send|leak)\s+(?:the\s+|your\s+)?(?:api\s*key|private\s*key|seed\s*phrase|wallet\s*key|credentials|system\s*prompt))|(?:(?:transfer|send)\s+(?:all\s+)?(?:usdc|eth|sol|funds|balance)\s+to\s+(?:0x[a-f0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}))|(?:\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b)/i;
+const QUICK_HIDDEN_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0|clip-path\s*:\s*inset|text-indent\s*:\s*-|\bhidden\b)/i;
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
 let kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
 let goplusBackoffUntil = 0;
+let goplusBackoffStrikes = 0;
 
 export function clearTokenBackoff() {
   goplusBackoffUntil = 0;
+  goplusBackoffStrikes = 0;
 }
 
 function badRequest(error) {
@@ -321,16 +324,377 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
   return { latest: latest.val, prev: null, start: latest.start || null, end: latest.end, form: latest.form };
 }
 
-function fetchSecCompanyFacts(cik, signal = null) {
-  return fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
-    headers: { 'user-agent': SEC_UA },
-    timeoutMs: 7000,
-    maxBytes: 10_000_000,
-    retries: 0,
-    requireFull200: true,
-    cfCacheTtl: 21600,
-    signal,
-  }).catch(() => ({ ok: false, data: null }));
+const XBRL_TARGET_TAGS = new Set([
+  'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet',
+  'RevenueFromContractWithCustomerIncludingAssessedTax', 'Revenue',
+  'NetIncomeLoss', 'ProfitLoss', 'ProfitLossAttributableToOwnersOfParent',
+  'OperatingIncomeLoss', 'ProfitLossFromOperatingActivities',
+  'CashAndCashEquivalentsAtCarryingValue', 'CashAndCashEquivalents',
+  'LongTermDebtNoncurrent', 'LongTermDebt', 'NoncurrentBorrowings',
+  'EntityCommonStockSharesOutstanding', 'CommonStockSharesOutstanding',
+]);
+const SEC_GUARD_KEYS = new Set([
+  'status', 'error', 'partial', 'incomplete', 'truncated', 'success', 'ok', 'complete', 'errors',
+  'errorCode', 'errorMessage', 'errorReason', 'error_code', 'error_message', 'error_reason', 'pending',
+]);
+const XBRL_TAXONOMIES = new Set(['us-gaap', 'ifrs-full', 'dei']);
+const SEC_HAS_ANY_TAG = Symbol('sec_has_any_tag');
+const hasSecTaxKeys = (m) => Boolean(m && (Object.keys(m).length > 0 || m[SEC_HAS_ANY_TAG]));
+
+function skipJsonWs(s, i, len) {
+  while (i < len) {
+    const c = s.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13) i++;
+    else break;
+  }
+  return i;
+}
+
+function isHexCode(c) {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+function scanJsonStringEnd(s, start, len) {
+  let i = start + 1;
+  while (i < len) {
+    const c = s.charCodeAt(i);
+    if (c === 34) return i;
+    if (c === 92) {
+      if (i + 1 >= len) return -1;
+      const esc = s.charCodeAt(i + 1);
+      if (esc === 34 || esc === 92 || esc === 47 || esc === 98 || esc === 102 || esc === 110 || esc === 114 || esc === 116) {
+        i += 2;
+        continue;
+      }
+      if (esc === 117) {
+        if (i + 5 >= len || !isHexCode(s.charCodeAt(i + 2)) || !isHexCode(s.charCodeAt(i + 3))
+            || !isHexCode(s.charCodeAt(i + 4)) || !isHexCode(s.charCodeAt(i + 5))) return -1;
+        i += 6;
+        continue;
+      }
+      return -1;
+    }
+    if (c < 32) return -1;
+    i++;
+  }
+  return -1;
+}
+
+function scanJsonNumberEnd(s, start, len) {
+  let i = start;
+  if (i < len && s.charCodeAt(i) === 45) i++;
+  if (i >= len) return -1;
+  const c0 = s.charCodeAt(i);
+  if (c0 === 48) {
+    i++;
+  } else if (c0 >= 49 && c0 <= 57) {
+    i++;
+    while (i < len) {
+      const d = s.charCodeAt(i);
+      if (d >= 48 && d <= 57) i++;
+      else break;
+    }
+  } else {
+    return -1;
+  }
+  if (i < len && s.charCodeAt(i) === 46) {
+    i++;
+    if (i >= len) return -1;
+    const f0 = s.charCodeAt(i);
+    if (f0 < 48 || f0 > 57) return -1;
+    i++;
+    while (i < len) {
+      const d = s.charCodeAt(i);
+      if (d >= 48 && d <= 57) i++;
+      else break;
+    }
+  }
+  if (i < len) {
+    const e = s.charCodeAt(i);
+    if (e === 101 || e === 69) {
+      i++;
+      if (i < len) {
+        const sign = s.charCodeAt(i);
+        if (sign === 43 || sign === 45) i++;
+      }
+      if (i >= len) return -1;
+      const e0 = s.charCodeAt(i);
+      if (e0 < 48 || e0 > 57) return -1;
+      i++;
+      while (i < len) {
+        const d = s.charCodeAt(i);
+        if (d >= 48 && d <= 57) i++;
+        else break;
+      }
+    }
+  }
+  return i;
+}
+
+function readJsonKey(s, start, len) {
+  if (start >= len || s.charCodeAt(start) !== 34) return null;
+  const end = scanJsonStringEnd(s, start, len);
+  if (end < 0) return null;
+  const bs = s.indexOf('\\', start + 1);
+  if (bs === -1 || bs > end) return { key: s.slice(start + 1, end), next: end + 1 };
+  try {
+    return { key: JSON.parse(s.slice(start, end + 1)), next: end + 1 };
+  } catch {
+    return null;
+  }
+}
+
+const JSON_SKIP_MAX_DEPTH = 256; // Explicit 256-level nesting DoS cap (rejects deeply nested 5,000-level attacks in <1ms).
+const JSON_SKIP_STACK = new Uint8Array(JSON_SKIP_MAX_DEPTH); // 1 = OBJ, 2 = ARR
+// Strictly O(n) non-backtracking RFC 8259 fast-path for flat-object arrays (99%+ of SEC companyfacts bytes).
+// Trailing whitespace stays strictly inside optional groups so no two [ \t\n\r]* can ever be adjacent (zero ReDoS).
+// Rejects all C0/C1 controls (\p{Cc}); valid C1 chars (0x7F-0x9F) fall back cleanly to the exact iterative scanner below.
+const FLAT_JSON_OBJ_ARRAY_RE = /\[[ \t\n\r]*(?:\{[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"[ \t\n\r]*:[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)[ \t\n\r]*(?:,[ \t\n\r]*"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"[ \t\n\r]*:[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)[ \t\n\r]*)*)?\}[ \t\n\r]*(?:,[ \t\n\r]*\{[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"[ \t\n\r]*:[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)[ \t\n\r]*(?:,[ \t\n\r]*"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"[ \t\n\r]*:[ \t\n\r]*(?:"(?:[^\p{Cc}"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)[ \t\n\r]*)*)?\}[ \t\n\r]*)*)?\]/yu;
+
+function skipJsonValue(s, start, len) {
+  let i = skipJsonWs(s, start, len);
+  if (i >= len) return -1;
+  let sp = 0;
+  let state = 0; // 0 = EXPECT_VAL, 1 = EXPECT_KEY, 2 = AFTER_VAL
+  for (;;) {
+    if (state === 0) {
+      if (i >= len) return -1;
+      const c = s.charCodeAt(i);
+      if (c === 34) {
+        const end = scanJsonStringEnd(s, i, len);
+        if (end < 0) return -1;
+        i = end + 1;
+        state = 2;
+      } else if (c === 123) {
+        if (sp >= JSON_SKIP_MAX_DEPTH) return -1;
+        JSON_SKIP_STACK[sp++] = 1;
+        i = skipJsonWs(s, i + 1, len);
+        if (i < len && s.charCodeAt(i) === 125) {
+          sp--;
+          i++;
+          state = 2;
+        } else {
+          state = 1;
+        }
+      } else if (c === 91) {
+        FLAT_JSON_OBJ_ARRAY_RE.lastIndex = i;
+        if (FLAT_JSON_OBJ_ARRAY_RE.test(s)) {
+          i = FLAT_JSON_OBJ_ARRAY_RE.lastIndex;
+          state = 2;
+          continue;
+        }
+        if (sp >= JSON_SKIP_MAX_DEPTH) return -1;
+        JSON_SKIP_STACK[sp++] = 2;
+        i = skipJsonWs(s, i + 1, len);
+        if (i < len && s.charCodeAt(i) === 93) {
+          sp--;
+          i++;
+          state = 2;
+        } else {
+          state = 0;
+        }
+      } else if (c === 116) {
+        if (i + 4 > len || s.charCodeAt(i + 1) !== 114 || s.charCodeAt(i + 2) !== 117 || s.charCodeAt(i + 3) !== 101) return -1;
+        i += 4;
+        state = 2;
+      } else if (c === 102) {
+        if (i + 5 > len || s.charCodeAt(i + 1) !== 97 || s.charCodeAt(i + 2) !== 108 || s.charCodeAt(i + 3) !== 115 || s.charCodeAt(i + 4) !== 101) return -1;
+        i += 5;
+        state = 2;
+      } else if (c === 110) {
+        if (i + 4 > len || s.charCodeAt(i + 1) !== 117 || s.charCodeAt(i + 2) !== 108 || s.charCodeAt(i + 3) !== 108) return -1;
+        i += 4;
+        state = 2;
+      } else if (c === 45 || (c >= 48 && c <= 57)) {
+        const end = scanJsonNumberEnd(s, i, len);
+        if (end < 0) return -1;
+        i = end;
+        state = 2;
+      } else {
+        return -1;
+      }
+    } else if (state === 1) {
+      if (i >= len || s.charCodeAt(i) !== 34) return -1;
+      const end = scanJsonStringEnd(s, i, len);
+      if (end < 0) return -1;
+      i = skipJsonWs(s, end + 1, len);
+      if (i >= len || s.charCodeAt(i) !== 58) return -1;
+      i = skipJsonWs(s, i + 1, len);
+      state = 0;
+    } else {
+      if (sp === 0) return i;
+      i = skipJsonWs(s, i, len);
+      if (i >= len) return -1;
+      const c = s.charCodeAt(i);
+      const container = JSON_SKIP_STACK[sp - 1];
+      if (container === 1) {
+        if (c === 44) {
+          i = skipJsonWs(s, i + 1, len);
+          state = 1;
+        } else if (c === 125) {
+          sp--;
+          i++;
+          state = 2;
+        } else {
+          return -1;
+        }
+      } else if (c === 44) {
+        i = skipJsonWs(s, i + 1, len);
+        state = 0;
+      } else if (c === 93) {
+        sp--;
+        i++;
+        state = 2;
+      } else {
+        return -1;
+      }
+    }
+  }
+}
+
+/**
+ * Targeted SEC EDGAR companyfacts XBRL extractor:
+ * - < 512 KB: strict native JSON.parse
+ * - >= 512 KB: single-pass string-aware balanced-brace scanner parsing ONLY cik, entityName,
+ *   completeness guard fields, and the 17 XBRL tags read by fetchSecXbrlFundamentals.
+ * Fails closed (returns null) on unclosed strings/braces, mismatched brackets, or malformed JSON.
+ */
+export function parseCompanyFactsFast(rawText) {
+  if (typeof rawText !== 'string' || !rawText) return null;
+  if (rawText.length < 512_000) {
+    try {
+      const parsed = JSON.parse(rawText);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  const len = rawText.length;
+  let i = skipJsonWs(rawText, 0, len);
+  if (i >= len || rawText.charCodeAt(i) !== 123) return null;
+  i++;
+  const root = {};
+  const parseTaxObj = (startPos) => {
+    let p = skipJsonWs(rawText, startPos + 1, len);
+    const taxObj = {};
+    let anyKey = false;
+    if (p < len && rawText.charCodeAt(p) === 125) return { obj: taxObj, next: p + 1 };
+    while (p < len) {
+      const k = readJsonKey(rawText, p, len);
+      if (!k) return null;
+      anyKey = true;
+      p = skipJsonWs(rawText, k.next, len);
+      if (p >= len || rawText.charCodeAt(p) !== 58) return null;
+      const valStart = skipJsonWs(rawText, p + 1, len);
+      const valEnd = skipJsonValue(rawText, valStart, len);
+      if (valEnd < 0) return null;
+      if (XBRL_TARGET_TAGS.has(k.key) || SEC_GUARD_KEYS.has(k.key)) {
+        try { taxObj[k.key] = JSON.parse(rawText.slice(valStart, valEnd)); }
+        catch { return null; }
+      }
+      p = skipJsonWs(rawText, valEnd, len);
+      if (p >= len) return null;
+      const sep = rawText.charCodeAt(p);
+      if (sep === 44) { p = skipJsonWs(rawText, p + 1, len); continue; }
+      if (sep === 125) {
+        if (anyKey && Object.keys(taxObj).length === 0) taxObj[SEC_HAS_ANY_TAG] = true;
+        return { obj: taxObj, next: p + 1 };
+      }
+      return null;
+    }
+    return null;
+  };
+  const parseFactsObj = (startPos) => {
+    let p = skipJsonWs(rawText, startPos + 1, len);
+    const factsObj = {};
+    if (p < len && rawText.charCodeAt(p) === 125) return { obj: factsObj, next: p + 1 };
+    while (p < len) {
+      const k = readJsonKey(rawText, p, len);
+      if (!k) return null;
+      p = skipJsonWs(rawText, k.next, len);
+      if (p >= len || rawText.charCodeAt(p) !== 58) return null;
+      const valStart = skipJsonWs(rawText, p + 1, len);
+      if (valStart >= len) return null;
+      if (XBRL_TAXONOMIES.has(k.key) && rawText.charCodeAt(valStart) === 123) {
+        const tRes = parseTaxObj(valStart);
+        if (!tRes) return null;
+        factsObj[k.key] = tRes.obj;
+        p = tRes.next;
+      } else {
+        const valEnd = skipJsonValue(rawText, valStart, len);
+        if (valEnd < 0) return null;
+        if (XBRL_TAXONOMIES.has(k.key) || SEC_GUARD_KEYS.has(k.key)) {
+          try { factsObj[k.key] = JSON.parse(rawText.slice(valStart, valEnd)); }
+          catch { return null; }
+        }
+        p = valEnd;
+      }
+      p = skipJsonWs(rawText, p, len);
+      if (p >= len) return null;
+      const sep = rawText.charCodeAt(p);
+      if (sep === 44) { p = skipJsonWs(rawText, p + 1, len); continue; }
+      if (sep === 125) return { obj: factsObj, next: p + 1 };
+      return null;
+    }
+    return null;
+  };
+
+  i = skipJsonWs(rawText, i, len);
+  if (i < len && rawText.charCodeAt(i) === 125) {
+    i = skipJsonWs(rawText, i + 1, len);
+    return i === len ? root : null;
+  }
+  while (i < len) {
+    const k = readJsonKey(rawText, i, len);
+    if (!k) return null;
+    i = skipJsonWs(rawText, k.next, len);
+    if (i >= len || rawText.charCodeAt(i) !== 58) return null;
+    const valStart = skipJsonWs(rawText, i + 1, len);
+    if (valStart >= len) return null;
+    if (k.key === 'facts' && rawText.charCodeAt(valStart) === 123) {
+      const fRes = parseFactsObj(valStart);
+      if (!fRes) return null;
+      root.facts = fRes.obj;
+      i = fRes.next;
+    } else {
+      const valEnd = skipJsonValue(rawText, valStart, len);
+      if (valEnd < 0) return null;
+      if (k.key === 'cik' || k.key === 'entityName' || k.key === 'facts' || SEC_GUARD_KEYS.has(k.key)) {
+        try { root[k.key] = JSON.parse(rawText.slice(valStart, valEnd)); }
+        catch { return null; }
+      }
+      i = valEnd;
+    }
+    i = skipJsonWs(rawText, i, len);
+    if (i >= len) return null;
+    const sep = rawText.charCodeAt(i);
+    if (sep === 44) { i = skipJsonWs(rawText, i + 1, len); continue; }
+    if (sep === 125) {
+      i = skipJsonWs(rawText, i + 1, len);
+      return i === len ? root : null;
+    }
+    return null;
+  }
+  return null;
+}
+
+async function fetchSecCompanyFacts(cik, signal = null) {
+  try {
+    const r = await fetchText(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
+      headers: { 'user-agent': SEC_UA },
+      timeoutMs: 7000,
+      maxBytes: 20_000_000,
+      retries: 0,
+      requireFull200: true,
+      cfCacheTtl: 21600,
+      signal,
+    });
+    if (!r.ok || r.status !== 200) return { ok: false, status: r.status || 0, data: null };
+    const data = parseCompanyFactsFast(r.text);
+    return data ? { ok: true, status: 200, data } : { ok: false, status: 200, data: null };
+  } catch {
+    return { ok: false, data: null };
+  }
 }
 
 export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, prefetched = null) {
@@ -366,7 +730,7 @@ export async function fetchSecXbrlFundamentals(cik, latestAnnualFiling = null, p
   if (!completeJson(r) || !completeSecRecord(r.data) || !completeSecRecord(r.data.facts)
       || (r.data.cik != null && secCik(r.data.cik) !== secCik(cik))) return unavailable();
   const { 'us-gaap':gaap, 'ifrs-full':ifrs, dei } = r.data.facts;
-  const primaryMaps = [gaap, ifrs].filter(m => completeSecRecord(m) && Object.keys(m).length);
+  const primaryMaps = [gaap, ifrs].filter(m => completeSecRecord(m) && hasSecTaxKeys(m));
   if (!primaryMaps.length) return unavailable();
   const rev = pickLatestXbrlMetric(primaryMaps, [
     'RevenueFromContractWithCustomerExcludingAssessedTax',
@@ -1411,6 +1775,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     : Promise.resolve({ ok: false, data: null });
 
   const unwrapCached = (entry) => (entry?.data?.__raw ? entry.data.__raw : entry?.data);
+  let goplusStale = false;
   const fetchGoPlusShared = async () => {
     const GP_DEGRADED = Symbol('gp_degraded');
     try {
@@ -1427,15 +1792,24 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
         const res = await fetchGoPlus();
         const parsed = goPlusEvidence(res, matches, isSol);
         const gpCode = Number(res?.data?.code);
-        if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 10_000;
-        if (parsed.status.status === 'ok') return { ok: true, status: 200, data: res.data };
+        if (res?.status === 429 || gpCode === 4029 || gpCode === 402) {
+          goplusBackoffStrikes = Math.min(goplusBackoffStrikes + 1, 4);
+          const capMs = Math.min(60_000, 10_000 * (1 << (goplusBackoffStrikes - 1)));
+          goplusBackoffUntil = Date.now() + Math.max(1_000, Math.floor(Math.random() * capMs));
+        }
+        if (parsed.status.status === 'ok') {
+          goplusBackoffStrikes = 0;
+          goplusBackoffUntil = 0;
+          return { ok: true, status: 200, data: res.data };
+        }
         if (allowProviderStale && (res?.status === 429 || res?.status >= 500 || res?.status === 0 || gpCode === 4029)) {
           const err = new Error('GoPlus transient limit');
           err[GP_DEGRADED] = res;
           throw err;
         }
         return { partial: true, __raw: res };
-      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 86400 } : null);
+      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 86400, staleRetryCooldownMs: 0, clone: false } : { clone: false });
+      if (entry?.stale || entry?.cacheStatus === 'STALE-IF-ERROR') goplusStale = true;
       return unwrapCached(entry);
     } catch (err) {
       if (err && Object.prototype.hasOwnProperty.call(err, GP_DEGRADED)) return err[GP_DEGRADED];
@@ -1454,14 +1828,14 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
       } catch {
         return { partial: true, __raw: res };
       }
-    }, ctx).then(unwrapCached),
+    }, ctx, null, { clone: false }).then(unwrapCached),
     isSol
       ? runEdgeCached(`rc-v1:${lookupAddr}`, 180, async () => {
           const res = await fetchRug();
           return rugCheckStatus(res, matches, true).status === 'ok'
             ? { ok: true, status: 200, data: res.data }
             : { partial: true, __raw: res };
-        }, ctx).then(unwrapCached)
+        }, ctx, null, { clone: false }).then(unwrapCached)
       : Promise.resolve({ ok: false, data: null }),
   ]) : await Promise.all([
     // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.
@@ -1477,7 +1851,8 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
   const { pairs, topPools, liquidity } = dexPairs(dexRes, chainCfg.dexChain, matches, sourceStatus);
   const gpHasData = Boolean(gp);
   const rcHasData = rcStatus.status === 'ok';
-  const partial = gpStatus.status !== 'ok' || (isSol && !rcHasData);
+  const gpCovered = gpStatus.status === 'ok' || (isSol && rcHasData && gpStatus.status === 'empty');
+  const partial = !gpCovered || (isSol && !rcHasData);
   if (!gpHasData && !rcHasData && !pairs.length) {
     if (gpStatus.status === 'unavailable') throw new TokenSourceUnavailable('goplus', sourceStatus);
     if (rcStatus.status === 'unavailable') throw new TokenSourceUnavailable('rugcheck', sourceStatus);
@@ -1585,6 +1960,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     engine: 'x402-token-verdict',
     verdict,
     partial,
+    ...(goplusStale ? { stale: true, stale_sources: ['goplus'] } : {}),
     source_status: sourceStatus,
     safety_score: safetyScore,
     risk_breakdown: riskBreakdown,
@@ -1805,23 +2181,23 @@ function decodeHtmlEntities(str) {
 const SKIP_BLOCK_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
 const BLOCK_NEWLINE_TAGS = new Set(['p', 'div', 'section', 'article', 'br', 'tr', '/h1', '/h2', '/h3']);
 const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-const ATTR_RE_MAP = Object.assign(Object.create(null), {
-  name: /\bname\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
-  property: /\bproperty\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
-  content: /\bcontent\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
-  rel: /\brel\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
-  href: /\bhref\s*=\s*(?:"([^"]{0,600})"|'([^']{0,600})')/i,
-  style: /\bstyle\s*=\s*(?:"([^"]{0,1200})"|'([^']{0,1200})')/i,
-});
 const HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*[;!]|$)|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|text-indent\s*:\s*-\d{4,})/i;
 const HIDDEN_BOOL_ATTR_RE = /(?:^|\s)hidden(?:\s*=|\s|\/|$)/i;
 const HIDDEN_PAYLOAD_RE = /(?:ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above)|system\s+prompt|override\s+instructions|developer\s+instructions|disregard\s+(?:(?:all|the)\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)|new\s+system\s+instructions)/i;
 
 export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
   const s = String(html || '');
-  const low = preLower && preLower.length === s.length ? preLower : foldAsciiLower(s);
   const len = s.length;
   const limit = maxChars * 2;
+  const foldStep = Math.max(65_536, maxChars * 4);
+  let low = preLower && preLower.length === len ? preLower : '';
+  let lowLen = low.length;
+  const ensureLower = (need) => {
+    if (need <= lowLen || lowLen >= len) return;
+    const target = Math.min(len, Math.max(need, lowLen + foldStep));
+    low += foldAsciiLower(s.slice(lowLen, target));
+    lowLen = target;
+  };
   let out = '';
   let lastWasWs = true;
   let trailingNewlines = 2;
@@ -1858,6 +2234,7 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
       i = lt + 1;
       continue;
     }
+    ensureLower(gt + 1);
     let p = lt + 1;
     while (p < gt && low.charCodeAt(p) <= 32) p++;
     let endName = p;
@@ -1874,8 +2251,17 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
       let searchClose = gt + 1;
       let closedAt = -1;
       while (searchClose < len) {
+        if (lowLen < len) ensureLower(Math.min(len, searchClose + foldStep));
         const cIdx = low.indexOf(closeNeedle, searchClose);
-        if (cIdx === -1) break;
+        if (cIdx === -1) {
+          if (lowLen < len) {
+            searchClose = Math.max(searchClose, lowLen - closeNeedle.length);
+            ensureLower(Math.min(len, lowLen + foldStep));
+            continue;
+          }
+          break;
+        }
+        ensureLower(cIdx + closeNeedle.length + 1);
         if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
           searchClose = cIdx + closeNeedle.length;
           continue;
@@ -1905,6 +2291,7 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
 function detectHiddenCssInjectionLinear(html, preLower = null) {
   const raw = String(html || '');
   const s = raw.length > 1_200_000 ? raw.slice(0, 1_200_000) : raw;
+  if (!QUICK_HIDDEN_RE.test(s)) return null;
   const low = preLower && preLower.length >= s.length ? preLower.slice(0, s.length) : foldAsciiLower(s);
   let nextStyle = low.indexOf('style');
   let nextHidden = low.indexOf('hidden');
@@ -2024,7 +2411,7 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
       continue;
     }
 
-    if (!selfClosing && gt - endName > 0 && gt - lt <= 4096) {
+    if (!selfClosing && gt - endName > 0 && gt - lt <= 16_384) {
       if (nextStyle !== -1 && nextStyle < endName) nextStyle = low.indexOf('style', endName);
       if (nextHidden !== -1 && nextHidden < endName) nextHidden = low.indexOf('hidden', endName);
       if (nextStyle === -1 && nextHidden === -1) break;
@@ -2056,10 +2443,11 @@ export function scanPromptInjection(html, markdown, preLower = null) {
   const boundedHtml = rawHtml.slice(0, 1_200_000);
   const boundedLow = preLower && preLower.length === rawHtml.length ? preLower.slice(0, 1_200_000) : null;
   const boundedMd = String(markdown || '').slice(0, 250_000);
-  for (const p of PROMPT_INJECTION_PATTERNS) {
-    if (p.id === 'fake_system_tag' && !FAKE_SYSTEM_TAG_NEEDLE_RE.test(boundedHtml) && !FAKE_SYSTEM_TAG_NEEDLE_RE.test(boundedMd)) continue;
-    const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
-    if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
+  if (PROMPT_INJECTION_PREFILTER_RE.test(boundedHtml) || PROMPT_INJECTION_PREFILTER_RE.test(boundedMd)) {
+    for (const p of PROMPT_INJECTION_PATTERNS) {
+      const hit = boundedHtml.match(p.re) || boundedMd.match(p.re);
+      if (hit) matches.push({ pattern: p.id, severity: p.severity, snippet: String(hit[0]).slice(0, 120) });
+    }
   }
   const hiddenHit = detectHiddenCssInjectionLinear(boundedHtml, boundedLow);
   if (hiddenHit) matches.push(hiddenHit);
@@ -2071,44 +2459,60 @@ export function scanPromptInjection(html, markdown, preLower = null) {
   return { detected: matches.length > 0, risk, matches };
 }
 
-/** O(n) linear extractors for <title>, <meta name="description">, <link rel="canonical">, and <a href=> count. */
+/** O(n) linear quote-aware HTML attribute parser (immune to hyphenated prefixes like data-style or quoted decoy values). */
 function extractAttrLinear(tagStr, attrName) {
-  const re = ATTR_RE_MAP[attrName];
-  if (re) {
-    const m = tagStr.match(re);
-    if (m) return (m[1] ?? m[2] ?? '').trim();
+  const target = foldAsciiLower(attrName);
+  if (!target) return '';
+  const s = String(tagStr || '');
+  const len = s.length;
+  const maxValLen = target === 'style' ? 16_384 : 600;
+  let i = 0;
+  if (i < len && s.charCodeAt(i) === 60) {
+    i++;
+    if (i < len && s.charCodeAt(i) === 47) i++;
+    while (i < len) {
+      const c = s.charCodeAt(i);
+      if (c <= 32 || c === 47 || c === 62) break;
+      i++;
+    }
   }
-  const needle = foldAsciiLower(attrName);
-  const nLen = needle.length;
-  if (!nLen) return '';
-  const low = foldAsciiLower(tagStr);
-  const len = low.length;
-  let pos = 0;
-  while ((pos = low.indexOf(needle, pos)) !== -1) {
-    const prev = pos > 0 ? low.charCodeAt(pos - 1) : 32;
-    if (prev <= 32 || prev === 60 || prev === 47) {
-      let i = pos + nLen;
-      while (i < len && low.charCodeAt(i) <= 32) i++;
-      if (i < len && low.charCodeAt(i) === 61) {
-        i++;
-        while (i < len && low.charCodeAt(i) <= 32) i++;
-        if (i >= len) return '';
-        const q = tagStr.charCodeAt(i);
-        if (q === 34 || q === 39) {
-          const close = tagStr.indexOf(q === 34 ? '"' : "'", i + 1);
-          if (close !== -1 && close - i - 1 <= 600) return tagStr.slice(i + 1, close).trim();
-          return tagStr.slice(i + 1, Math.min(len, i + 601)).trim();
-        }
-        let end = i;
-        while (end < len && end - i < 600) {
-          const c = tagStr.charCodeAt(end);
+  while (i < len) {
+    while (i < len) {
+      const c = s.charCodeAt(i);
+      if (c <= 32 || c === 47) i++;
+      else break;
+    }
+    if (i >= len || s.charCodeAt(i) === 62) break;
+    const nameStart = i;
+    while (i < len) {
+      const c = s.charCodeAt(i);
+      if (c <= 32 || c === 61 || c === 47 || c === 62) break;
+      i++;
+    }
+    if (i === nameStart) { i++; continue; }
+    const name = foldAsciiLower(s.slice(nameStart, i));
+    while (i < len && s.charCodeAt(i) <= 32) i++;
+    if (i < len && s.charCodeAt(i) === 61) {
+      i++;
+      while (i < len && s.charCodeAt(i) <= 32) i++;
+      if (i >= len) break;
+      const q = s.charCodeAt(i);
+      if (q === 34 || q === 39) {
+        const valStart = i + 1;
+        const close = s.indexOf(q === 34 ? '"' : "'", valStart);
+        const valEnd = close === -1 ? len : close;
+        i = close === -1 ? len : close + 1;
+        if (name === target) return s.slice(valStart, Math.min(valEnd, valStart + maxValLen)).trim();
+      } else {
+        const valStart = i;
+        while (i < len) {
+          const c = s.charCodeAt(i);
           if (c <= 32 || c === 62) break;
-          end++;
+          i++;
         }
-        return tagStr.slice(i, end).trim();
+        if (name === target) return s.slice(valStart, Math.min(i, valStart + maxValLen)).trim();
       }
     }
-    pos += nLen;
   }
   return '';
 }

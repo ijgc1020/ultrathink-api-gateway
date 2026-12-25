@@ -91,7 +91,6 @@ for (const [source, reason, fixture, status = 'unavailable', http = 200] of [
   ['goplus', 'UPSTREAM_ERROR', { ...gp(solChecks, solana), error: diagnostic }],
   ['goplus', 'INVALID_RECORD', gp({ ...solChecks, error: diagnostic }, solana)],
   ['goplus', 'IDENTITY_MISMATCH', gp(solChecks, base)],
-  ['goplus', 'NO_RECORD', { code: 1, result: {} }, 'empty'],
   ['goplus', 'INCOMPLETE_CONTRACT', gp({ ...solChecks, mintable: { partial: true, status: '0' } }, solana), 'partial'],
   ['goplus', 'INCOMPLETE_FEES', gp({ ...solChecks, transfer_fee: [] }, solana), 'partial'],
   ['rugcheck', 'HTTP_ERROR', response(502), 'unavailable', 502],
@@ -114,6 +113,23 @@ for (const [source, reason, fixture, status = 'unavailable', http = 200] of [
     assert.equal(isCacheablePayload(row), false);
   });
 }
+
+test('Solana GoPlus NO_RECORD with healthy RugCheck is non-partial and cacheable while EVM GoPlus NO_RECORD stays partial', async t => {
+  const solRow = await run(t, { address: solana, goplus: { code: 1, result: {} } });
+  checkPrivacy(solRow.source_status);
+  assert.deepEqual(solRow.source_status.goplus, { status: 'empty', reason: 'NO_RECORD', upstream_status: 200 });
+  assert.deepEqual(solRow.source_status.rugcheck, session);
+  assert.equal(solRow.partial, false);
+  assert.equal(solRow.verdict, 'WARN');
+  assert.equal(isCacheablePayload(solRow), true);
+
+  const evmRow = await run(t, { address: base, goplus: { code: 1, result: {} } });
+  checkPrivacy(evmRow.source_status);
+  assert.deepEqual(evmRow.source_status.goplus, { status: 'empty', reason: 'NO_RECORD', upstream_status: 200 });
+  assert.equal(evmRow.partial, true);
+  assert.equal(evmRow.verdict, 'WARN');
+  assert.equal(isCacheablePayload(evmRow), false);
+});
 
 test('Confirmed empty DEX coverage is distinct from a service error', async t => {
   const row = await run(t, { dexscreener: { pairs: null } });

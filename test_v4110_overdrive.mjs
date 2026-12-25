@@ -1054,11 +1054,11 @@ test('v4.11.0 W5/W6: 41/41 MCP outputSchema, openWorldHint, Grade-A schemas, 4 n
   assert.equal(aiPlugin.schema_version, 'v1');
   assert.ok(aiPlugin.api?.url?.endsWith('/openapi.json'));
 
-  // Direct /_internal/* paths MUST NOT be exposed (404 across ALL 10 assets, both hosts, GET/HEAD/POST + HTML Accept)
+  // Direct /_internal/* paths MUST NOT be exposed (404 across ALL 11 assets, both hosts, GET/HEAD/POST + HTML Accept)
   const allInternalAssets = [
     '/_internal/hts.json', '/_internal/mcp_meta.json', '/_internal/openapi.json', '/_internal/actors.json',
     '/_internal/gap_tools.json', '/_internal/pseo.json', '/_internal/ucp.json', '/_internal/legal.json',
-    '/_internal/integrations.json', '/_internal/woo_plugin.php',
+    '/_internal/integrations.json', '/_internal/woo_plugin.php', '/_internal/ui_bundle.json',
   ];
   for (const priv of allInternalAssets) {
     assert.equal((await callApi(priv)).status, 404, `API GET ${priv} must stay 404`);
@@ -1359,9 +1359,9 @@ test('v4.11.0 P1-1/P2-4: real tools/call structuredContent matches outputSchema 
 });
 
 // ============================================================================
-// 14. P1-2 Cold-Start Worker Thread Test Covering All 10 assets/_internal/* via env.ASSETS
+// 14. P1-2 Cold-Start Worker Thread Test Covering All 11 assets/_internal/* via env.ASSETS
 // ============================================================================
-test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled loads all 10 assets/_internal/* via env.ASSETS and fails 503 without env.ASSETS', async () => {
+test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled loads all 11 assets/_internal/* via env.ASSETS and fails 503 without env.ASSETS', async () => {
   const indexUrl = new URL('./src/index.js', import.meta.url).href;
   const assetDirUrl = new URL('./assets/_internal/', import.meta.url).href;
 
@@ -1430,7 +1430,7 @@ test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled lo
     assetDirUrl,
     files: [
       'actors.json', 'gap_tools.json', 'hts.json', 'integrations.json', 'legal.json',
-      'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'woo_plugin.php',
+      'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'ui_bundle.json', 'woo_plugin.php',
     ],
   });
 
@@ -1439,8 +1439,8 @@ test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled lo
   }
   assert.deepEqual(posResult.fetched, [
     'actors.json', 'gap_tools.json', 'hts.json', 'integrations.json', 'legal.json',
-    'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'woo_plugin.php',
-  ], 'All 10 assets/_internal/* files must be fetched through env.ASSETS on cold start');
+    'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'ui_bundle.json', 'woo_plugin.php',
+  ], 'All 11 assets/_internal/* files must be fetched through env.ASSETS on cold start');
 
   // Negative control: without env.ASSETS and with process.getBuiltinModule disabled, asset-backed routes fail closed 503
   const negResult = await runWorker(`

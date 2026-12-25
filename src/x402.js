@@ -9,9 +9,11 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement } from './utils.js';
+import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement, sha256Hex } from './utils.js';
+export { sha256Hex };
 import { completeRecord } from './engines_global.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
+import { onUiBundleHydrate } from './ui_bundle.js';
 
 export const X402_VERSION = 2;
 export const BASE_NETWORK = 'eip155:8453';
@@ -42,308 +44,23 @@ const FACILITATOR_TIMEOUT_MS = 12_000;
 const MAX_TIMEOUT_SECONDS = 300;
 const PAYMENT_HEADERS_ALLOW = 'Link, Mcp-Session-Id, X-Markdown-Tokens, ETag, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
 
-const RECEIPT_SCHEMA_PROPS = {
-  receipt_sha256: { type: 'string' },
-  schema_version: { type: 'string' },
-  fields_guaranteed: { type: 'boolean' },
-  timestamp_utc: { type: 'string' },
-};
-
-// Synthetic flat-book fixture. Keep both sides and all five size bands in the catalog.
-function sampleBook(token_id, best_bid, best_ask, total_bid_depth_usd, total_ask_depth_usd) {
-  const midpoint = (best_bid+best_ask)/2;
-  const curve = price => [100,500,1000,5000,10000].map(size_usd=>({
-    size_usd, vwap:price, slippage_bps:Math.round(Math.abs(price-midpoint)*10000/midpoint),
-    fillable_pct:100, contracts:Number((size_usd/price).toFixed(6)), full_fill:true,
-  }));
-  return {token_id,best_bid,best_ask,midpoint,spread_cents:1,spread_bps:Math.round(100/midpoint),
-    base_fee_bps:0,dynamic_taker_fee_bps:0,total_bid_depth_usd,total_ask_depth_usd,
-    buy_slippage:curve(best_ask),sell_slippage:curve(best_bid)};
-}
-
-// Illustrative catalog examples. Use one actual filing per issuer to keep
-// the per-filing totals, transaction fields and EDGAR links reproducible.
-function filingExample(row) {
-  const sold=row.transaction_code==='S';
-  const sales=sold ? row.transaction_value_usd : 0;
-  return {
-    example_notice:'Illustration only. The linked filing is historical. The score and receipt are placeholders.',
-    cluster_summary:{
-      filing_limit:1, filings_parsed:1, filings_unavailable:0, filings_with_amendments:0,
-      transactions_parsed:1, transactions_returned:1,
-      totals_scope:'All parsed filings before transaction filtering.',
-      scope:'Non-derivative P/S codes include open market and private transactions.',
-      open_market_buy_count:0, open_market_sell_count:Number(sold),
-      open_market_buy_usd:0, open_market_sell_usd:sales, net_insider_usd:sales ? -sales : 0,
-      insider_buy_sell_ratio:sold ? 0 : null, unique_buyers:0, unique_sellers:Number(sold),
-      cluster_buy_signal:false, noise_transactions_filtered:Number(!sold), derivative_transactions_count:0,
-    },
-    insider_trades:[row],
-  };
-}
-
 export const X402_ENDPOINTS = [
-  {
-    path: '/v1/x402/equity-dd',
-    method: 'GET',
-    id: 'x402EquityDd',
-    priceUsd: 0.02,
-    amountAtomic: '20000',
-    title: 'SEC Equity Due-Diligence & Insider Cluster Bundle',
-    description: 'Review SEC filings, insider transactions, annual company facts and federal awards. Check the reporting dates and source flags.',
-    tags: ['finance', 'sec', 'edgar', 'insider-trades', 'due-diligence', 'stocks'],
-    inputExample: { ticker: 'NVDA', limit: 1 },
-    inputSchema: {
-      ticker: { type: 'string', description: 'US ticker symbol (e.g. NVDA, AAPL, AAPL-USD) or 10-digit SEC CIK.' },
-      limit: { type: 'integer', minimum: 1, maximum: 8, default: 5, description: 'Maximum recent SEC ownership filings (1-8). One filing can contain multiple transactions.' },
-      transaction_type: { type: 'string', description: 'Optional filter: open_market_buy, open_market_sale, option_exercise, award, gift.' },
-      form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC form type filter.' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-equity-dd',
-      verdict: 'WATCH',
-      signal_score: 68,
-      company: { ticker: 'NVDA', cik: '0001045810', name: 'NVIDIA CORP', sic: '3674', sic_description: 'Semiconductors & Related Devices', exchanges: ['Nasdaq'] },
-      fundamentals:{
-        status:"ok", period_end:"2026-01-25",
-        revenue_latest_usd:215938000000, operating_margin_pct:60.38,
-        cash_period_end:"2026-01-25", debt_period_end:"2026-01-25", shares_period_end:"2026-01-25",
-      },
-      ...filingExample({
-        ticker:"NVDA", name:"GAWEL SCOTT",
-        title:"Principal Accounting Officer", reporting_owner_names:["GAWEL SCOTT"],
-        form_type:"4", filing_row:1,
-        security_title:"Common Stock", table:"non_derivative",
-        transaction_type:"Tax withholding share surrender", transaction_code:"F",
-        acquired_disposed:"D", transaction_shares:2933,
-        transaction_price_per_share:129.86, transaction_value_usd:380879.38,
-        shares_owned_after:128018, transaction_date:"2026-12-09",
-        filing_date:"2026-12-11", filing_url:"https://www.sec.gov/Archives/edgar/data/1045810/000124382126000011/0001243821-26-000011-index.htm",
-      }),
-      recent_8k_events: [],
-      item_402_restatement_risk: false,
-      activist_13d_13g: [],
-      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
-      bull_flags: [],
-      risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_xbrl_companyfacts', 'usaspending_awards'],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'fundamentals', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
-  {
-    path: '/v1/x402/insider-trades',
-    method: 'GET',
-    id: 'x402InsiderTradesDropIn',
-    priceUsd: 0.02,
-    amountAtomic: '20000',
-    title: 'SEC Insider Trades by Filing + Cluster & 8-K Risk Signal',
-    description: 'Inspect up to 10 recent SEC ownership filings with transaction and cluster details. The limit counts filings. No date, name or cursor filters.',
-    tags: ['insider-trades', 'insider-trading', 'sec', 'stock', 'form-4'],
-    inputExample: { ticker: 'AAPL', limit: 1 },
-    inputSchema: {
-      ticker: { type: 'string', description: 'US ticker symbol (e.g. AAPL, NVDA, AAPL-USD) or CIK.' },
-      limit: { type: 'integer', minimum: 1, maximum: 10, default: 5, description: 'Maximum recent SEC ownership filings (1-10). One filing can contain multiple transactions.' },
-      transaction_type: { type: 'string', description: 'Optional transaction type filter.' },
-      form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC form filter.' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-insider-trades',
-      verdict: 'WATCH',
-      signal_score: 55,
-      company: { ticker: 'AAPL', cik: '0000320193', name: 'Apple Inc.', sic: '3571', sic_description: 'Electronic Computers', exchanges: ['Nasdaq'] },
-      fundamentals:{
-        status:"ok", period_end:"2026-09-26",
-        revenue_latest_usd:478834000000, operating_margin_pct:33.01,
-        cash_period_end:"2026-09-26", debt_period_end:"2026-09-26", shares_period_end:"2026-09-26",
-      },
-      ...filingExample({
-        ticker:"AAPL", name:"Newstead Jennifer",
-        title:"SVP, GC and Government Affairs", reporting_owner_names:["Newstead Jennifer"],
-        form_type:"4", filing_row:1,
-        security_title:"Common Stock", table:"non_derivative",
-        transaction_type:"Open market or private sale", transaction_code:"S",
-        acquired_disposed:"D", transaction_shares:2398,
-        transaction_price_per_share:350.37, transaction_value_usd:840187.26,
-        shares_owned_after:18006, transaction_date:"2026-12-08",
-        filing_date:"2026-12-10", filing_url:"https://www.sec.gov/Archives/edgar/data/320193/000114036126047716/0001140361-26-047716-index.htm",
-      }),
-      recent_8k_events: [],
-      item_402_restatement_risk: false,
-      activist_13d_13g: [],
-      federal_contracts_12m: { status: 'ok', count: 0, total_usd: 0, top5_awards_usd: 0, top_awards: [], match_basis: 'recipient_name_search', recipient_identity_verified: false },
-      bull_flags: [],
-      risk_flags: [],
-      sources_checked: ['sec_edgar_submissions', 'sec_edgar_form4_xml', 'sec_xbrl_companyfacts', 'usaspending_awards'],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'signal_score', 'company', 'fundamentals', 'cluster_summary', 'insider_trades', 'recent_8k_events', 'item_402_restatement_risk', 'activist_13d_13g', 'federal_contracts_12m', 'bull_flags', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
-  {
-    path: '/v1/x402/prediction-edge',
-    method: 'GET',
-    id: 'x402PredictionEdge',
-    priceUsd: 0.015,
-    amountAtomic: '15000',
-    title: 'Polymarket CLOB Slippage, Dynamic Fee & Kalshi Cross-Venue Edge',
-    description: 'Estimate slippage and fees using order book depth. Cross-venue comparisons are indicative and resolution rules require separate verification.',
-    tags: ['polymarket', 'kalshi', 'prediction-markets', 'orderbook', 'trading'],
-    inputExample: { query: 'bitcoin' },
-    inputSchema: {
-      query: { type: 'string', description: 'Keyword to find the highest-volume active Polymarket market (e.g. bitcoin, fed, trump).' },
-      slug: { type: 'string', description: 'Exact Polymarket market slug (overrides query).' },
-      market_id: { type: 'string', description: 'Exact Polymarket Gamma market ID (overrides query).' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-prediction-edge',
-      verdict: 'INDICATIVE',
-      market: { id: '559651', slug: 'example-market', question: 'Example market?', end_date: '2027-01-01T00:00:00Z', days_to_resolution: 18.5, liquidity_usd: 500000, volume_24h_usd: 250000, outcomes: ['Yes', 'No'], gamma_prices: [0.52, 0.48], url: 'https://polymarket.com/event/example-market' },
-      orderbooks: {
-        yes: sampleBook('123',0.51,0.52,50000,45000),
-        no: sampleBook('456',0.48,0.49,42000,48000),
-      },
-      kalshi_cross_venue: { status: 'ok', resolution_rules_verified:false, fee_schedule_verified:false,
-        comparison_status:'NO_COMPARABLE_MARKET', matched:false, ticker:null, title:null, yes_ask:null, yes_bid:null,
-        indicative_net_edge_bps:null, executable_net_edge_bps:null, executable_arbitrage_detected:false, comparisons:[] },
-      risk_flags: [],
-      sources_checked: ['polymarket_gamma', 'polymarket_clob_book', 'kalshi_events_v2'],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'market', 'orderbooks', 'kalshi_cross_venue', 'risk_flags', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
-  {
-    path: '/v1/x402/token-verdict',
-    method: 'GET',
-    id: 'x402TokenVerdict',
-    priceUsd: 0.02,
-    amountAtomic: '20000',
-    title: 'Dual-Chain (Solana + Base/EVM) Pre-Trade Token Safety & Liquidity Verdict',
-    description: 'Inspect available GoPlus, DexScreener and RugCheck signals. A score cannot establish token safety.',
-    tags: ['crypto', 'solana', 'base', 'token-security', 'rugcheck', 'defi'],
-    inputExample: { chain: 'solana', address: 'So11111111111111111111111111111111111111112' },
-    inputSchema: {
-      address: { type: 'string', description: 'Token contract address (Solana base58 mint or EVM 0x40-hex address).' },
-      chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'], description: 'Target chain (auto-detected from address format if omitted).' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-token-verdict',
-      verdict: 'CLEAR',
-      partial: false,
-      source_status: {
-        goplus: { status: 'ok', reason: null, upstream_status: 200 },
-        rugcheck: { status: 'ok', reason: null, upstream_status: 200 },
-        dexscreener: { status: 'ok', reason: null, upstream_status: 200 },
-      },
-      safety_score: 96,
-      risk_breakdown: { contract_score: 100, liquidity_score: 100, holder_score: 90, tax_score: 100 },
-      chain: 'solana',
-      address: 'So11111111111111111111111111111111111111112',
-      token: { name: 'Wrapped SOL', symbol: 'SOL', price_usd: 150.0, fdv_usd: 85000000000, holder_count: 1000000 },
-      security: { is_honeypot: false, buy_tax_pct: 0, sell_tax_pct: 0, mint_authority_active: false, freeze_authority_active: false, is_proxy: false, hidden_owner: false, top10_holder_pct: 12.5, rugcheck_score: 1, lp_locked_pct: 0 },
-      liquidity: { total_liquidity_usd: 50000000, volume_24h_usd: 250000000, pair_count: 25, primary_dex: 'orca', oldest_pair_age_hours: 8760, txns_24h_buys: 50000, txns_24h_sells: 48000 },
-      hard_vetoes: [],
-      warnings: [],
-      positive_signals: ['DEEP_LIQUIDITY', 'NO_ACTIVE_MINT_OR_FREEZE_AUTHORITY'],
-      sources_checked: ['goplus_security', 'dexscreener', 'rugcheck'],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'partial', 'source_status', 'safety_score', 'risk_breakdown', 'chain', 'address', 'token', 'security', 'liquidity', 'hard_vetoes', 'warnings', 'positive_signals', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
-  {
-    path: '/v1/x402/company-compliance-dd',
-    method: 'GET',
-    id: 'x402CompanyComplianceDd',
-    priceUsd: 0.05,
-    amountAtomic: '50000',
-    title: 'Pan-EU / LATAM / Global KYB + Site Regulatory & UCP Compliance Dossier',
-    description: 'Review public company records, VAT status, matched French BODACC notices and optional website checks. Ambiguous matches require review.',
-    tags: ['kyb', 'compliance', 'eu', 'gdpr', 'bfsg', 'ucp', 'due-diligence'],
-    inputExample: { q: 'mistral', country: 'FR', url: 'https://mistral.ai' },
-    inputSchema: {
-      q: { type: 'string', description: 'Company name, SIREN or LEI. For PL supply a 10-digit NIP, CZ an 8-digit ICO, BR a 14-digit CNPJ.' },
-      country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'], description: 'Registry searches default to FR. GLOBAL queries GLEIF LEI. Use vat_country for VIES.' },
-      url: { type: 'string', description: 'Optional public HTTPS company website for live BFSG/DSGVO/UCP/A2A compliance audit.' },
-      vat_country: { type: 'string', description: 'Optional 2-letter EU country code for live EU VIES VAT validation.' },
-      vat_number: { type: 'string', description: 'Use an issuer-prefixed EU VAT number or supply vat_country separately.' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-company-compliance-dd',
-      verdict: 'REVIEW',
-      identity_verified: false,
-      compliance_score: 60,
-      query: { q: 'Example', country: 'FR', url: '', vat_country: '', vat_number: '' },
-      kyb_matches: [],
-      insolvency_notices: [],
-      site_compliance: null,
-      ucp_agentic_readiness: null,
-      findings: [],
-      remediation_steps: [],
-      sources_checked: ['eu_latam_kyb'],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'verdict', 'compliance_score', 'query', 'kyb_matches', 'insolvency_notices', 'site_compliance', 'ucp_agentic_readiness', 'findings', 'remediation_steps', 'sources_checked', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
-  {
-    path: '/v1/x402/web-extract',
-    method: 'GET',
-    id: 'x402WebExtract',
-    priceUsd: 0.015,
-    amountAtomic: '15000',
-    title: 'Injection-screened URL to Clean Markdown, JSON-LD & Tech Stack Extractor',
-    description: 'Extract Markdown, metadata, contacts and possible prompt injection indicators. Treat all retrieved content as untrusted.',
-    tags: ['web-scrape', 'markdown', 'prompt-injection', 'extract', 'seo'],
-    inputExample: { url: 'https://eurocompliancestudio.com', max_chars: 8000 },
-    inputSchema: {
-      url: { type: 'string', description: 'Public HTTPS URL to fetch and convert to clean Markdown.' },
-      max_chars: { type: 'integer', minimum: 500, maximum: 50000, default: 12000, description: 'Maximum Markdown character length (500-50000).' },
-    },
-    outputExample: {
-      provider: 'ultrathink-labs',
-      engine: 'x402-web-extract',
-      url: 'https://eurocompliancestudio.com/',
-      status_code: 200,
-      title: 'EuroCompliance Studio',
-      meta_description: 'Zero-storage EU compliance and Google UCP tools.',
-      canonical_url: 'https://eurocompliancestudio.com/',
-      markdown: '# EuroCompliance Studio',
-      word_count: 250,
-      json_ld: [],
-      emails: [],
-      tech_stack: ['Cloudflare'],
-      links_count: 15,
-      prompt_injection_detected: false,
-      injection_risk: 'NONE',
-      injection_matches: [],
-      receipt_sha256: '0000000000000000000000000000000000000000000000000000000000000000',
-      schema_version: '1.0.0',
-      fields_guaranteed: true,
-      timestamp_utc: '2026-12-13T00:00:00.000Z',
-    },
-    requiredOutputKeys: ['provider', 'engine', 'url', 'status_code', 'title', 'meta_description', 'canonical_url', 'markdown', 'word_count', 'json_ld', 'emails', 'tech_stack', 'links_count', 'prompt_injection_detected', 'injection_risk', 'injection_matches', ...Object.keys(RECEIPT_SCHEMA_PROPS)],
-  },
+  { path: '/v1/x402/equity-dd', method: 'GET', id: 'x402EquityDd', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  { path: '/v1/x402/insider-trades', method: 'GET', id: 'x402InsiderTradesDropIn', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  { path: '/v1/x402/prediction-edge', method: 'GET', id: 'x402PredictionEdge', priceUsd: 0.015, amountAtomic: '15000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  { path: '/v1/x402/token-verdict', method: 'GET', id: 'x402TokenVerdict', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  { path: '/v1/x402/company-compliance-dd', method: 'GET', id: 'x402CompanyComplianceDd', priceUsd: 0.05, amountAtomic: '50000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  { path: '/v1/x402/web-extract', method: 'GET', id: 'x402WebExtract', priceUsd: 0.015, amountAtomic: '15000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
 ];
 
 export const X402_ROUTE_MAP = new Map(X402_ENDPOINTS.map((e) => [e.path, e]));
+
+onUiBundleHydrate((b) => {
+  for (const row of b.x402) {
+    const target = X402_ROUTE_MAP.get(row.path);
+    if (target) Object.assign(target, row);
+  }
+});
 
 export function getPayToConfig(env) {
   return {
@@ -389,10 +106,7 @@ export function fromBase64Utf8(b64) {
   }
 }
 
-export async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', encodeUtf8(String(text)));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+const RECEIPT_SCHEMA_KEYS = new Set(['receipt_sha256', 'schema_version', 'fields_guaranteed', 'timestamp_utc']);
 
 export async function stampReceipt(payload) {
   const timestamp_utc = new Date().toISOString();
@@ -492,12 +206,13 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
 // One rendered unsigned challenge per route and isolate. Never retain a
 // request, selector, signature, facilitator rejection, or response stream.
 const publicChallenges = new WeakMap();
-export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}) {
-  const standard = arguments.length===3 && X402_ROUTE_MAP.get(spec.path)===spec;
+export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}, extraHeaders = null) {
+  const isDefaultMsg = arguments.length <= 3 || (errorMessage === 'Payment Required' && !Object.keys(extra).length);
+  const standard = isDefaultMsg && X402_ROUTE_MAP.get(spec.path) === spec;
   const key = standard && JSON.stringify([origin,spec.amountAtomic,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
     env?.X402_FACILITATOR_URL?.trim() ? getFacilitatorList(env)[0].solanaFeePayer : FACILITATORS[0].solanaFeePayer]);
   const hit = standard && publicChallenges.get(spec);
-  if (hit && hit.key===key) return jsonResponse(hit.body,402,hit.headers);
+  if (hit && hit.key===key) return jsonResponse(hit.body,402,extraHeaders ? { ...hit.headers, ...extraHeaders } : hit.headers);
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
   const message = encodeUtf8(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
@@ -538,7 +253,7 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
     'access-control-expose-headers':PAYMENT_HEADERS_ALLOW,
   };
   if (standard) publicChallenges.set(spec,{key,body:serialized,headers});
-  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,headers);
+  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,extraHeaders ? { ...headers, ...extraHeaders } : headers);
 }
 
 function addressesEqual(network, a, b) {
@@ -638,7 +353,7 @@ export function parseAndMatchPaymentHeader(rawHeader, accepts) {
 // from the same example used for discovery so those contracts stay aligned.
 function completeOutput(spec, result) {
   return spec.requiredOutputKeys.every(key => {
-    if (Object.hasOwn(RECEIPT_SCHEMA_PROPS,key)) return true;
+    if (RECEIPT_SCHEMA_KEYS.has(key)) return true;
     if (!Object.hasOwn(result,key)) return false;
     const value = result[key], example = spec.outputExample[key];
     if (example === null && value === null) return !result.query?.url;
@@ -698,6 +413,10 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
         continue;
       }
       const data = await facilitatorReply(res);
+      if (endpoint === '/verify' && data === null) {
+        lastErr = `facilitator_unusable_${res.status}`;
+        continue;
+      }
       return { ok: res.status === 200, status: res.status, facilitator: fac.name, data };
     } catch (err) {
       lastErr = err?.name === 'AbortError' ? 'facilitator_timeout' : 'facilitator_network_error';
@@ -710,14 +429,12 @@ async function callFacilitator(facilitators, endpoint, bodyObj, fetchImpl = fetc
 }
 
 async function dualPaymentRequiredResponse(spec, origin, env, errorMessage, extra) {
-  const baseRes = errorMessage === undefined && extra === undefined
-    ? paymentRequiredResponse(spec, origin, env)
-    : paymentRequiredResponse(spec, origin, env, errorMessage, extra);
   const mppHeader = await buildMppChallengeHeader(spec, origin, env, getPayToConfig(env).base);
-  if (!mppHeader) return baseRes;
-  const headers = new Headers(baseRes.headers);
-  headers.set('www-authenticate', mppHeader);
-  return new Response(baseRes.body, { status: baseRes.status, headers });
+  const extraHeaders = mppHeader ? { 'www-authenticate': mppHeader } : null;
+  if (errorMessage === undefined && extra === undefined) {
+    return paymentRequiredResponse(spec, origin, env, 'Payment Required', {}, extraHeaders);
+  }
+  return paymentRequiredResponse(spec, origin, env, errorMessage, extra ?? {}, extraHeaders);
 }
 
 /**
@@ -880,7 +597,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     try {
       const cacheKey = opts.cacheKey ?? decisionKey(spec,args);
       if (cacheKey && opts.cacheTtlSec > 0) {
-        const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null);
+        const cached = await runEdgeCached(cacheKey, opts.cacheTtlSec, checked, opts.ctx || null, null, { clone: false });
         result = check(cached.data);
         cacheStatus = cached.cacheStatus;
       } else {

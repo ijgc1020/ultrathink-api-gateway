@@ -128,6 +128,9 @@ export const completeRecord = (value) => Boolean(value && typeof value === 'obje
   && value.success !== false && value.ok !== false && value.complete !== false
   && (value.errors == null || (Array.isArray(value.errors) && value.errors.length === 0)));
 export const completeJson = (r) => Boolean(r?.ok && r.status === 200 && (Array.isArray(r.data) || completeRecord(r.data)));
+export const hasText = (value) => typeof value === 'string' && value.trim().length > 0;
+export const validPage = (rows, total, allowMissing = false) => Array.isArray(rows) && ((allowMissing && total === undefined) ||
+  (Number.isSafeInteger(total) && total >= rows.length && (!total || rows.length > 0)));
 const SAFE_EMAIL_RE = /(?:^|[^a-zA-Z0-9._%+-])([a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,12})\b/g;
 export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
   const out = [];
@@ -138,19 +141,12 @@ export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
   return out;
 }
 export function isTagBoundaryChar(ch) {
-  return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+  return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
 }
-function hasNonAscii(s) {
-  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return true;
-  return false;
-}
-const ASCII_UPPER_RUN_RE = /[A-Z]+/g;
-/** ASCII-only lowercasing (plus Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
+/** Fast lowercasing (with Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
 export function foldAsciiLower(str) {
   const s = String(str ?? '');
-  if (!hasNonAscii(s)) return s.toLowerCase();
-  const r = s.replace(ASCII_UPPER_RUN_RE, (m) => m.toLowerCase());
-  return r.includes('\u0130') ? r.replace(/\u0130/g, 'i') : r;
+  return (s.includes('\u0130') ? s.replaceAll('\u0130', 'i') : s).toLowerCase();
 }
 /** Quote-aware tag closing '>' scanner (ignores '<' and '>' inside quoted attribute values, capped scan). */
 export function findTagEnd(html, startPos = 0, maxScan = 16_384) {
@@ -290,19 +286,75 @@ export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catc
 export const memoSet = (map, k, v, max = 256) => { if (!map.has(k) && map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
 
 export function parseCsvLine(line, sep = ',') {
+  const s = String(line ?? '');
+  const len = s.length;
+  const sepCode = sep.charCodeAt(0);
   const out = [];
-  let cur = '';
-  let inQ = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQ && line[i + 1] === '"') { cur += '"'; i += 1; }
-      else inQ = !inQ;
-    } else if (ch === sep && !inQ) {
-      out.push(cur); cur = '';
-    } else cur += ch;
+  let i = 0;
+  for (;;) {
+    if (i < len && s.charCodeAt(i) === 34) {
+      i++;
+      let start = i;
+      let cur = '';
+      let escaped = false;
+      let closed = false;
+      while (i < len) {
+        if (s.charCodeAt(i) === 34) {
+          if (i + 1 < len && s.charCodeAt(i + 1) === 34) {
+            cur += s.slice(start, i) + '"';
+            escaped = true;
+            i += 2;
+            start = i;
+            continue;
+          }
+          cur = escaped ? cur + s.slice(start, i) : s.slice(start, i);
+          closed = true;
+          i++;
+          break;
+        }
+        i++;
+      }
+      if (!closed) cur = escaped ? cur + s.slice(start, i) : s.slice(start, i);
+      if (i < len && s.charCodeAt(i) !== sepCode) {
+        let inQ = false;
+        for (; i < len; i++) {
+          const c = s.charCodeAt(i);
+          if (c === 34) {
+            if (inQ && i + 1 < len && s.charCodeAt(i + 1) === 34) { cur += '"'; i++; }
+            else inQ = !inQ;
+          } else if (c === sepCode && !inQ) break;
+          else cur += s[i];
+        }
+      }
+      out.push(cur);
+    } else {
+      const start = i;
+      let hasMidQuote = false;
+      while (i < len) {
+        const c = s.charCodeAt(i);
+        if (c === sepCode) break;
+        if (c === 34) { hasMidQuote = true; break; }
+        i++;
+      }
+      if (!hasMidQuote) {
+        out.push(s.slice(start, i));
+      } else {
+        let cur = s.slice(start, i);
+        let inQ = false;
+        for (; i < len; i++) {
+          const c = s.charCodeAt(i);
+          if (c === 34) {
+            if (inQ && i + 1 < len && s.charCodeAt(i + 1) === 34) { cur += '"'; i++; }
+            else inQ = !inQ;
+          } else if (c === sepCode && !inQ) break;
+          else cur += s[i];
+        }
+        out.push(cur);
+      }
+    }
+    if (i < len && s.charCodeAt(i) === sepCode) { i++; continue; }
+    break;
   }
-  out.push(cur);
   return out;
 }
 
@@ -642,9 +694,10 @@ export async function safeFetchText(rawUrl, options = {}) {
 }
 
 async function parseJsonResp(r) {
-  if (!r.ok) return { ok: false, status: r.status, data: null, error: r.error || r.text.slice(0, 180), blocked_ssrf: Boolean(r.blocked_ssrf) };
-  try { return { ok: true, status: r.status, data: JSON.parse(r.text) }; }
-  catch { return { ok: false, status: r.status, data: null, error: 'Invalid JSON upstream' }; }
+  const headers = r?.headers || null;
+  if (!r.ok) return { ok: false, status: r.status, data: null, headers, error: r.error || r.text.slice(0, 180), blocked_ssrf: Boolean(r.blocked_ssrf) };
+  try { return { ok: true, status: r.status, data: JSON.parse(r.text), headers }; }
+  catch { return { ok: false, status: r.status, data: null, headers, error: 'Invalid JSON upstream' }; }
 }
 
 export async function safeFetchJson(rawUrl, options = {}) {
@@ -669,23 +722,39 @@ export async function sha256Hex(str) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const POLAR_POS_L1 = new Map();
-const POLAR_NEG_L1 = new Map();
-const POLAR_POS_L1_MAX = 128;
-const POLAR_NEG_L1_MAX = 256;
+const POLAR_L1_VALID = new Map();
+const POLAR_L1_INVALID = new Map();
+const POLAR_L1_VALID_MAX = 256;
+const POLAR_L1_INVALID_MAX = 256;
 const POLAR_KEY_RE = /^[\x21-\x7e]{8,256}$/;
+let polarRateLimitedUntil = 0;
+let lastPolarCacheWarnAt = 0;
+
+function warnPolarCache(op, err) {
+  const now = Date.now();
+  if (now - lastPolarCacheWarnAt < 60_000) return;
+  lastPolarCacheWarnAt = now;
+  console.warn(JSON.stringify({
+    ts: new Date(now).toISOString(),
+    level: 'warn',
+    source: 'polar_l2_cache',
+    op,
+    error: String(err?.message || err || 'cache_error').slice(0, 120),
+  }));
+}
 
 export function clearPolarAuthCache() {
-  POLAR_POS_L1.clear();
-  POLAR_NEG_L1.clear();
+  POLAR_L1_VALID.clear();
+  POLAR_L1_INVALID.clear();
+  polarRateLimitedUntil = 0;
 }
 
 function polarL1Set(keyHash, entitled, ttlSec) {
   const now = Date.now();
   const isPos = Boolean(entitled);
-  const target = isPos ? POLAR_POS_L1 : POLAR_NEG_L1;
-  const other = isPos ? POLAR_NEG_L1 : POLAR_POS_L1;
-  const maxEntries = isPos ? POLAR_POS_L1_MAX : POLAR_NEG_L1_MAX;
+  const target = isPos ? POLAR_L1_VALID : POLAR_L1_INVALID;
+  const other = isPos ? POLAR_L1_INVALID : POLAR_L1_VALID;
+  const maxEntries = isPos ? POLAR_L1_VALID_MAX : POLAR_L1_INVALID_MAX;
   other.delete(keyHash);
   if (target.size >= maxEntries) {
     for (const [k, v] of target) if (v.expiresAt <= now) target.delete(k);
@@ -700,7 +769,7 @@ function polarL1Set(keyHash, entitled, ttlSec) {
 }
 
 function polarL1Get(keyHash, now) {
-  for (const map of [POLAR_POS_L1, POLAR_NEG_L1]) {
+  for (const map of [POLAR_L1_VALID, POLAR_L1_INVALID]) {
     const hit = map.get(keyHash);
     if (!hit) continue;
     if (hit.expiresAt > now) {
@@ -779,7 +848,13 @@ export async function resolveProEntitlement(request, env, ctx = null) {
       } else {
         hit?.body?.cancel?.().catch?.(() => {});
       }
-    } catch { /* Fall through to live Polar check */ }
+    } catch (err) {
+      warnPolarCache('read', err);
+    }
+  }
+
+  if (Date.now() < polarRateLimitedUntil) {
+    return { entitled: false, source: 'none', unavailable: true, rateLimited: true };
   }
 
   const res = await fetchJson('https://api.polar.sh/v1/customer-portal/license-keys/validate', {
@@ -805,12 +880,28 @@ export async function resolveProEntitlement(request, env, ctx = null) {
             'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}`,
           },
         });
-        const putP = edgeCache.put(cacheReq, resp).catch(() => {});
+        const putP = edgeCache.put(cacheReq, resp).catch((err) => warnPolarCache('write', err));
         if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(putP);
         else await putP;
-      } catch { /* Ignore L2 write error */ }
+      } catch (err) {
+        warnPolarCache('write', err);
+      }
     }
   };
+
+  if (res.status === 429) {
+    const ra = res.headers?.get?.('retry-after');
+    let sec = 15;
+    if (ra != null && ra.trim() !== '') {
+      const asNum = Number(ra);
+      if (Number.isFinite(asNum) && asNum > 0) sec = asNum;
+      else {
+        const asDate = Date.parse(ra);
+        if (Number.isFinite(asDate)) sec = Math.ceil((asDate - Date.now()) / 1000);
+      }
+    }
+    polarRateLimitedUntil = Date.now() + Math.max(1, Math.min(30, Math.ceil(sec))) * 1000;
+  }
 
   if (res.status === 200 && res.ok && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
     const expMs = res.data.expires_at != null ? Date.parse(String(res.data.expires_at)) : null;

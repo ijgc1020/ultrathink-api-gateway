@@ -3,11 +3,30 @@
 import { validateGs1Gtin } from './wave3_gap_tools.js';
 import { generateUcpManifest } from './engines_ucp.js';
 import { wooProfile } from './commerce_profiles.js';
-import { assertSafePublicHttpUrl, escHtml, hasNonPrintableOrSurrogate, parseCsvLine } from './utils.js';
+import { assertSafePublicHttpUrl, escHtml, hasNonPrintableOrSurrogate } from './utils.js';
 
 const escLiquid = (v) => escHtml(v).replace(/\{\{/g, '&#123;&#123;').replace(/\{%/g, '&#123;%').replace(/\}\}/g, '&#125;&#125;').replace(/%\}/g, '%&#125;');
 const singleLine = (s, max = 140) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
-const csvEscape = (val) => { const raw = String(val ?? ''); const s = /^\s*[=+@-]/.test(raw) ? "'"+raw : raw; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const csvEscape = (val) => {
+  const raw = String(val ?? '');
+  const len = raw.length;
+  if (!len) return '';
+  let s = raw;
+  const c0 = raw.charCodeAt(0);
+  if (c0 === 61 || c0 === 43 || c0 === 64 || c0 === 45) {
+    s = "'" + raw;
+  } else if (c0 <= 32 || c0 > 127) {
+    if (/^[\s\p{Cf}]*[=+\-@]/u.test(raw.normalize('NFKC'))) s = "'" + raw;
+  }
+  let needsQuote = false;
+  let hasQuote = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 34) { needsQuote = true; hasQuote = true; break; }
+    if (c === 44 || c === 10 || c === 13) needsQuote = true;
+  }
+  return needsQuote ? `"${hasQuote ? s.replaceAll('"', '""') : s}"` : s;
+};
 
 /** Deterministic EU GPSR Manufacturer / Responsible Person Safety Block Generator (HTML, Shopify Liquid & Markdown). */
 export function buildEuGpsrBlock(input) {
@@ -107,28 +126,110 @@ export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.c
 
 /** Audit & Sanitize a Shopify products_export.csv for 10-digit HTS truncation & stripped leading zeros. */
 export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
-  // Keep newlines inside quoted product descriptions in the same record.
-  const text = String(rawCsv || '').replace(/^\uFEFF/, '');
-  const lines = [];
-  let start = 0, quoted = false;
-  for (let i = 0; i <= text.length; i++) {
-    const char = text[i];
-    if (char === '"') {
-      if (quoted && text[i + 1] === '"') i++;
-      else quoted = !quoted;
+  // Single-pass slice-based CSV parser keeping newlines inside quoted product descriptions in the same record.
+  const rawStr = String(rawCsv || '');
+  const text = rawStr.charCodeAt(0) === 0xFEFF ? rawStr.slice(1) : rawStr;
+  const len = text.length;
+  const rows = [];
+  let i = 0;
+  let unclosed = false;
+  while (i < len) {
+    const row = [];
+    const recStart = i;
+    for (;;) {
+      if (i < len && text.charCodeAt(i) === 34) {
+        i++;
+        let start = i;
+        let cur = '';
+        let escaped = false;
+        let closed = false;
+        while (i < len) {
+          if (text.charCodeAt(i) === 34) {
+            if (i + 1 < len && text.charCodeAt(i + 1) === 34) {
+              cur += text.slice(start, i) + '"';
+              escaped = true;
+              i += 2;
+              start = i;
+              continue;
+            }
+            cur = escaped ? cur + text.slice(start, i) : text.slice(start, i);
+            closed = true;
+            i++;
+            break;
+          }
+          i++;
+        }
+        if (!closed) { unclosed = true; break; }
+        // Consume any stray characters before delimiter/newline (rare malformed CSV, including lone \r)
+        if (i < len) {
+          const ch = text.charCodeAt(i);
+          const isLineBreak = ch === 10 || (ch === 13 && (i + 1 >= len || text.charCodeAt(i + 1) === 10));
+          if (ch !== 44 && !isLineBreak) {
+            let inQ = false;
+            while (i < len) {
+              const c = text.charCodeAt(i);
+              if (c === 34) {
+                if (inQ && i + 1 < len && text.charCodeAt(i + 1) === 34) { cur += '"'; i += 2; continue; }
+                inQ = !inQ;
+                i++;
+              } else if (!inQ && (c === 44 || c === 10)) break;
+              else { cur += text[i]; i++; }
+            }
+            if (inQ) { unclosed = true; break; }
+            if ((i >= len || text.charCodeAt(i) !== 44) && cur.endsWith('\r')) cur = cur.slice(0, -1);
+          }
+        }
+        row.push(cur);
+      } else {
+        const start = i;
+        let hasQuote = false;
+        while (i < len) {
+          const c = text.charCodeAt(i);
+          if (c === 44 || c === 10) break;
+          if (c === 34) { hasQuote = true; break; }
+          i++;
+        }
+        if (!hasQuote) {
+          const isRowEnd = i >= len || text.charCodeAt(i) !== 44;
+          const end = isRowEnd && i > start && text.charCodeAt(i - 1) === 13 ? i - 1 : i;
+          row.push(text.slice(start, end));
+        } else {
+          let cur = text.slice(start, i);
+          let inQ = false;
+          while (i < len) {
+            const c = text.charCodeAt(i);
+            if (c === 34) {
+              if (inQ && i + 1 < len && text.charCodeAt(i + 1) === 34) { cur += '"'; i += 2; continue; }
+              inQ = !inQ;
+              i++;
+            } else if (!inQ && (c === 44 || c === 10)) break;
+            else { cur += text[i]; i++; }
+          }
+          if (inQ) { unclosed = true; break; }
+          if ((i >= len || text.charCodeAt(i) !== 44) && cur.endsWith('\r')) cur = cur.slice(0, -1);
+          row.push(cur);
+        }
+      }
+      if (i < len && text.charCodeAt(i) === 44) { i++; continue; }
+      if (i < len && text.charCodeAt(i) === 13) {
+        i++;
+        if (i < len && text.charCodeAt(i) === 10) i++;
+      } else if (i < len && text.charCodeAt(i) === 10) i++;
+      break;
     }
-    if (!quoted && (char === '\n' || i === text.length)) {
-      const record = text.slice(start,i).replace(/\r$/,'');
-      if (record.trim()) lines.push(record);
-      start = i + 1;
+    if (unclosed) break;
+    if (row.some((c) => c.trim())) {
+      rows.push(row);
+      if (rows.length > 2001) break;
     }
+    if (i === recStart) break;
   }
-  if (quoted || lines.length > 2001) return {
+  if (unclosed || rows.length > 2001) return {
     valid:false, rows_checked:0, issues:[],
-    error:quoted ? 'Unclosed CSV quotation. No rows exported.' : 'Split the file into batches of at most 2,000 products.',
+    error:unclosed ? 'Unclosed CSV quotation. No rows exported.' : 'Split the file into batches of at most 2,000 products.',
   };
-  if (lines.length < 2) return { valid: false, error: 'Supply a CSV with header row and at least 1 product row.', rows_checked: 0, issues: [] };
-  const headers = parseCsvLine(lines[0]);
+  if (rows.length < 2) return { valid: false, error: 'Supply a CSV with header row and at least 1 product row.', rows_checked: 0, issues: [] };
+  const headers = rows[0];
   const lower = headers.map((h) => h.trim().toLowerCase());
   const hsIdx = lower.findIndex((h) => /harmonized|hts|hs[\s_-]*code|tariff/.test(h));
   const titleIdx = lower.findIndex((h) => /^title$|product/.test(h));
@@ -137,33 +238,33 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
 
   const issues = [], fixedLines = [headers.map(csvEscape).join(',')];
   let autoFixedZeroStrips = 0, truncated6Digit = 0, valid10Digit = 0, emptyCodes = 0;
-  for (let i = 1; i < lines.length && i <= 2000; i++) {
-    const cols = parseCsvLine(lines[i]);
+  for (let r = 1; r < rows.length && r <= 2000; r++) {
+    const cols = rows[r];
     while (cols.length < headers.length) cols.push('');
     const rawHs = String(cols[hsIdx] || '').trim(), digits = rawHs.replace(/\D/g, '');
-    const label = (titleIdx >= 0 && cols[titleIdx]) || (skuIdx >= 0 && cols[skuIdx]) || `Row ${i + 1}`;
+    const label = (titleIdx >= 0 && cols[titleIdx]) || (skuIdx >= 0 && cols[skuIdx]) || `Row ${r + 1}`;
     if (/[^0-9.\s]/.test(rawHs)) {
-      issues.push({row:i+1,item:label,original:rawHs,severity:'error',code:'HTS-FORMAT',message:'Check nonnumeric characters in this code.'});
-    } else if (!digits) { emptyCodes++; issues.push({ row: i + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-MISSING', message: 'Missing HS/HTS code.' }); }
+      issues.push({row:r+1,item:label,original:rawHs,severity:'error',code:'HTS-FORMAT',message:'Check nonnumeric characters in this code.'});
+    } else if (!digits) { emptyCodes++; issues.push({ row: r + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-MISSING', message: 'Missing HS/HTS code.' }); }
     else if (digits.length === 9) {
       const f = `0${digits}`;
       cols[hsIdx] = `${f.slice(0, 4)}.${f.slice(4, 6)}.${f.slice(6)}`;
       autoFixedZeroStrips++;
-      issues.push({ row: i + 1, item: label, original: rawHs, fixed: cols[hsIdx], severity: 'error', code: 'SHOPIFY-CSV-ZERO-STRIP', message: `Possible missing leading zero (${rawHs} -> ${cols[hsIdx]}). Review this suggestion.` });
+      issues.push({ row: r + 1, item: label, original: rawHs, fixed: cols[hsIdx], severity: 'error', code: 'SHOPIFY-CSV-ZERO-STRIP', message: `Possible missing leading zero (${rawHs} -> ${cols[hsIdx]}). Review this suggestion.` });
     } else if (digits.length === 6) {
       truncated6Digit++;
-      issues.push({ row: i + 1, item: label, original: rawHs, severity: 'error', code: 'HTS-6-DIGIT-TRUNCATED', message: `Only 6 digits (${rawHs}). Verify the destination schedule.` });
+      issues.push({ row: r + 1, item: label, original: rawHs, severity: 'error', code: 'HTS-6-DIGIT-TRUNCATED', message: `Only 6 digits (${rawHs}). Verify the destination schedule.` });
     } else if (digits.length === 10) {
       valid10Digit++;
       cols[hsIdx] = `${digits.slice(0, 4)}.${digits.slice(4, 6)}.${digits.slice(6)}`;
     } else {
-      issues.push({ row: i + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-BAD-LENGTH', message: `Unexpected ${digits.length}-digit code (${rawHs}).` });
+      issues.push({ row: r + 1, item: label, original: rawHs, severity: 'warn', code: 'HTS-BAD-LENGTH', message: `Unexpected ${digits.length}-digit code (${rawHs}).` });
     }
     fixedLines.push(cols.map(csvEscape).join(','));
   }
   return {
     valid: issues.length === 0, hs_column: headers[hsIdx],
-    rows_checked: Math.min(lines.length - 1, 2000), valid_10_digit_count: valid10Digit,
+    rows_checked: Math.min(rows.length - 1, 2000), valid_10_digit_count: valid10Digit,
     auto_fixed_zero_strips: autoFixedZeroStrips, truncated_6_digit_count: truncated6Digit,
     missing_hts_count: emptyCodes, issues: issues.slice(0, 200), sanitized_csv: fixedLines.join('\n'),
   };

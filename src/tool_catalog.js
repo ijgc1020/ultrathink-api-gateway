@@ -1,9 +1,8 @@
-import { TOOL_STATE } from './tool_state.js';
-import { TARIFF_CLIENT } from './directory.js';
 import { readInternalAssetJson, readInternalAssetSync } from './asset_loader.js';
 /** Asset-backed loader for all 17 Specialized Standalone Gap-Breaker Tool Pages, OG Cards & Hub Grid. */
 
-import { CLIENT_UTIL_JS, IC, renderPage } from './ssr_kit.js';
+import { IC, renderPage } from './ssr_kit.js';
+import { getUiBundle, getUiBundleIfLoaded, onUiBundleHydrate } from './ui_bundle.js';
 import { escHtml } from './utils.js';
 
 export const GAP_TOOL_PATHS = new Set([
@@ -23,10 +22,11 @@ const crumb = (name, links) => `<nav class="crumb no-print" aria-label="Breadcru
 
 function hydrateGapTools(entries) {
   if (!Array.isArray(entries)) return;
+  const tariffJs = getUiBundleIfLoaded()?.js?.tariffClient || '';
   GAP_TOOLS.clear();
   for (const [path, spec] of entries) {
-    const entry = spec.prependTariffClient
-      ? { ...spec, script: TARIFF_CLIENT + spec.script }
+    const entry = spec.prependTariffClient && tariffJs && !spec.script.includes('function tariffSource')
+      ? { ...spec, script: `${tariffJs}\n${spec.script}` }
       : spec;
     GAP_TOOLS.set(path, entry);
   }
@@ -37,6 +37,16 @@ function hydrateGapTools(entries) {
   ].join('');
   hydrated = true;
 }
+
+onUiBundleHydrate((b) => {
+  const tariffJs = b?.js?.tariffClient;
+  if (!tariffJs) return;
+  for (const [p, s] of GAP_TOOLS) {
+    if (s.prependTariffClient && !s.script.includes('function tariffSource')) {
+      GAP_TOOLS.set(p, { ...s, script: `${tariffJs}\n${s.script}` });
+    }
+  }
+});
 
 export const isValidGapTools = (d) => Array.isArray(d) && d.length > 0 && d.every((e) => Array.isArray(e) && typeof e[0] === 'string' && e[1] && typeof e[1] === 'object' && typeof e[1].path === 'string');
 const localRaw = readInternalAssetSync('gap_tools.json');
@@ -61,6 +71,10 @@ export function renderGapToolPage(origin, path) {
   const toolBodyHtml = splitMatch
     ? `<div class="spec-split"><div class="card" style="margin-bottom:0">${splitMatch[1]}</div><div class="card" style="margin-bottom:0"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0;font-size:15px">Result</h2><button type="button" class="sm" data-output onclick="copyTxt(document.getElementById('out').textContent,'Copied output')">${IC.copy}Copy</button></div>${splitMatch[2] || ''}<pre id="out" style="margin-top:0;min-height:260px;max-height:540px">${splitMatch[3]}</pre></div></div>`
     : t.body;
+  const b = getUiBundle();
+  const toolJs = t.prependTariffClient && !t.script.includes('function tariffSource')
+    ? `${b.js.tariffClient}\n${t.script}`
+    : t.script;
   return renderPage({
     lang: t.lang, origin, canonical, title: t.title, desc: t.desc,
     ogImg: `${origin}/og/${slug}.svg`, activeNav: 'studio',
@@ -71,6 +85,6 @@ export function renderGapToolPage(origin, path) {
     },
     bodyHtml: `${crumb(t.hub, t.nav)}<section class="spec-hd no-print"><div class="kicker"><span class="dot"></span><span>${escHtml(t.cat || 'Compliance')} · EuroCompliance Studio</span></div><h1>${t.h1}</h1><p class="sub">${t.sub}</p></section>${toolBodyHtml}`,
     showProCta: true,
-    script: `${CLIENT_UTIL_JS}\n${TOOL_STATE}\n${t.script}`,
+    script: `${b.js.clientUtil}\n${b.js.toolState}\n${toolJs}`,
   });
 }

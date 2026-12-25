@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.11.0
+# Ultrathink API Gateway · 4.12.0
 
 [![Checked by What Agents Buy](https://whatagentsbuy.com/badge/api.eurocompliancestudio.com.svg)](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) [![npm version](https://img.shields.io/npm/v/ultrathink-decision-desk.svg)](https://www.npmjs.com/package/ultrathink-decision-desk) [![Glama MCP server](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk/badges/score.svg)](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk) [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1) [![Add to Cursor](https://img.shields.io/badge/Add_to-Cursor-111827?logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=ultrathink-desk&config=eyJ1cmwiOiJodHRwczovL2FwaS5ldXJvY29tcGxpYW5jZXN0dWRpby5jb20vbWNwL2Rlc2sifQ%3D%3D) [![Add to VS Code](https://img.shields.io/badge/Add_to-VS_Code-007ACC?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=ultrathink-desk&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fapi.eurocompliancestudio.com%2Fmcp%2Fdesk%22%7D) [![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ultrathink%20Decision%20Desk&connectorUrl=https%3A%2F%2Fapi.eurocompliancestudio.com%2Fmcp)
 
@@ -76,7 +76,7 @@ An HTTP 402 on a demo route means the target is outside the free 5-asset sample 
 
 [Preview SEC records and check an unsigned price](https://eurocompliancestudio.com/benchmarks?format=html). Preview requests inspect up to five recent filings; the paid insider trades endpoint covers up to ten. Each row links directly to its SEC EDGAR filing.
 
-For an offline CSV export from a saved, unmodified SEC JSON response, use [Decision Desk CLI (`ultrathink-decision-desk@1.7.4`)](https://www.npmjs.com/package/ultrathink-decision-desk) (1.5 or later):
+For an offline CSV export from a saved, unmodified SEC JSON response, use [Decision Desk CLI (`ultrathink-decision-desk@1.7.5`)](https://www.npmjs.com/package/ultrathink-decision-desk) (1.5 or later):
 
 ```sh
 ultrathink-decision-desk trades-csv < saved-result.json > transactions.csv
@@ -118,7 +118,7 @@ For clients using `mcpServers`, merge [examples/cursor-mcp.json](examples/cursor
 }
 ```
 
-For stdio clients, use [examples/claude-desktop-config.json](examples/claude-desktop-config.json), which launches [`ultrathink-decision-desk@1.7.4`](https://www.npmjs.com/package/ultrathink-decision-desk) ([source](https://github.com/ijgc1020/ultrathink-decision-desk)) with `mcp --free`:
+For stdio clients, use [examples/claude-desktop-config.json](examples/claude-desktop-config.json), which launches [`ultrathink-decision-desk@1.7.5`](https://www.npmjs.com/package/ultrathink-decision-desk) ([source](https://github.com/ijgc1020/ultrathink-decision-desk)) with `mcp --free`:
 
 ```bash
 npx -y ultrathink-decision-desk quote insider-trades NVDA --json
@@ -135,7 +135,7 @@ On MCP `tools/call`, check HTTP status, JSON-RPC `error` and `result.isError`. O
 - **Recent Market-Wide SEC Form 4 Cash Buys:** [Scan 5 filings](https://api.eurocompliancestudio.com/v1/sec-form4-buys?filings=5&min_usd=0) or call `sec_form4_cash_buys` (`limit` 1–40, default 20 filings and `$10,000`). Check `scan.filings_checked`, `scan.with_purchases`, `scan.below_threshold` and `filing_url`.
 - **29 Apify Actors:** [Browse directory](https://eurocompliancestudio.com/actors) or read [JSON catalog](https://api.eurocompliancestudio.com/actors.json) (also exposed via MCP `resources/list` and `resources/read` with URI `https://api.eurocompliancestudio.com/actors.json`). Reading the catalog starts no Actor runs.
 
-## Review Invoices with 4.11.0
+## Review Invoices with 4.12.0
 
 Run the [local round trip](examples/invoice-review.mjs) from the repository root. It generates one fictional draft, sends the XML to the local review handler and checks the gross amount in process.
 
@@ -194,7 +194,7 @@ Add automated storefront checks to GitHub Actions:
 
 ## Discovery & Ecosystem
 
-[MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ijgc1020%2Fultrathink-api-gateway/versions/latest) · [MCP Server Card (SEP-1649)](https://api.eurocompliancestudio.com/.well-known/mcp/server-card.json) · [Strict Server Card (SEP-2127)](https://api.eurocompliancestudio.com/mcp/server-card) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) · [Agent Card (A2A)](https://api.eurocompliancestudio.com/.well-known/agent-card.json) · [llms.txt](https://api.eurocompliancestudio.com/llms.txt) · [x402 Bazaar](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://eurocompliancestudio.com/benchmarks?format=html) · [Chrome Extension v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/) · [n8n Node v2.3.0](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [CLI & SDK v1.7.4](https://www.npmjs.com/package/ultrathink-decision-desk) · [security.txt](https://eurocompliancestudio.com/.well-known/security.txt)
+[MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ijgc1020%2Fultrathink-api-gateway/versions/latest) · [MCP Server Card (SEP-1649)](https://api.eurocompliancestudio.com/.well-known/mcp/server-card.json) · [Strict Server Card (SEP-2127)](https://api.eurocompliancestudio.com/mcp/server-card) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) · [Agent Card (A2A)](https://api.eurocompliancestudio.com/.well-known/agent-card.json) · [llms.txt](https://api.eurocompliancestudio.com/llms.txt) · [x402 Bazaar](https://api.eurocompliancestudio.com/.well-known/x402-bazaar.json) · [x402scan](https://www.x402scan.com/server/11eaa6b6-568c-4257-beec-f3c344c91e1f) · [Benchmarks](https://eurocompliancestudio.com/benchmarks?format=html) · [Chrome Extension v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/) · [n8n Node v2.3.0](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [CLI & SDK v1.7.5](https://www.npmjs.com/package/ultrathink-decision-desk) · [security.txt](https://eurocompliancestudio.com/.well-known/security.txt)
 
 [MIT license](LICENSE)
 

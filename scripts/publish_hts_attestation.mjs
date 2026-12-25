@@ -9,7 +9,7 @@ const TTL_MS = 48 * 3600 * 1000;
 async function fetchRequired(url, accept) {
   const res = await fetch(url, {
     headers: {
-      'user-agent': 'EuroComplianceStudio-HTS-Attestor/4.11.0',
+      'user-agent': 'EuroComplianceStudio-HTS-Attestor/4.12.0',
       accept,
       'accept-encoding': 'identity',
     },
