@@ -181,15 +181,19 @@ test('HTS literal search resists regex crash, 586ms ReDoS, missing trailing newl
   let clock = Date.UTC(2027, 0, 1, 0, 0, 5);
   t.mock.method(Date, 'now', () => clock);
   let catalogFetches = 0;
+  let reststopFetches = 0;
   t.mock.method(globalThis, 'fetch', async (url) => {
-    if (String(url).includes('catalog.data.gov')) catalogFetches++;
+    const u = String(url);
+    if (u.includes('catalog.data.gov')) catalogFetches++;
+    if (u.includes('reststop/releaseList')) reststopFetches++;
     return new Response(catalog());
   });
   // Brace quantifier crash regression: item{2,1} must return [] cleanly (no SyntaxError / 503)
   const braceRes = await lookupPublished('item{2,1}', 5);
   assert.equal(braceRes.length, 0);
   assert.equal(braceRes.schedule.status, 'unconfirmed');
-  assert.equal(catalogFetches, 1);
+  assert.equal(catalogFetches, 0, 'Jan 1 2027 must skip wasted Data.gov fetch');
+  assert.equal(reststopFetches, 1);
 
   // 586ms ReDoS regression: "0{0,9}".repeat(19)+"§" must finish in <50ms and hit 60s negative cache
   const t0 = performance.now();
@@ -197,19 +201,20 @@ test('HTS literal search resists regex crash, 586ms ReDoS, missing trailing newl
   const elapsed = performance.now() - t0;
   assert.equal(redosRes.length, 0);
   assert.ok(elapsed < 50, `HTS ReDoS regression: took ${elapsed.toFixed(1)}ms`);
-  assert.equal(catalogFetches, 1, 'Jan 1 2027 negative catalog status must be cached for 60s');
+  assert.equal(reststopFetches, 1, 'Jan 1 2027 negative catalog status must be cached for 60s');
 
-  // Repeated calls within 60s must not hammer Data.gov
+  // Repeated calls within 60s must not hammer USITC
   for (let i = 0; i < 4; i++) {
     const r = await lookupPublished('copper', 2);
     assert.equal(r.schedule.status, 'unconfirmed');
   }
-  assert.equal(catalogFetches, 1);
+  assert.equal(reststopFetches, 1);
 
   // After 60s, schedule refreshes once
   clock += 60_001;
   await lookupPublished('copper', 1);
-  assert.equal(catalogFetches, 2);
+  assert.equal(reststopFetches, 2);
+  assert.equal(catalogFetches, 0);
 
   // Infinite-loop guard: chunk without trailing newline must terminate cleanly
   clearHtsIndexCache();

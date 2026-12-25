@@ -96,13 +96,11 @@ export const PROMPT_INJECTION_PREFILTER_RE = /(?:ignore\s+(?:all\s+|any\s+)?(?:p
 const QUICK_HIDDEN_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0|clip-path\s*:\s*inset|text-indent\s*:\s*-|\bhidden\b)/i;
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
-let kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
-let goplusBackoffUntil = 0;
-let goplusBackoffStrikes = 0;
+let kalshiCache = { expires: 0, count: 0, byTitle: new Map() };
+const goplusBackoffByChain = new Map();
 
 export function clearTokenBackoff() {
-  goplusBackoffUntil = 0;
-  goplusBackoffStrikes = 0;
+  goplusBackoffByChain.clear();
 }
 
 function badRequest(error) {
@@ -1249,7 +1247,7 @@ function normalizedTitle(s) {
 }
 
 export function clearKalshiCache() {
-  kalshiCache = { expires: 0, markets: [], byTitle: new Map() };
+  kalshiCache = { expires: 0, count: 0, byTitle: new Map() };
 }
 
 function parseKalshiPrice(dollars, cents) {
@@ -1270,7 +1268,7 @@ function expiryTime(value) {
 async function fetchKalshiMarkets() {
   const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
   if (!completeJson(r) || !Array.isArray(r.data?.events)) return null;
-  const flat = [];
+  let count = 0;
   const byTitle = new Map();
   for (const ev of r.data.events) {
     if (!completeRecord(ev)) return null;
@@ -1279,7 +1277,7 @@ async function fetchKalshiMarkets() {
     for (const m of ev.markets) {
       if (!completeRecord(m) || typeof m.ticker !== 'string' || !m.ticker.trim()) return null;
       if (m.ticker.startsWith('KXMVE')) continue;
-      flat.push(m);
+      count++;
       if (m.status && !['open', 'active'].includes(m.status)) continue;
       if (m.market_type && m.market_type !== 'binary') continue;
       const mTitle = normalizedTitle(m.title);
@@ -1294,7 +1292,7 @@ async function fetchKalshiMarkets() {
       bucket.push({ m, closeMs });
     }
   }
-  const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, markets: flat, byTitle };
+  const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, count, byTitle };
   kalshiCache = entry;
   return entry;
 }
@@ -1306,7 +1304,7 @@ async function matchKalshiMarket(question, polyYesMid, endMs) {
   };
   const now = Date.now();
   let cache = kalshiCache;
-  if (now >= cache.expires || !cache.markets.length) {
+  if (now >= cache.expires || !cache.count) {
     // IoContext-safe: each request owns its own fetch I/O context.
     cache = await fetchKalshiMarkets();
     if (!cache) return { ...empty, status: 'unavailable' };
@@ -1780,7 +1778,8 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     const GP_DEGRADED = Symbol('gp_degraded');
     try {
       const entry = await runEdgeCached(`gp-v1:${chainCfg.canonical}:${lookupAddr}`, 180, async () => {
-        if (Date.now() < goplusBackoffUntil) {
+        const gpBackoff = goplusBackoffByChain.get(chainCfg.canonical);
+        if (gpBackoff && Date.now() < gpBackoff.until) {
           const raw = { ok: false, status: 429, data: { code: 4029, message: 'GoPlus rate-limit backoff active' } };
           if (allowProviderStale) {
             const err = new Error('GoPlus backoff');
@@ -1793,13 +1792,18 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
         const parsed = goPlusEvidence(res, matches, isSol);
         const gpCode = Number(res?.data?.code);
         if (res?.status === 429 || gpCode === 4029 || gpCode === 402) {
-          goplusBackoffStrikes = Math.min(goplusBackoffStrikes + 1, 4);
-          const capMs = Math.min(60_000, 10_000 * (1 << (goplusBackoffStrikes - 1)));
-          goplusBackoffUntil = Date.now() + Math.max(1_000, Math.floor(Math.random() * capMs));
+          const strikes = Math.min((gpBackoff?.strikes || 0) + 1, 4);
+          const capMs = Math.min(60_000, 10_000 * (1 << (strikes - 1)));
+          if (!goplusBackoffByChain.has(chainCfg.canonical) && goplusBackoffByChain.size >= 16) {
+            goplusBackoffByChain.delete(goplusBackoffByChain.keys().next().value);
+          }
+          goplusBackoffByChain.set(chainCfg.canonical, {
+            strikes,
+            until: Date.now() + Math.max(1_000, Math.floor(Math.random() * capMs)),
+          });
         }
         if (parsed.status.status === 'ok') {
-          goplusBackoffStrikes = 0;
-          goplusBackoffUntil = 0;
+          goplusBackoffByChain.delete(chainCfg.canonical);
           return { ok: true, status: 200, data: res.data };
         }
         if (allowProviderStale && (res?.status === 429 || res?.status >= 500 || res?.status === 0 || gpCode === 4029)) {
@@ -2049,9 +2053,11 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
     throw new KybSourceUnavailable(503, 'FR_REGISTRATION_ID');
   }
 
-  // Wave 2: BODACC + site/UCP probes behind a 4-socket concurrency gate (prevents Workers 6-socket starvation).
+  // Wave 2: BODACC first (slot #1) + site/UCP probes behind a 4-socket concurrency gate (prevents Workers 6-socket starvation).
   const siteCtrl = cleanUrl ? new AbortController() : null;
   const gate = createConcurrencyGate(4);
+  const bodaccPromise = needBodacc ? gate(() => engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 })) : null;
+  bodaccPromise?.catch(() => {});
   const shared = cleanUrl && !renderOwnHomepage?.(cleanUrl)
     ? createSharedSiteProbes(cleanUrl, siteCtrl.signal, gate)
     : (cleanUrl ? { gate } : null);
@@ -2063,7 +2069,7 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
   let exactInsolvency, siteRes, ucpRes;
   try {
     [exactInsolvency, siteRes, ucpRes] = await Promise.all([
-      needBodacc ? gate(() => engineFranceBodacc({ sirens: ids, family: 'collective', limit: 50 })) : [],
+      bodaccPromise ?? [],
       sitePromise ?? null,
       ucpPromise ?? null,
     ]);

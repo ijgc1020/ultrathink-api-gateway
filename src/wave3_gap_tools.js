@@ -24,6 +24,7 @@ const CBAM_RULES = [
 ];
 
 const GEO_MEMO = new Map();
+const GEO_MEMO_TTL_MS = 6 * 3600_000;
 
 function extractCentroid(geom) {
   if (!geom || typeof geom !== 'object') return null;
@@ -38,8 +39,12 @@ function extractCentroid(geom) {
 /** Hedged parallel reverse-geocode (BigDataCloud + Nominatim + Photon) with AbortController cleanup. */
 async function reverseGeocodeFast(lat, lon, gate) {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const now = Date.now();
   const hit = GEO_MEMO.get(key);
-  if (hit) return { ...hit };
+  if (hit) {
+    if (hit.exp > now) return { ...hit.data };
+    GEO_MEMO.delete(key);
+  }
   const run = typeof gate === 'function' ? gate : (fn) => fn();
   const ctrl = new AbortController();
   const timers = [];
@@ -83,7 +88,8 @@ async function reverseGeocodeFast(lat, lon, gate) {
   };
   try {
     const res = await Promise.any([parseBdc(), parseNom(), parsePho()]);
-    return { ...memoSet(GEO_MEMO, key, res, 128) };
+    memoSet(GEO_MEMO, key, { data: res, exp: Date.now() + GEO_MEMO_TTL_MS }, 128);
+    return { ...res };
   } catch {
     if (sawValidEmpty) return { ok: true, cc: '', country: 'Unknown / Ocean', region: '' };
     return { ok: false, cc: '', country: null, region: '' };

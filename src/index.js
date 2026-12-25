@@ -129,36 +129,38 @@ const PAID_MCP_TOOLS = new Map([
 
 const MCP_LOG_LEVELS = new Set(['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency']);
 
+const strArg = (v, fb = '') => (typeof v === 'string' && v.trim() ? v.trim() : fb);
+
 const MCP_PROMPT_RENDERERS = new Map([
   ['sec-insider-dd', (a) => {
-    const ticker = String(a?.ticker || 'NVDA').trim().toUpperCase();
+    const ticker = strArg(a?.ticker, 'NVDA').toUpperCase();
     return `Call \`equity_dd_verdict\` with \`{"ticker":"${ticker}","limit":5}\`. Summarize XBRL period_end vs latest_annual_report_date, insider buy/sell clusters, 8-K Item 4.02 restatement risk, risk_flags, and link each Form 4 filing_url. Keep missing values unknown.`;
   }],
   ['polymarket-edge', (a) => {
-    const query = String(a?.query || 'bitcoin').trim();
+    const query = strArg(a?.query, 'bitcoin');
     return `Call \`prediction_market_edge\` with \`{"query":"${query}"}\`. Report midpoint, spread_bps, full_fill before quoting vwap at $100-$10,000, dynamic taker fee, and Kalshi comparison_status + indicative_net_edge_bps without conflating resolution rules.`;
   }],
   ['token-safety-audit', (a) => {
-    const address = String(a?.address || 'So11111111111111111111111111111111111111112').trim();
-    const chain = String(a?.chain || (address.startsWith('0x') ? 'base' : 'solana')).trim().toLowerCase();
+    const address = strArg(a?.address, 'So11111111111111111111111111111111111111112');
+    const chain = strArg(a?.chain, address.startsWith('0x') ? 'base' : 'solana').toLowerCase();
     return `Call \`token_safety_verdict\` with \`{"chain":"${chain}","address":"${address}"}\`. Report verdict, safety_score, hard_vetoes, liquidity.total_liquidity_usd, and per-provider source_status (flagging any unavailable provider).`;
   }],
   ['eu-company-kyb', (a) => {
-    const company = String(a?.company || 'Mistral').trim();
-    const country = String(a?.country || 'FR').trim().toUpperCase();
+    const company = strArg(a?.company, 'Mistral');
+    const country = strArg(a?.country, 'FR').toUpperCase();
     return `Call \`company_compliance_dd\` with \`{"q":"${company}","country":"${country}"}\`. Confirm whether identity_verified is true, compare bodacc_sirens_checked against insolvency_notices, and surface any missing or partial checks.`;
   }],
   ['einvoice-preflight', (a) => {
-    const format = String(a?.format || 'xrechnung').trim().toLowerCase();
+    const format = strArg(a?.format, 'xrechnung').toLowerCase();
     return `Use \`generate_einvoice_xml\` (format="${format}") to create a draft or \`validate_einvoice_xml\` on supplied XML. Verify draft_checks_passed, tax arithmetic, validation_warnings, and note that full profile validation is still required before filing.`;
   }],
   ['storefront-geo-audit', (a) => {
-    const target = String(a?.url || 'https://eurocompliancestudio.com').trim();
+    const target = strArg(a?.url, 'https://eurocompliancestudio.com');
     return `Run \`ucp_commerce_audit\`, \`seo_geo_audit\`, and \`eu_site_compliance\` against \`${target}\`. Summarize UCP manifest validity, /llms.txt, blocked AI bots, BFSG/DSGVO findings, and report any null/unavailable signals separately.`;
   }],
 ]);
 
-const MCP_PROMPT_COMPLETIONS = {
+const MCP_PROMPT_COMPLETIONS = Object.assign(Object.create(null), {
   ticker: ['NVDA', 'AAPL', 'MSFT', 'GOOGL', 'TSLA'],
   query: ['bitcoin', 'btc', 'ethereum', 'eth', 'fed', 'ai'],
   chain: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'],
@@ -172,7 +174,7 @@ const MCP_PROMPT_COMPLETIONS = {
   country: ['FR', 'DE', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'],
   format: ['xrechnung', 'factur-x'],
   url: ['https://eurocompliancestudio.com', 'https://example.com'],
-};
+});
 
 const dutyFields = new Map([
   ['hts','hts'],['keyword','keyword'],['q','keyword'],['origin','origin'],['dest','dest'],
@@ -519,7 +521,7 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
   const rpcId = id ?? null;
   if (method === 'ping') return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: {} }, 200, verHdr);
   if (method === 'initialize') {
-    const reqVer = String(params?.protocolVersion || '');
+    const reqVer = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
     const protocolVersion = SUPPORTED_MCP_VERSIONS.has(reqVer) ? reqVer : '2025-11-25';
     return jsonResponse({
       jsonrpc: '2.0', id: rpcId,
@@ -532,7 +534,7 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     }, 200, { 'mcp-protocol-version': protocolVersion });
   }
   if (method === 'logging/setLevel') {
-    const level = String(params?.level || '').toLowerCase();
+    const level = typeof params?.level === 'string' ? params.level.toLowerCase() : '';
     if (!MCP_LOG_LEVELS.has(level)) {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Invalid logging level.' } }, 200, { ...verHdr, 'cache-control': 'no-store' });
     }
@@ -570,10 +572,10 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     if (!params || typeof params !== 'object' || Array.isArray(params)) {
       return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'Invalid completion/complete parameters.' } }, 200, { ...verHdr, 'cache-control': 'no-store' });
     }
-    const argName = String(params.argument?.name || '');
-    const prefix = String(params.argument?.value || '').toLowerCase();
-    const candidates = (params.ref?.type === 'ref/prompt' && MCP_PROMPT_RENDERERS.has(params.ref?.name))
-      ? (MCP_PROMPT_COMPLETIONS[argName] || [])
+    const argName = typeof params.argument?.name === 'string' ? params.argument.name : '';
+    const prefix = typeof params.argument?.value === 'string' ? params.argument.value.toLowerCase() : '';
+    const candidates = (params.ref?.type === 'ref/prompt' && MCP_PROMPT_RENDERERS.has(params.ref?.name) && Object.hasOwn(MCP_PROMPT_COMPLETIONS, argName))
+      ? MCP_PROMPT_COMPLETIONS[argName]
       : [];
     const values = candidates.filter((v) => v.toLowerCase().startsWith(prefix)).slice(0, 20);
     return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: { completion: { values, total: values.length, hasMore: false } } }, 200, verHdr);
@@ -593,10 +595,11 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     return jsonResponse(`{"jsonrpc":"2.0","id":${JSON.stringify(rpcId)},"result":{"tools":${toolsJson}}}`, 200, verHdr);
   }
   if (method === 'tools/call') {
-    const handler = MCP_TOOL_HANDLERS.get(params?.name);
+    const toolName = typeof params?.name === 'string' ? params.name : '';
+    const handler = toolName ? MCP_TOOL_HANDLERS.get(toolName) : null;
     if (!handler) {
-      logMcpToolCall(params?.name || 'unknown', scope.label, 'unknown_tool', false, request);
-      return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: `Unknown tool: ${String(params?.name || '')}` } }, 200, verHdr);
+      logMcpToolCall(toolName || 'unknown', scope.label, 'unknown_tool', false, request);
+      return jsonResponse({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, verHdr);
     }
     const siteTool = SITE_TOOLS.has(params.name);
     if ((siteTool || PAID_MCP_TOOLS.has(params.name)) && (hasRepeatedJsonKeys(raw) ||

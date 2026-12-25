@@ -453,26 +453,30 @@ function isPrivateIpv4(host) {
 }
 
 function isForbiddenHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/\.+$/, '');
+  const raw = String(hostname || '').toLowerCase();
+  if (!raw || raw.includes('..')) return true;
+  const h = raw.replace(/\.$/, '');
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
     h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' ||
     /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st)$/.test(h)
   ) return true;
-  if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
-  if (/^[0-9.]+$/.test(h)) return isPrivateIpv4(h);
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return isPrivateIpv4(h);
+  const lastLabel = h.slice(h.lastIndexOf('.') + 1);
+  if (/^(?:\d+|0x[0-9a-f]+)$/i.test(lastLabel)) return true;
   return false;
 }
 
 export function assertSafePublicHttpUrl(rawUrl) {
   const str = String(rawUrl || '').trim();
   if (!str) throw new Error('Empty URL');
+  if (str.includes('\\')) throw new Error('Malformed URL');
   let parsed;
   try { parsed = new URL(/^https?:\/\//i.test(str) ? str : `https://${str}`); }
   catch { throw new Error('Malformed URL'); }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Only http and https URLs are allowed');
   if (parsed.username || parsed.password) throw new Error('Credentials in URL are not allowed');
-  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') throw new Error('Non-standard HTTP ports are not allowed');
+  if (parsed.port) throw new Error('Non-standard HTTP ports are not allowed');
   if (isForbiddenHost(parsed.hostname)) throw new Error('Target host is private, loopback, or forbidden');
   return parsed;
 }

@@ -37,12 +37,12 @@ test('v4.10.1 P0: HTS 2027-01-02 rollover stays confirmed while USITC is on 2026
   assert.equal(dutyOk.schedule.status, 'confirmed');
   assert.equal(dutyOk.schedule.verified_via, 'usitc_reststop');
   assert.equal(dutyOk.estimate_available, true);
-  assert.equal(fetchCount, 2, '1 catalog + 1 reststop');
+  assert.equal(fetchCount, 1, '0 catalog + 1 reststop (Data.gov skipped after editionYear rollover)');
 
   // 2nd call on Jan 2, 2027 MUST hit 1h in-isolate schedule cache (proving past-rollover cache cliff is dead!)
   const rows2 = await lookupPublished('8471.30.0100', 1);
   assert.equal(rows2.schedule.status, 'confirmed');
-  assert.equal(fetchCount, 2, 'Must reuse 1h schedule cache in 2027 without re-fetching USITC');
+  assert.equal(fetchCount, 1, 'Must reuse 1h schedule cache in 2027 without re-fetching USITC');
 
   // 2) USITC archive HTML fallback also works on Jan 2, 2027 when reststop returns 403
   clearHtsScheduleCache();

@@ -225,12 +225,17 @@ export function catalogStatus(html,now) {
 async function schedule() {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
-  const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
-    retries:0, requireFull200:true, redirect:'manual'});
-  let doneAt = Date.now();
-  let latest = res.ok && catalogStatus(res.text, doneAt);
   const year = edition.slice(0, 4);
   const editionYear = Number(year);
+  let doneAt = now;
+  let latest = null;
+  // Data.gov only validates the bundled edition's calendar year; skip the 850 KB fetch once the UTC year rolls over.
+  if (new Date(now).getUTCFullYear() === editionYear) {
+    const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
+      retries:0, requireFull200:true, redirect:'manual'});
+    doneAt = Date.now();
+    latest = res.ok && catalogStatus(res.text, doneAt);
+  }
   let fallbackErr = null;
   if (!latest && new Date(doneAt).getUTCFullYear() >= editionYear) {
     // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins,

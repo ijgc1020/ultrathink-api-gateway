@@ -131,7 +131,10 @@ export async function compareTwoDomainsUcp(rawA, rawB, opts = null) {
   const key = `${domA}|${domB}`;
   if (!noCacheReq) {
     const hit = COMPARE_MEMO.get(key);
-    if (hit && hit.exp > Date.now()) return structuredClone(hit.data);
+    if (hit) {
+      if (hit.exp > Date.now()) return structuredClone(hit.data);
+      COMPARE_MEMO.delete(key);
+    }
   }
 
   const gate = createConcurrencyGate(4);

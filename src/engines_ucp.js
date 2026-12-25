@@ -394,7 +394,10 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   const noCacheReq = Boolean(shared?.noCache);
   if (!noCacheReq) {
     const mem = UCP_AUDIT_MEMO.get(origin);
-    if (mem && mem.exp > Date.now()) return structuredClone(mem.data);
+    if (mem) {
+      if (mem.exp > Date.now()) return structuredClone(mem.data);
+      UCP_AUDIT_MEMO.delete(origin);
+    }
   }
 
   const sharedHit = shared?.origin === origin ? shared : null;
@@ -402,18 +405,22 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   const file = (path, maxBytes, timeoutMs, accept) => runGate(() => safeFetchText(origin + path, {
     timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
   }));
-  const [ucpResp, llmsResp, robResp, a2aResp, mdResp] = await Promise.all([
+  // Chain legacy /.well-known/agent.json directly off agent-card.json so slow UCP/robots probes never stall A2A discovery.
+  const a2aChain = file('/.well-known/agent-card.json', 65_536, 3800, 'application/json').then(async (a2aResp) => {
+    const modernA2a = !a2aResp.blocked_ssrf && observe(a2aResp, false, agentCard) === true;
+    const legacyA2a = (modernA2a || a2aResp.blocked_ssrf)
+      ? { ok: false, status: 0, text: '' }
+      : await file('/.well-known/agent.json', 65_536, 3800, 'application/json');
+    return { a2aResp, modernA2a, legacyA2a };
+  });
+  const [ucpResp, llmsResp, robResp, { a2aResp, modernA2a, legacyA2a }, mdResp] = await Promise.all([
     file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
     sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
     sharedHit?.robots || file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
-    file('/.well-known/agent-card.json', 65_536, 3800, 'application/json'),
+    a2aChain,
     // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
     runGate(() => safeFetchText(origin, { timeoutMs: 3800, maxBytes: 16_384, headers: { accept: 'text/markdown' }, signal })),
   ]);
-  const modernA2a = !a2aResp.blocked_ssrf && observe(a2aResp, false, agentCard) === true;
-  const legacyA2a = (modernA2a || a2aResp.blocked_ssrf)
-    ? { ok: false, status: 0, text: '' }
-    : await file('/.well-known/agent.json', 65_536, 3800, 'application/json');
   const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
   if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
   const a2a = modernA2a ? true : (() => {

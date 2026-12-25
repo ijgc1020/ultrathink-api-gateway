@@ -2,7 +2,8 @@ name: Live Production Canary
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # Staggered 25 minutes after upstream-canaries.yml (0 */6 * * *) to eliminate Jan 1 rollover race.
+    - cron: '25 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -17,18 +18,20 @@ jobs:
         run: |
           node -e '
           const ORIGIN = "https://api.eurocompliancestudio.com";
+          const SITE_ORIGIN = "https://eurocompliancestudio.com";
           const fail = (msg) => { console.error("CANARY FAIL:", msg); process.exit(1); };
+          const timedFetch = (url, init = {}) => fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
 
           (async () => {
             // 1. /health
-            const hRes = await fetch(ORIGIN + "/health");
+            const hRes = await timedFetch(ORIGIN + "/health");
             if (hRes.status !== 200) fail("/health HTTP " + hRes.status);
             const h = await hRes.json();
             if (h.status !== "ok" || h.mcp_tools !== 41 || h.x402_endpoints !== 6) fail("Unexpected /health: " + JSON.stringify(h));
             console.log("OK /health v" + h.version);
 
             // 2. MCP initialize + tools/list + batch + {} probe
-            const mcpCall = (body) => fetch(ORIGIN + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+            const mcpCall = (body) => timedFetch(ORIGIN + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
             const initRes = await mcpCall({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } });
             if (initRes.status !== 200) fail("MCP initialize HTTP " + initRes.status);
             const listRes = await mcpCall({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
@@ -40,20 +43,22 @@ jobs:
             if (batchRes.status !== 200) fail("MCP batch returned HTTP " + batchRes.status);
             console.log("OK /mcp (41 tools, {} probe 200, batch 200)");
 
-            // 3. SEP-1649 server card + /.well-known/x402 + /openapi.json x-payment-info
-            const cardRes = await fetch(ORIGIN + "/.well-known/mcp/server-card.json");
+            // 3. SEP-1649 server card + /.well-known/x402 + /openapi.json x-payment-info + apex SSR
+            const cardRes = await timedFetch(ORIGIN + "/.well-known/mcp/server-card.json");
             if (cardRes.status !== 200) fail("SEP-1649 server-card HTTP " + cardRes.status);
-            const x402Res = await fetch(ORIGIN + "/.well-known/x402");
+            const x402Res = await timedFetch(ORIGIN + "/.well-known/x402");
             const x402 = await x402Res.json();
             if (x402.endpoints?.length !== 6) fail("/.well-known/x402 endpoints count mismatch");
-            const oaRes = await fetch(ORIGIN + "/openapi.json");
+            const oaRes = await timedFetch(ORIGIN + "/openapi.json");
             const oa = await oaRes.json();
             if (!oa["x-service-info"] || !oa.paths["/v1/x402/equity-dd"]?.get?.["x-payment-info"]) fail("OpenAPI missing MPP x-service-info or x-payment-info");
-            console.log("OK discovery manifests & OpenAPI x-payment-info");
+            const ssrRes = await timedFetch(SITE_ORIGIN + "/");
+            if (ssrRes.status !== 200) fail("Apex SSR / HTTP " + ssrRes.status);
+            console.log("OK discovery manifests, OpenAPI x-payment-info & apex SSR");
 
             // 4. Dual-protocol 402 check (x402 PAYMENT-REQUIRED + MPP WWW-Authenticate)
             for (const p of ["/v1/x402/equity-dd?ticker=NVDA", "/v1/x402/web-extract?url=https://example.com"]) {
-              const r = await fetch(ORIGIN + p);
+              const r = await timedFetch(ORIGIN + p);
               if (r.status !== 402) fail(p + " expected 402 got " + r.status);
               if (!r.headers.get("payment-required")) fail(p + " missing PAYMENT-REQUIRED");
               if (!(r.headers.get("www-authenticate") || "").startsWith("Payment ")) fail(p + " missing MPP WWW-Authenticate");
@@ -61,7 +66,7 @@ jobs:
             console.log("OK dual-protocol x402 + MPP HTTP 402 challenges");
 
             // 5. PayAI Solana feePayer live parity check
-            const supRes = await fetch("https://facilitator.payai.network/supported");
+            const supRes = await timedFetch("https://facilitator.payai.network/supported");
             if (supRes.ok) {
               const sup = await supRes.json();
               const solKind = (sup.kinds || []).find(k => String(k.network || "").startsWith("solana:"));
@@ -70,21 +75,25 @@ jobs:
                 fail("PayAI Solana feePayer drifted! Live=" + solKind.extra.feePayer + " Gateway=" + advertised);
               }
               console.log("OK PayAI Solana feePayer parity:", advertised);
+            } else {
+              console.warn("WARN PayAI /supported returned HTTP " + supRes.status + "; parity check skipped");
             }
 
-            // 6. Free sandbox live check (NVDA equity-dd)
-            const demoRes = await fetch(ORIGIN + "/v1/demo/equity-dd?ticker=NVDA");
+            // 6. Free sandbox live checks (NVDA equity-dd + Mistral company-compliance-dd)
+            const demoRes = await timedFetch(ORIGIN + "/v1/demo/equity-dd?ticker=NVDA");
             if (demoRes.status !== 200) fail("Demo equity-dd HTTP " + demoRes.status);
             const demo = await demoRes.json();
             if (demo.company?.ticker !== "NVDA" || !demo.receipt_sha256) fail("Demo equity-dd malformed");
-            console.log("OK free sandbox NVDA equity-dd (receipt=" + demo.receipt_sha256.slice(0, 12) + ")");
+            const kybDemoRes = await timedFetch(ORIGIN + "/v1/demo/company-compliance-dd?q=mistral&country=FR");
+            if (kybDemoRes.status !== 200) fail("Demo company-compliance-dd HTTP " + kybDemoRes.status);
+            console.log("OK free sandbox NVDA equity-dd + Mistral compliance-dd (receipt=" + demo.receipt_sha256.slice(0, 12) + ")");
 
             // 7. Live USITC HTS schedule confirmation + duty estimate check
-            const htsRes = await fetch(ORIGIN + "/v1/tariff-hts-lookup?keyword=8471.30.0100&limit=1");
+            const htsRes = await timedFetch(ORIGIN + "/v1/tariff-hts-lookup?keyword=8471.30.0100&limit=1");
             if (htsRes.status !== 200) fail("HTS lookup HTTP " + htsRes.status);
             const hts = await htsRes.json();
             if (hts.schedule?.status !== "confirmed") fail("HTS schedule not confirmed: " + JSON.stringify(hts.schedule));
-            const dutyRes = await fetch(ORIGIN + "/v1/import-duty-calc?hts=8471300100&value_usd=100");
+            const dutyRes = await timedFetch(ORIGIN + "/v1/import-duty-calc?hts=8471300100&value_usd=100");
             if (dutyRes.status !== 200) fail("Duty calc HTTP " + dutyRes.status);
             const duty = await dutyRes.json();
             if (duty.data?.[0]?.estimate_available !== true) fail("Duty estimate unavailable: " + JSON.stringify(duty.data?.[0]?.estimate_status));
