@@ -25,7 +25,7 @@ import { buildOpenApiJson, ensureOpenApi, knownQueryName, OPENAPI_PATHS } from '
 import { buildFaqJsonLdObj, buildLlmsFullTxt, buildSitemapXml, ensurePseoCatalog, INDEXNOW_KEY, PSEO_PAGES, PSEO_ROUTES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement } from './reddit_gap_tools.js';
 import { renderMcpDirectoryHtml } from './directory.js';
-import { cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG, renderPage } from './ssr_kit.js';
+import { cachedBadgeStatic, cachedDynamic, cachedOgStatic, cachedStatic, FAVICON_SVG, renderPage } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { ensureGapTools, GAP_TOOL_PATHS, GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
 import { BASE_HEADERS, checkAuthAsync, checkNotModified, clampInt, corsPreflightResponse, createConcurrencyGate, fnv1aEtag, getDirectProCheckoutUrl, hasProEntitlement, HTML_SEC_HEADERS, jsonResponse, logGatewayError, parseCsv, parseOptionalNumber, readBoundedText, resolveProEntitlement, safeDecodeUri, SEC_HEADERS, textResponse } from './utils.js';
@@ -61,6 +61,8 @@ async function ensureUiAssets(assets) {
 }
 const SELF_SITE_HOST_RE = /^(?:www\.)?eurocompliancestudio\.com$/i;
 const SELF_UI_TOOLS = new Set(['seo_geo_audit', 'ucp_commerce_audit', 'ucp_compare', 'eu_site_compliance', 'generate_bfsg_statement', 'company_compliance_dd', 'safe_web_extract']);
+const SELF_UI_DEFAULT_TOOLS = new Set(['generate_bfsg_statement', 'safe_web_extract', 'ucp_commerce_audit']);
+const MCP_META_CALL_TOOLS = new Set(['calculate_import_duty', 'eu_latam_kyb_registry']);
 function targetsOwnSite(value) {
   if (!value) return false;
   return /eurocompliancestudio\.com/i.test(typeof value === 'string' ? value : JSON.stringify(value));
@@ -292,7 +294,7 @@ async function publicToolSample(toolName,handler,args,kind,ctx,share,env = null)
     const [record] = await handler(args, { anonymous: Boolean(share), allowProviderStale: Boolean(share && kind === 'token'), ctx, goplusToken: String(env?.GOPLUS_ACCESS_TOKEN || '').trim() });
     if (!record || record.error || record.__httpError) throw Object.assign(new Error(record?.error || 'No result.'), {statusCode:record?.status});
     return record;
-  },ctx);
+  },ctx,null,{ clone: false });
 }
 
 // News, podcast, archive and SEC feeds handle their own per-source sharing. User-provided
@@ -474,6 +476,13 @@ async function handleMcp(request, env, origin, ctx, pathVertical = '') {
   if (Array.isArray(parsed)) {
     if (parsed.length === 0 || parsed.length > 20) {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: batch must contain 1 to 20 JSON-RPC 2.0 objects' } }, 400, { ...verHdr, 'cache-control': 'no-store' });
+    }
+    const toolCallCount = parsed.filter((it) => it && typeof it === 'object' && it.method === 'tools/call').length;
+    if (toolCallCount > 4) {
+      const ent = await resolveProEntitlement(request, env, ctx);
+      if (!ent.entitled) {
+        return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: unauthenticated JSON-RPC batch may contain at most 4 tools/call invocations' } }, 400, { ...verHdr, 'cache-control': 'no-store' });
+      }
     }
     const items = [];
     for (const item of parsed) {
@@ -657,7 +666,10 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     }
     try {
       const t0 = Date.now();
-      if (SELF_UI_TOOLS.has(params.name) && targetsOwnSite(args)) await ensureUiAssets(env?.ASSETS);
+      if (MCP_META_CALL_TOOLS.has(params.name)) await ensureMcpMeta(env?.ASSETS);
+      if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args) || (SELF_UI_DEFAULT_TOOLS.has(params.name) && !args?.url && !args?.domain))) {
+        await ensureUiAssets(env?.ASSETS);
+      }
       const options = requestOptions(request,env,ctx);
       const reqSp = new URL(request.url).searchParams;
       if ([...reqSp.keys()].some((k) => k !== 'toolset' && k !== 'tools')) {
@@ -810,10 +822,20 @@ const ROBOTS_TXT = (o) => `User-agent: *\nAllow: /\nDisallow: /mcp\nDisallow: /v
 const ASR_VERIFY_TXT = 'asr-verify=dfdbe9ba04933a594fd8fddacf429e4c wallet=0xd2ede8238fbc6ace4c64627f9369d971935ad26c\n';
 const SECURITY_TXT = 'Contact: https://github.com/ijgc1020/ultrathink-api-gateway/security/policy\nContact: mailto:security@eurocompliancestudio.com\nExpires: 2027-12-21T00:00:00.000Z\nCanonical: https://eurocompliancestudio.com/.well-known/security.txt\nPolicy: https://eurocompliancestudio.com/privacy\nPreferred-Languages: en\n';
 const GLAMA_JSON = '{"$schema":"https://glama.ai/mcp/schemas/connector.json","maintainers":["ijgc1020"]}';
-function buildOauthProtectedResourceJson(origin) {
+const OAUTH_PR_MCP_PATHS = new Map([
+  ['/.well-known/oauth-protected-resource/mcp', '/mcp'],
+  ['/.well-known/oauth-protected-resource/mcp/desk', '/mcp/desk'],
+  ['/.well-known/oauth-protected-resource/mcp/sec', '/mcp/sec'],
+  ['/.well-known/oauth-protected-resource/mcp/markets', '/mcp/markets'],
+  ['/.well-known/oauth-protected-resource/mcp/crypto', '/mcp/crypto'],
+  ['/.well-known/oauth-protected-resource/mcp/eu', '/mcp/eu'],
+  ['/.well-known/oauth-protected-resource/mcp/web', '/mcp/web'],
+]);
+function buildOauthProtectedResourceJson(origin, subpath = '') {
   const o = String(origin || 'https://api.eurocompliancestudio.com').replace(/\/+$/, '');
+  const sub = subpath ? String(subpath) : '';
   return {
-    resource: o,
+    resource: `${o}${sub}`,
     resource_name: 'Ultrathink Labs Edge API & Remote MCP Server',
     resource_documentation: `${SITE_ORIGIN}/integrations`,
     bearer_methods_supported: ['header'],
@@ -823,7 +845,7 @@ function buildOauthProtectedResourceJson(origin) {
       { protocol: 'x402', version: '2', catalog: `${o}/.well-known/x402` },
       { protocol: 'mpp', method: 'tempo', intent: 'charge', catalog: `${o}/.well-known/x402` },
     ],
-    mcp_endpoint: `${o}/mcp`,
+    mcp_endpoint: `${o}${sub || '/mcp'}`,
     mcp_server_card: `${o}/.well-known/mcp/server-card.json`,
   };
 }
@@ -879,7 +901,7 @@ const KNOWN_PUBLIC_EXACT_ROUTES = new Set([
   '/llms.txt', '/llms-full.txt', '/agents.md', '/AGENTS.md', '/ai.txt', `/${INDEXNOW_KEY}.txt`,
   '/.well-known/x402', '/.well-known/x402.json', '/.well-known/x402-bazaar.json', '/skill.md', '/SKILL.md',
   '/benchmarks', '/.well-known/asr-verify.txt', '/.well-known/security.txt', '/.well-known/glama.json',
-  '/.well-known/oauth-protected-resource', '/.well-known/agents.json', '/.well-known/tdmrep.json',
+  '/.well-known/oauth-protected-resource', ...OAUTH_PR_MCP_PATHS.keys(), '/.well-known/agents.json', '/.well-known/tdmrep.json',
   '/.well-known/ai-plugin.json', '/sec-insider-export', '/.well-known/ucp',
   '/.well-known/agent-card.json', '/.well-known/agent.json', '/.well-known/mcp', '/.well-known/mcp.json',
   '/.well-known/mcp/server-card.json', '/mcp/server-card', '/.well-known/ai-catalog.json',
@@ -1006,7 +1028,7 @@ export default {
           }));
         }
         try {
-          if ((path === '/v1/demo/company-compliance-dd' || path === '/v1/demo/web-extract') && targetsOwnSite(args)) {
+          if ((path === '/v1/demo/company-compliance-dd' || path === '/v1/demo/web-extract') && (targetsOwnSite(args) || (path === '/v1/demo/web-extract' && !args?.url))) {
             await ensureUiAssets(env?.ASSETS);
           }
           const share = !isPro && requestOptions(request,env,ctx).anonymous;
@@ -1314,6 +1336,8 @@ export default {
       if (path === '/.well-known/asr-verify.txt') return cachedStatic(request, 'asr-verify', () => ASR_VERIFY_TXT, 'text/plain', CC_ASSET);
       if (path === '/.well-known/security.txt') return cachedStatic(request, 'security-txt', () => SECURITY_TXT, 'text/plain', CC_ASSET);
       if (path === '/.well-known/oauth-protected-resource') return cachedStatic(request, `wk-oauth-pr:${url.origin}`, () => JSON.stringify(buildOauthProtectedResourceJson(url.origin)), 'application/json', CC_HTML, { link: linkHdr });
+      const oauthMcpSubpath = OAUTH_PR_MCP_PATHS.get(path);
+      if (oauthMcpSubpath) return cachedStatic(request, `wk-oauth-pr:${url.origin}${oauthMcpSubpath}`, () => JSON.stringify(buildOauthProtectedResourceJson(url.origin, oauthMcpSubpath)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/agents.json') return cachedStatic(request, `wk-agents:${url.origin}`, () => JSON.stringify(buildAgentsJson(url.origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/tdmrep.json') return cachedStatic(request, `wk-tdm:${origin}`, () => JSON.stringify(buildTdmRepJson(origin)), 'application/json', CC_HTML, { link: linkHdr });
       if (path === '/.well-known/ai-plugin.json') return cachedStatic(request, `wk-aiplug:${url.origin}`, () => JSON.stringify(buildAiPluginJson(url.origin)), 'application/json', CC_HTML, { link: linkHdr });
@@ -1368,7 +1392,7 @@ export default {
           'text/plain',400,{'cache-control':'no-store'});
         const label = path === '/badge/ucp' ? 'UCP score' : path === '/badge/geo' ? 'AI-Search GEO' : 'EU checks';
         const color = sc >= 85 ? '#047857' : sc >= 60 ? '#1d4ed8' : '#b45309';
-        return cachedOgStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Self-reported`, color), 'image/svg+xml', CC_ASSET);
+        return cachedBadgeStatic(request, `bdg:${path}:${sc}`, () => renderTrustBadgeSvg(label, `${sc}/100 · Self-reported`, color), 'image/svg+xml', CC_ASSET);
       }
 
       // Dynamic prefix routes: /compare, /og/, /audit/

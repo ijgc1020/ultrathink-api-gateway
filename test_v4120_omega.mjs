@@ -253,6 +253,7 @@ test('Omega v3 P1/P2: www/UPPERCASE renderOwnHomepage, POST x402 415 Content-Typ
     method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"ticker":"AMD"}',
   }), env, ctx);
   assert.equal(r415Text.status, 415);
+  assert.equal((await r415Text.json()).code, 'UNSUPPORTED_MEDIA_TYPE');
 
   const r415None = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/x402/equity-dd', {
     method: 'POST', body: '{"ticker":"AMD"}',
@@ -345,6 +346,65 @@ test('Omega v3 P1: Hermetic cold workerd subprocess proves lazy MCP zero-asset b
   });
   assert.equal(run.status, 0, run.stderr || run.stdout);
   assert.match(run.stdout, /OMEGA_COLD_WORKERD_OK/);
+
+  // 4) Cold workerd POST /mcp tools/call hydrates mcp_meta & UI assets on demand (Inquisitor P1-1 & P1-2)
+  const rawLegal = readFileSync(`${ROOT}/assets/_internal/legal.json`, 'utf8');
+  const rawPseo = readFileSync(`${ROOT}/assets/_internal/pseo.json`, 'utf8');
+  const rawGap = readFileSync(`${ROOT}/assets/_internal/gap_tools.json`, 'utf8');
+  const rawHts = readFileSync(`${ROOT}/assets/_internal/hts.json`, 'utf8');
+  const callScript = `
+    import assert from 'node:assert/strict';
+    process.getBuiltinModule = undefined;
+    const { default: worker } = await import(${JSON.stringify(`${GW_URL}/src/index.js`)});
+    const fetched = [];
+    const assetMap = {
+      '/_internal/actors.json': process.env.__ACTORS,
+      '/_internal/mcp_meta.json': process.env.__MCP,
+      '/_internal/legal.json': process.env.__LEGAL,
+      '/_internal/pseo.json': process.env.__PSEO,
+      '/_internal/gap_tools.json': process.env.__GAP,
+      '/_internal/hts.json': process.env.__HTS,
+    };
+    const env = {
+      ASSETS: {
+        fetch: async (req) => {
+          const u = typeof req === 'string' ? req : req.url;
+          const p = new URL(u).pathname;
+          fetched.push(p);
+          if (assetMap[p]) return new Response(assetMap[p], { headers: { 'content-type': 'application/json' } });
+          return new Response('missing', { status: 404 });
+        },
+      },
+    };
+    const ctx = { waitUntil() {} };
+    const callTool = async (id, name, args) => {
+      const r = await worker.fetch(new Request('https://api.eurocompliancestudio.com/mcp', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+      }), env, ctx);
+      assert.equal(r.status, 200);
+      return await r.json();
+    };
+    // Invalid selector proves readSelectors ran getMcpMeta() instead of throwing 'MCP metadata asset not loaded.'
+    const duty = await callTool(1, 'calculate_import_duty', { hts: '8471.30', origin: 'CN', dest: 'ZZ' });
+    assert.ok(!JSON.stringify(duty).includes('MCP metadata asset not loaded'), JSON.stringify(duty));
+    assert.ok(fetched.includes('/_internal/mcp_meta.json'));
+    const kyb = await callTool(2, 'eu_latam_kyb_registry', { query: 'Mistral', country: 'ZZ' });
+    assert.ok(!JSON.stringify(kyb).includes('MCP metadata asset not loaded'), JSON.stringify(kyb));
+    // Omitted url defaults to https://eurocompliancestudio.com and MUST hydrate UI/legal assets cleanly
+    const bfs = await callTool(3, 'generate_bfsg_statement', {});
+    assert.ok(!bfs.result?.isError, JSON.stringify(bfs));
+    assert.ok(fetched.includes('/_internal/legal.json'));
+    const wx = await callTool(4, 'safe_web_extract', { url: 'https://www.eurocompliancestudio.com' });
+    assert.ok(!wx.result?.isError, JSON.stringify(wx));
+    console.log('OMEGA_COLD_TOOLS_CALL_OK');
+  `;
+  const run2 = spawnSync(process.execPath, ['--input-type=module', '--eval', callScript], {
+    encoding: 'utf8',
+    env: { ...process.env, __ACTORS: rawActors, __MCP: rawMcp, __LEGAL: rawLegal, __PSEO: rawPseo, __GAP: rawGap, __HTS: rawHts },
+  });
+  assert.equal(run2.status, 0, run2.stderr || run2.stdout);
+  assert.match(run2.stdout, /OMEGA_COLD_TOOLS_CALL_OK/);
 });
 
 test('Omega v3 P1: HTS OIDC kills all 8 JWT claim mutants and recovers on mid-hour JWKS key rotation', async () => {
