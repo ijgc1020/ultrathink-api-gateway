@@ -7,9 +7,13 @@ import { archiveURL, newestEdition } from '../src/usitc_release.js';
 const dest = new URL('../assets/_internal/hts.json',import.meta.url);
 const metaDest = new URL('../data/hts_meta.json',import.meta.url);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const BROWSER_HEADERS = {
+  'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)',
+  accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
+};
 async function get(url) {
-  const response = await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
-  assert.equal(response.status,200,url);
+  const response = await fetch(url, { redirect: 'error', headers: BROWSER_HEADERS, signal: AbortSignal.timeout(30000) });
+  assert.equal(response.status, 200, url);
   return Buffer.from(await response.arrayBuffer());
 }
 

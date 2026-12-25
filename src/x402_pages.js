@@ -193,7 +193,7 @@ ${actorGuide}
 - OpenAPI 3.1 Spec: \`GET ${o}/openapi.json\`
 - Remote Streamable HTTP MCP (All 41 tools): \`POST https://api.eurocompliancestudio.com/mcp\`
 - Scoped Vertical MCP Routes (~85% fewer schema tokens): \`/mcp/desk\` (5 flagship tools), \`/mcp/sec\`, \`/mcp/markets\`, \`/mcp/crypto\`, \`/mcp/eu\`, \`/mcp/web\` (or \`?toolset=desk,sec\` / \`X-MCP-Toolsets\`)
-- Access Tiers: (1) **Free 5-Asset Sandbox (\$0, no key)**, (2) **Instant Keyless x402 v2 / Tempo MPP USDC (\$0.015–\$0.05 per call — works immediately with no signup)**, (3) **RapidAPI REST Proxy** (\`*.p.rapidapi.com\` only — do not pass RapidAPI keys in direct \`X-API-Key\`) or Direct Pro Key.
+- Access Tiers: (1) **Free 5-Asset Sandbox ($0, no key)**, (2) **Instant Keyless x402 v2 / Tempo MPP USDC ($0.015–$0.05 per call — works immediately with no signup)**, (3) **RapidAPI REST Proxy** (\`*.p.rapidapi.com\` only — do not pass RapidAPI keys in direct \`X-API-Key\`) or Direct Pro Key.
 - Verified Ecosystem: [WhatAgentsBuy Grade A](https://whatagentsbuy.com/s/api.eurocompliancestudio.com) · [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway) · [npm CLI \`ultrathink-decision-desk@1.7.2\`](https://www.npmjs.com/package/ultrathink-decision-desk) · [npm n8n node \`n8n-nodes-ultrathink-data@2.3.0\`](https://www.npmjs.com/package/n8n-nodes-ultrathink-data) · [Chrome Web Store v1.3.0](https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj) · [Shopify App](https://app.eurocompliancestudio.com/)
 
 ## Paid x402 v2 Endpoints (Base \`eip155:8453\` & Solana \`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\` USDC)

@@ -83,11 +83,39 @@ function findTagEnd(lower, from) {
   return -1;
 }
 
+/** Linear-time, ReDoS-safe XML attribute matcher for schemeID / ID = "<value>". */
+function hasXmlIdAttr(tagLower, targetVal) {
+  const tLen = targetVal.length;
+  const len = tagLower.length;
+  for (const attr of ['schemeid', 'id']) {
+    const aLen = attr.length;
+    let pos = 0;
+    while ((pos = tagLower.indexOf(attr, pos)) !== -1) {
+      const prev = pos > 0 ? tagLower.charCodeAt(pos - 1) : 32;
+      const boundary = prev <= 32 || prev === 58; // whitespace or ':'
+      let i = pos + aLen;
+      if (boundary) {
+        while (i < len && tagLower.charCodeAt(i) <= 32) i++;
+        if (i < len && tagLower.charCodeAt(i) === 61) { // '='
+          i++;
+          while (i < len && tagLower.charCodeAt(i) <= 32) i++;
+          const q = i < len ? tagLower.charCodeAt(i) : 0;
+          if ((q === 34 || q === 39) && tagLower.slice(i + 1, i + 1 + tLen) === targetVal && tagLower.charCodeAt(i + 1 + tLen) === q) {
+            return true;
+          }
+        }
+      }
+      pos += aLen;
+    }
+  }
+  return false;
+}
+
 /** Linear-time, ReDoS-safe XML element slice extractor using pre-lowercased string. */
 function findElementSlice(xml, lower, localName, attrFilter = '') {
   const target = foldAsciiLower(localName);
   const tLen = target.length;
-  const attrRe = attrFilter ? new RegExp(`(?:schemeid|id)\\s*=\\s*["']${foldAsciiLower(attrFilter)}["']`) : null;
+  const attrTarget = attrFilter ? foldAsciiLower(attrFilter) : '';
   const isNameChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95;
   const matchTag = (idx, isClose) => {
     const minIdx = isClose ? 1 : 0;
@@ -114,7 +142,7 @@ function findElementSlice(xml, lower, localName, attrFilter = '') {
     if (lt < 0) { pos = idx + tLen; continue; }
     const gt = findTagEnd(lower, idx + tLen);
     if (gt < 0) return null;
-    if (attrRe && !attrRe.test(lower.slice(lt, gt))) { pos = gt + 1; continue; }
+    if (attrTarget && !hasXmlIdAttr(lower.slice(lt, gt), attrTarget)) { pos = gt + 1; continue; }
     if (lower[gt - 1] === '/') return '';
     let depth = 1, scan = gt + 1;
     while (scan < lower.length && depth > 0) {
@@ -390,7 +418,7 @@ function segmentsIntersect(a, b, c, d) {
 function hasSelfIntersection(ring) {
   const n = ring.length - 1;
   if (n < 4) return false;
-  const edges = new Array(n);
+  const edges = Array.from({ length: n });
   for (let i = 0; i < n; i++) {
     const a = ring[i], b = ring[i + 1];
     edges[i] = { i, a, b, minX: a[0] < b[0] ? a[0] : b[0], maxX: a[0] > b[0] ? a[0] : b[0], minY: a[1] < b[1] ? a[1] : b[1], maxY: a[1] > b[1] ? a[1] : b[1] };

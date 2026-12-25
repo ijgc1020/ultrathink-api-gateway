@@ -3,7 +3,7 @@ import { lookupPublished } from './hts.js';
 /** Cross-Nation & Foreign-Language Arbitrage Engines v3.1 (parallel recalls, cf.cacheTtl, injection-safe). */
 
 import { FeedUnavailable } from './engines_core.js';
-import { clampInt, completeJson, completeRecord, fetchJson, fetchText, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
+import { clampInt, completeJson, completeRecord, fetchJson, fetchText, hasAsciiControl, parseOptionalNumber, parseRssItems, round, sanitizeOdsql, sanitizeToken, toStringArray } from './utils.js';
 export { completeJson, completeRecord };
 
 const TW_INDUSTRY_MAP = {
@@ -47,7 +47,7 @@ function validPage(rows, total) {
 // complete records, including embedded newlines, before filtering by symbol.
 function decodeTwse(text) {
   const invalid = () => feedError('TWSE', 200);
-  if (!text || /[\u0000\ufffd]/.test(text)) throw invalid();
+  if (!text || text.includes('\0') || text.includes('\ufffd')) throw invalid();
   if (text.trimStart().startsWith('[')) {
     try { return JSON.parse(text); } catch { throw invalid(); }
   }
@@ -151,7 +151,7 @@ function validTariffRecord(row) {
 
 /** 12. 10-Digit USITC HTS + UK HMRC Trade Tariff Lookup. */
 export async function engineTariffLookup({ keyword = 'laptop', country = 'US', limit = 15 }, source, assets) {
-  if (typeof country !== 'string' || !hasText(keyword) || keyword.length>120 || /[\x00-\x1f\x7f]/.test(keyword))
+  if (typeof country !== 'string' || !hasText(keyword) || keyword.length>120 || hasAsciiControl(keyword))
     throw inputError('Enter a commodity code or a short search phrase.');
   keyword = keyword.trim();
   const safeLimit = clampInt(limit, 15, 1, 50);
@@ -301,7 +301,7 @@ export function registryTarget(country, query) {
   const rule = registryIds.get(country);
   if (!rule) return query;
   const [digits,message] = rule;
-  const value = query.replace(/[ .\/-]/g, '');
+  const value = query.replace(/[ ./-]/g, '');
   if (!/^\d+$/.test(value) || value.length !== digits || /^0+$/.test(value)) throw new KybInvalidInput(message);
   return value;
 }
@@ -597,7 +597,14 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   const tasks = [], feeds = [];
   const loadFeed = async (cacheKeyParts, loadFn) => {
     if (!shared) return loadFn();
-    const res = await runEdgeCached(JSON.stringify(['recall-v1', ...cacheKeyParts]), 600, async () => ({ rows: await loadFn() }), ctx);
+    const res = await runEdgeCached(
+      JSON.stringify(['recall-v1', ...cacheKeyParts]),
+      600,
+      async () => ({ rows: await loadFn() }),
+      ctx,
+      null,
+      { staleIfErrorSec: 86400 },
+    );
     return res.data.rows;
   };
 

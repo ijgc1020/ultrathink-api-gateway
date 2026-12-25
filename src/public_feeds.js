@@ -4,7 +4,7 @@ import { runEdgeCached } from './edge_cache.js';
 import { engineGoogleNews, enginePodcasts, FeedUnavailable, scanPurchases, engineSubstack, filingThreshold } from './engines_core.js';
 import { clampInt, parseCsv } from './utils.js';
 
-const FREE_FEED_STALE_IF_ERROR_SEC = 1800;
+const FREE_FEED_STALE_IF_ERROR_SEC = 86400;
 
 // Only content selected entirely by the public feed coordinates is eligible.
 // Never share a user URL with a path/query, an empty feed or an error.
@@ -189,5 +189,5 @@ export function readPodcasts(input, options) {
   const shared = sampleAllowed(input,options,rest?['keywords','q','limit']:['keywords','limit'],15) &&
     !(rest && input.has('q') && input.has('keywords')) && (raw==='SaaS founders' || raw==='SaaS');
   const key = shared && ['podcasts',raw,clampInt(args.limit,6,1,15)];
-  return publicRead(key,options,()=>enginePodcasts({...args,shared}),checkedPodcast);
+  return publicRead(key,options,()=>enginePodcasts({...args,shared,ctx:options?.ctx || null}),checkedPodcast);
 }

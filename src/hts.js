@@ -1,8 +1,9 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
 import { archiveURL, newestEdition, newestReststopEdition, releaseListURL } from './usitc_release.js';
-import { fetchText, foldAsciiLower } from './utils.js';
+import { fetchText, foldAsciiLower, hasAsciiControl } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
+const EDITION_RE = /^(\d{4}) HTS (?:Revision \d+|Basic Edition)$/;
 // The Data.gov identifier is stable across the 2025 -> 2026 title change.
 const catalog = 'https://catalog.data.gov/dataset/harmonized-tariff-schedule-of-the-united-states-2025';
 const reference = { edition, published, url, sha256, archive:archiveURL, catalog, live:false };
@@ -81,7 +82,8 @@ export function catalogStatus(html,now) {
 
 // The published schedule is a dated reference. A missing, stale, or newer
 // catalog disables automatic estimates. When Data.gov harvest lags past 14 days
-// within the same calendar year, fall back to the authoritative USITC archive list.
+// or crosses into a new calendar year before USITC publishes the next year's
+// Basic Edition, fall back to the authoritative USITC reststop API & archive list.
 async function schedule() {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
@@ -90,13 +92,18 @@ async function schedule() {
   let doneAt = Date.now();
   let latest = res.ok && catalogStatus(res.text, doneAt);
   const year = edition.slice(0, 4);
+  const editionYear = Number(year);
   let fallbackErr = null;
-  if (!latest && new Date(doneAt).getUTCFullYear() === Number(year)) {
+  if (!latest && new Date(doneAt).getUTCFullYear() >= editionYear) {
     // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins,
     // while keeping requireComplete: true so truncated/overflowed bodies are never accepted.
     const rest = await fetchText(releaseListURL, {
       maxBytes: 256000, timeoutMs: 4200, requireComplete: true,
-      headers: { 'user-agent': 'EuroComplianceStudio-HTS-Check/1.0', accept: 'application/json', 'accept-encoding': 'identity' },
+      headers: {
+        'user-agent': 'EuroComplianceStudio-HTS-Check/1.0',
+        accept: 'application/json',
+        'accept-encoding': 'identity',
+      },
       retries: 0, redirect: 'manual',
     });
     doneAt = Date.now();
@@ -105,8 +112,9 @@ async function schedule() {
     if (restOk) {
       try { const parsed = JSON.parse(rest.text); restAuthoritativeJson = Array.isArray(parsed) && parsed.length > 0; } catch {}
     }
-    const apiPrimary = new Date(doneAt).getUTCFullYear() === Number(year) && restOk && newestReststopEdition(rest.text, doneAt);
-    if (apiPrimary && typeof apiPrimary.edition === 'string' && apiPrimary.edition.startsWith(year + ' HTS ')) {
+    const apiPrimary = new Date(doneAt).getUTCFullYear() >= editionYear && restOk && newestReststopEdition(rest.text, doneAt);
+    const apiEdMatch = typeof apiPrimary?.edition === 'string' && EDITION_RE.exec(apiPrimary.edition);
+    if (apiPrimary && apiEdMatch && Number(apiEdMatch[1]) >= editionYear) {
       if (apiPrimary.edition !== edition || apiPrimary.published === published) {
         latest = {
           latest_edition: apiPrimary.edition,
@@ -119,16 +127,21 @@ async function schedule() {
     }
     // Fail closed if official reststop API returned a valid non-empty JSON array that our validator rejected
     // (never let a lagging HTML archive page override an authoritative API rejection).
-    if (!latest && !restAuthoritativeJson && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() === Number(year)) {
+    if (!latest && !restAuthoritativeJson && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() >= editionYear) {
       const arch = await fetchText(archiveURL, {
         maxBytes: 512000, timeoutMs: 4200, requireComplete: true,
-        headers: { 'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)', accept: 'text/html', 'accept-encoding': 'identity' },
+        headers: {
+          'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)',
+          accept: 'text/html',
+          'accept-encoding': 'identity',
+        },
         retries: 0, redirect: 'manual',
       });
       doneAt = Date.now();
       const archOk = arch.ok && !arch.capped && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
-      const primary = new Date(doneAt).getUTCFullYear() === Number(year) && archOk && newestEdition(arch.text);
-      if (primary && typeof primary.edition === 'string' && primary.edition.startsWith(year + ' HTS ')) {
+      const primary = new Date(doneAt).getUTCFullYear() >= editionYear && archOk && newestEdition(arch.text);
+      const archEdMatch = typeof primary?.edition === 'string' && EDITION_RE.exec(primary.edition);
+      if (primary && archEdMatch && Number(archEdMatch[1]) >= editionYear) {
         if (primary.edition !== edition || primary.url === url) {
           latest = {
             latest_edition: primary.edition,
@@ -145,11 +158,12 @@ async function schedule() {
   if (status === 'unconfirmed' && fallbackErr) {
     console.error(JSON.stringify({ ts: new Date(doneAt).toISOString(), level: 'error', path: '/v1/tariff-hts-lookup', code: 'HTS_UNCONFIRMED', source: 'hts_schedule', error: fallbackErr.slice(0, 220) }));
   }
-  const info = {...reference, status, ...(latest || {}), checked_at:new Date(doneAt).toISOString()};
+  const info = { ...reference, status, ...latest, checked_at: new Date(doneAt).toISOString() };
   if (latest) {
     const expires = Date.parse(latest.catalog_updated+'T00:00:00Z')+14*24*HOUR;
-    const rollover = Date.UTC(Number(year)+1,0,1);
-    observed = { info, at:doneAt, until:Math.min(doneAt+HOUR, expires, rollover) };
+    // Re-check at the next UTC New Year boundary (never in the past once we cross Jan 1).
+    const nextRollover = Date.UTC(new Date(doneAt).getUTCFullYear() + 1, 0, 1);
+    observed = { info, at: doneAt, until: Math.min(doneAt + HOUR, expires, nextRollover) };
   } else {
     observed = { info, at:doneAt, until:doneAt+60_000 };
   }
@@ -173,7 +187,7 @@ function unpack(pool, chunk, start, schedule, suggestion) {
 }
 
 export async function lookupPublished(keyword,limit,assets) {
-  if (!keyword?.trim() || /[\x00-\x1f\x7f]/.test(keyword)) throw new TypeError('Invalid search term');
+  if (!keyword?.trim() || hasAsciiControl(keyword)) throw new TypeError('Invalid search term');
   const [{ chapters, chaptersLower, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
   const rows = [];
   rows.schedule = {...info};

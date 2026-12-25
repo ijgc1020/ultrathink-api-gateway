@@ -112,7 +112,7 @@ export function isCacheablePayload(data) {
 export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acceptRegional = null, options = null) {
   const t0 = Date.now();
   const safeTtl = Math.max(0, Math.min(3600, Math.trunc(Number(ttlSec) || 0)));
-  const staleSec = Math.max(0, Math.min(3600, Math.trunc(Number(options?.staleIfErrorSec) || 0)));
+  const staleSec = Math.max(0, Math.min(86400, Math.trunc(Number(options?.staleIfErrorSec) || 0)));
   if (!cacheKey || safeTtl <= 0) {
     const data = await computeFn();
     return { data, cacheStatus: 'BYPASS', computeMs: Date.now() - t0 };

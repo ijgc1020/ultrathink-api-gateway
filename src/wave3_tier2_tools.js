@@ -1,6 +1,6 @@
 /** Tier-2 & Tier-3 Pure Engines: WordPress UCP Plugin, AI Attribution Kit (injection-safe), US CPSC CPC, EU EPR LUCID (v3.1). */
 
-import { escHtml, round } from './utils.js';
+import { escHtml, hasNonPrintableOrSurrogate, round } from './utils.js';
 
 import { wooProfile, indexPath } from './commerce_profiles.js';
 
@@ -128,7 +128,7 @@ export default {
 }
 
 function cpcText(value, max = 300) {
-  if (typeof value !== 'string' || value.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF]/u.test(value)) return '';
+  if (typeof value !== 'string' || value.length > max || hasNonPrintableOrSurrogate(value)) return '';
   return value.trim().replace(/\s+/g, ' ');
 }
 

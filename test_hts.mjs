@@ -181,8 +181,8 @@ test('HTS literal search resists regex crash, 586ms ReDoS, missing trailing newl
   let clock = Date.UTC(2027, 0, 1, 0, 0, 5);
   t.mock.method(Date, 'now', () => clock);
   let catalogFetches = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    catalogFetches++;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('catalog.data.gov')) catalogFetches++;
     return new Response(catalog());
   });
   // Brace quantifier crash regression: item{2,1} must return [] cleanly (no SyntaxError / 503)

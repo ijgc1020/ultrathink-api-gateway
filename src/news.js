@@ -1,3 +1,5 @@
+import { hasAsciiControl, hasXmlControlOrRepl } from './utils.js';
+
 // Only forward explicit provider delays. Do not shorten long waits, guess
 // reset times from response text or expose the raw header to the caller.
 function retryDelay(value) {
@@ -55,7 +57,7 @@ function xmlText(value) {
 }
 
 export function articleUrl(value) {
-  if (!/^https?:\/\/[^\s\\]+$/i.test(value) || /[\u0000-\u001f<>]/.test(value)) malformed();
+  if (!/^https?:\/\/[^\s\\]+$/i.test(value) || hasAsciiControl(value) || value.includes('<') || value.includes('>')) malformed();
   const result = new URL(value);
   if (!result.hostname || result.username || result.password) malformed();
   return value;
@@ -115,7 +117,7 @@ export function readPodcastContact(xml, capped = false) {
 
 function readFeed(xml, limit, podcast = null, capped = false) {
   if (capped) xml=xml.replace(/\ufffd$/,'');
-  if (!xml || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/.test(xml)) malformed();
+  if (!xml || hasXmlControlOrRepl(xml)) malformed();
   const token = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/([\w:.-]+)\s*>|<([\w:.-]+)|[^<]+/y;
   const attr = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
   const end = /\s*(\/?)>/y;

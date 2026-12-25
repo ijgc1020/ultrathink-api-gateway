@@ -1,3 +1,5 @@
+import { hasAsciiControl } from './utils.js';
+
 /** The example is available only when the request contains no target. */
 export const SITE_VALUE = { type:'string', minLength:1, pattern:'\\S' };
 export const SITE_AUDIT_INPUT = {
@@ -23,7 +25,7 @@ export function readSiteTargets(input, schema) {
   for (const [key,value] of rest ? input : Object.entries(input)) {
     if (rest && publicMetadata.test(key)) continue;
     if (!Object.hasOwn(schema.properties,key) || Object.hasOwn(targets,key) ||
-        typeof value!=='string' || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) throw invalid();
+        typeof value!=='string' || !value.trim() || hasAsciiControl(value)) throw invalid();
     targets[key] = value.trim();
   }
   if (!Object.keys(targets).length) return null;

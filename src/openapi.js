@@ -104,6 +104,7 @@ const signalAvailability = (check,...fields) => {
   const properties = type => Object.fromEntries(fields.map(field=>[field,type]));
   return {
     if:{properties:{unavailable:{contains:{const:check}}}},
+    // oxlint-disable-next-line unicorn/no-thenable
     then:{properties:properties({type:'null'})},
     else:{properties:properties({not:{type:'null'}})},
   };
@@ -137,6 +138,7 @@ const schemas = {
   UcpBenchmarkRow:{
     ...record(benchmarkRow,Object.keys(benchmarkRow)),
     if:{properties:{partial:{const:true}}},
+    // oxlint-disable-next-line unicorn/no-thenable
     then:{properties:{score:{type:'null'},unavailable:{minItems:1}}},
     else:{properties:{score:integer,unavailable:{maxItems:0}}},
     allOf:[
@@ -164,6 +166,7 @@ const schemas = {
       blocked_ai_bots:{type:['array','null'],items:text},embed_badge_markdown:text,
     },['partial','unavailable','agentic_commerce_score','has_ucp_manifest','ucp_valid','blocked_ai_bots']),
     if:{properties:{partial:{const:true}}},
+    // oxlint-disable-next-line unicorn/no-thenable
     then:{properties:{agentic_commerce_score:{type:'null'},unavailable:{minItems:1}}},
     else:{properties:{agentic_commerce_score:integer,unavailable:{maxItems:0}}},
   },
@@ -188,6 +191,7 @@ const schemas = {
       data:{...list(ref('UcpBenchmarkSnapshot')),minItems:1,maxItems:1},
     },['provider','engine','latency_ms','count','data']),
     if:{properties:{data:{contains:{properties:{partial:{const:true}}}}}},
+    // oxlint-disable-next-line unicorn/no-thenable
     then:{required:['partial'],properties:{partial:{const:true}}},
     else:{properties:{partial:{const:false}}},
   },

@@ -9,7 +9,7 @@ import { hasRepeatedJsonKeys } from './site_inputs.js';
  */
 
 import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
-import { BASE_HEADERS, decodeUtf8, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
+import { BASE_HEADERS, encodeUtf8, hasProEntitlement, jsonResponse, logGatewayError, readBoundedText } from './utils.js';
 import { completeRecord } from './engines_global.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
 
@@ -627,7 +627,7 @@ export function parseAndMatchPaymentHeader(rawHeader, accepts) {
         return { ok: false, reason: 'solana_feepayer_mismatch' };
       }
       // Propagate the client-selected supported feePayer so facilitator routing matches!
-      effectiveReq = { ...matched, extra: { ...(matched.extra || {}), feePayer: String(fp) } };
+      effectiveReq = { ...matched, extra: { ...matched.extra, feePayer: String(fp) } };
     }
   }
   return { ok: true, paymentPayload, paymentRequirements: effectiveReq };
@@ -740,7 +740,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
     return new Response(null, { status: quote.status, headers: quote.headers });
   }
   if (request.method !== spec.method) {
-    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method === 'GET' ? 'GET, HEAD' : spec.method });
+    return jsonResponse({ error: `Method Not Allowed. Use ${spec.method}.` }, 405, { allow: spec.method === 'GET' ? 'GET, HEAD' : spec.method, 'cache-control': 'no-store' });
   }
 
   const proEntitled = hasProEntitlement(request, env);

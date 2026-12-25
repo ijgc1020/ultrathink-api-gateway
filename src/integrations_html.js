@@ -74,7 +74,7 @@ export function renderIntegrationsHtml(origin) {
       </div></section>
       <section id="n8n"><div class="label">Self-hosted n8n · v2.3.0</div><div>
         <h2>Turn a one-off check into a workflow</h2>
-        <p>Use 18 operations to compare stores, find procurement notices and check product recalls.</p>
+        <p>Use 23 operations to compare stores, find procurement notices and check product recalls.</p>
         <p>Open <strong>Instance settings → Community nodes → Install</strong> and enter <code>n8n-nodes-ultrathink-data@2.3.0</code>. Choose <strong>Ultrathink Public Data</strong> and run <strong>Get the UCP Benchmark</strong> without a key. Check the observation date and skip rows marked <code>partial</code> when ranking brands. Use public inputs only.</p>
         <p>For your own gateway or key, keep using <strong>Ultrathink Data Intelligence</strong> with an n8n credential.</p>
         <p><a class="install" href="https://www.npmjs.com/package/n8n-nodes-ultrathink-data">View the node on npm</a></p>

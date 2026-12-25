@@ -244,7 +244,6 @@ export async function computeMppChallengeId({ realm, method, intent, requestB64,
 
 function sanitizeHeaderDesc(str) {
   return String(str || '')
-    .replace(/[\x00-\x1f\x7f]/g, ' ')
     .replace(/[^\x20-\x7e]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

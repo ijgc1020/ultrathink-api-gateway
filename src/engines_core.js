@@ -5,8 +5,9 @@ import { decodeAtom, filingWindow } from './sec_window.js';
 
 import {
   assertSafePublicHttpUrl, clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
-  isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, safeFetchJson, safeFetchText, toStringArray,
+  hasAsciiControl, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, safeFetchJson, safeFetchText, toStringArray,
 } from './utils.js';
+import { runEdgeCached } from './edge_cache.js';
 import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
 
 const TECH_SIGNATURES = [
@@ -212,7 +213,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
   const safeLimit = clampInt(limit, 15, 1, 50);
   const list = typeof queries === 'string' ? queries.split(',') : queries;
   if (!Array.isArray(list) || !list.length || list.length > 5 ||
-      list.some(q => typeof q !== 'string' || !q.trim() || q.length > 512 || /[\u0000-\u001f\u007f]/.test(q))) {
+      list.some(q => typeof q !== 'string' || !q.trim() || q.length > 512 || hasAsciiControl(q))) {
     throw invalidInput('Supply one to five nonempty news queries, up to 512 characters each.');
   }
   const inputs = list.map(q => q.trim());
@@ -229,7 +230,8 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 4500, retries: 0, redirect: 'manual', requireFull200: true,
+      maxBytes: 1_500_000, timeoutMs: 6800, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
+      headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8' },
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     const type = r.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -343,12 +345,19 @@ function completePodcastRecord(record) {
     ['isPartial','partial','truncated','incomplete','hasMore','has_more'].every(key=>!(key in record) || record[key]===false);
 }
 
-export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6, shared = false }) {
-  const safeLimit = clampInt(limit, 6, 1, 15);
-  const kws = toStringArray(keywords, ['SaaS founders']).slice(0, 3);
+function isCleanPublicFeedUrl(feedUrl) {
+  if (typeof feedUrl !== 'string' || !feedUrl) return false;
+  try {
+    const u = new URL(feedUrl);
+    return u.protocol === 'https:' && !u.username && !u.password && !/[?#]/.test(feedUrl);
+  } catch { return false; }
+}
+
+async function fetchPodcastBatch(kws, safeLimit, shared) {
   const searchResults = await mapConcurrent(kws, 3, async (kw) => {
     const r = await fetchJson(`https://itunes.apple.com/search?media=podcast&limit=${safeLimit}&term=${encodeURIComponent(kw)}`, {
       requireFull200: true,
+      retries: 1,
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     if (!completeJson(r) || !completePodcastRecord(r.data) || !validPage(r.data.results, r.data.resultCount) ||
@@ -383,19 +392,90 @@ export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6, 
   });
 }
 
+export async function enginePodcasts({ keywords = ['SaaS founders'], limit = 6, shared = false, ctx = null }) {
+  const safeLimit = clampInt(limit, 6, 1, 15);
+  const kws = toStringArray(keywords, ['SaaS founders']).slice(0, 3);
+  if (shared === true && kws.length === 1) {
+    const kwNorm = kws[0].toLowerCase();
+    const res = await runEdgeCached(
+      `itunes-v1:${kwNorm}:${safeLimit}`,
+      300,
+      async () => {
+        const rows = await fetchPodcastBatch(kws, safeLimit, true);
+        const checkedCount = rows.filter((row) => row.feed_status === 'checked' && isCleanPublicFeedUrl(row.feed_url)).length;
+        // Decouple healthy multi-podcast batches from 1 slow third-party RSS host while keeping single-row checks strict.
+        const cacheable = rows.length > 0 && checkedCount > 0 && (rows.length > 1 || checkedCount === rows.length);
+        return { rows, partial: !cacheable, fetched: new Date().toISOString() };
+      },
+      ctx,
+      null,
+      { staleIfErrorSec: 86400 },
+    );
+    const out = res.data.rows;
+    if (res.stale || res.cacheStatus === 'STALE-IF-ERROR') {
+      out.stale = true;
+      out.fetchedAt = res.fetchedAt || res.data.fetched || new Date().toISOString();
+    }
+    return out;
+  }
+  return fetchPodcastBatch(kws, safeLimit, shared);
+}
+
 /** 7. Shopify product catalog & installed app-stack detector (SSRF-safe, parallel). */
-export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) {
+function validShopifyProducts(prod) {
+  return completeJson(prod) && Array.isArray(prod.data?.products) &&
+    !prod.data.products.some(p => !completeRecord(p) || (!p.id && !p.title) || (p.variants != null &&
+      (!Array.isArray(p.variants) || p.variants.some(v => !v || typeof v !== 'object' || Array.isArray(v)))));
+}
+
+export async function engineShopify({ stores = ['colourpop.com'], limit = 20, shared = false, ctx = null }) {
   const safeLimit = clampInt(limit, 20, 1, 50);
-  const batches = await mapConcurrent(toStringArray(stores, ['colourpop.com']).slice(0, 3), 3, async (raw) => {
+  const storeList = toStringArray(stores, ['colourpop.com']).slice(0, 3);
+  let staleMeta = null;
+  const batches = await mapConcurrent(storeList, 3, async (raw) => {
     const dom = cleanDomain(raw);
-    const [prod, home] = await Promise.all([
-      safeFetchJson(`https://${dom}/products.json?limit=${safeLimit}`, { maxBytes: 1_000_000, requireFull200: true }),
-      safeFetchText(`https://${dom}`, { maxBytes: 512_000 }),
-    ]);
+    const fetchProducts = () => safeFetchJson(`https://${dom}/products.json?limit=${safeLimit}`, {
+      maxBytes: 2_500_000, requireFull200: true, retries: 1,
+      ...(shared === true ? { cfCacheTtl: 180 } : {}),
+    });
+    let prod;
+    const homePromise = safeFetchText(`https://${dom}`, {
+      maxBytes: 512_000,
+      ...(shared === true ? { cfCacheTtl: 180 } : {}),
+    });
+    if (shared === true && storeList.length === 1) {
+      const PROD_ERR = Symbol('shopify_prod_err');
+      try {
+        const cached = await runEdgeCached(
+          `shopify-prod-v1:${dom.toLowerCase()}:${safeLimit}`,
+          180,
+          async () => {
+            const p = await fetchProducts();
+            if (p.blocked_ssrf || !validShopifyProducts(p)) {
+              const e = new Error('Shopify products unavailable');
+              e[PROD_ERR] = p;
+              e.statusCode = p.blocked_ssrf ? 400 : 503;
+              throw e;
+            }
+            return { ok: true, status: 200, data: p.data, fetched: new Date().toISOString() };
+          },
+          ctx,
+          null,
+          { staleIfErrorSec: 86400 },
+        );
+        prod = { ok: true, status: 200, data: cached.data.data };
+        if (cached.stale || cached.cacheStatus === 'STALE-IF-ERROR') {
+          staleMeta = cached.fetchedAt || cached.data.fetched || new Date().toISOString();
+        }
+      } catch (err) {
+        prod = err?.[PROD_ERR] || { ok: false, status: 503, data: null, error: 'Public catalog unavailable.' };
+      }
+    } else {
+      prod = await fetchProducts();
+    }
+    const home = await homePromise;
     if (prod.blocked_ssrf || home.blocked_ssrf) return [{ store_domain: dom, blocked_ssrf: true, error: prod.error || home.error }];
-    if (!completeJson(prod) || !Array.isArray(prod.data?.products) ||
-        prod.data.products.some(p => !completeRecord(p) || (!p.id && !p.title) || (p.variants != null &&
-          (!Array.isArray(p.variants) || p.variants.some(v => !v || typeof v !== 'object' || Array.isArray(v)))))) {
+    if (!validShopifyProducts(prod)) {
       return [{ store_domain:dom, http_status:prod.status || 0, error:'Public catalog unavailable. For your own store, open the Shopify app or use a product export.' }];
     }
     const apps = home.status === 200 && !incompletePage(home) && hasText(home.text)
@@ -422,7 +502,12 @@ export async function engineShopify({ stores = ['colourpop.com'], limit = 20 }) 
   });
   // Preserve failure rows even when a successful store fills the product limit.
   const rows = batches.flat();
-  return [...rows.filter(row => !row.error).slice(0, safeLimit), ...rows.filter(row => row.error)];
+  const out = [...rows.filter(row => !row.error).slice(0, safeLimit), ...rows.filter(row => row.error)];
+  if (staleMeta && out.length && !out.some(r => r.error)) {
+    out.stale = true;
+    out.fetchedAt = staleMeta;
+  }
+  return out;
 }
 
 function newsletterPosts(response) {
@@ -446,12 +531,12 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
   const safeLimit = clampInt(limit, 10, 1, 30);
   const list = typeof publications === 'string' ? publications.split(',') : publications;
   if (!Array.isArray(list) || !list.length || list.length > 3 ||
-      list.some(pub => !hasText(pub) || pub.length > 2048 || /[\u0000-\u001f\u007f]/.test(pub))) {
+      list.some(pub => !hasText(pub) || pub.length > 2048 || hasAsciiControl(pub))) {
     throw invalidInput('Supply one to three nonempty publication URLs.');
   }
   const bases = list.map(pub => {
     const cleaned = pub.trim().split(/[?#]/,1)[0];
-    if (!cleaned || /^[\/\\]/.test(cleaned) || (/^[a-z][\w+.-]*:\/\//i.test(cleaned) && !/^https?:\/\//i.test(cleaned))) {
+    if (!cleaned || /^[/\\]/.test(cleaned) || (/^[a-z][\w+.-]*:\/\//i.test(cleaned) && !/^https?:\/\//i.test(cleaned))) {
       throw invalidInput('Supply a public HTTP or HTTPS publication homepage.');
     }
     const base = /^https?:\/\//i.test(cleaned) ? cleaned : 'https://' + cleaned;
@@ -465,11 +550,45 @@ export async function engineSubstack({ publications = ['https://www.lennysnewsle
     const index = bases.indexOf(base);
     const label = response.blocked_ssrf ? 'publication[' + index + ']' : new URL(base).origin;
     const posts = newsletterPosts(response);
-    if (!posts) return {label, issue:sourceIssue('SUBSTACK',index,response)};
-    return {label, rows:posts.slice(0, safeLimit).map(p => ({
-      publication: label, title: p.title || '', subtitle: p.subtitle || '', post_date: p.post_date || '',
-      canonical_url: p.canonical_url, reaction_count: p.reaction_count ?? null, comment_count: p.comment_count ?? null,
-    }))};
+    if (posts) {
+      return {label, rows:posts.slice(0, safeLimit).map(p => ({
+        publication: label, title: p.title || '', subtitle: p.subtitle || '', post_date: p.post_date || '',
+        canonical_url: p.canonical_url, reaction_count: p.reaction_count ?? null, comment_count: p.comment_count ?? null,
+      }))};
+    }
+    // When Substack /api/v1/archive rate-limits or blocks edge IPs (without an explicit long Retry-After),
+    // fall back cleanly to standard RSS /feed.
+    const longRetryAfter = response.status === 429 && (parseRetryAfterMs(response.headers) ?? 0) > 2000;
+    if (!response.blocked_ssrf && !longRetryAfter && [0, 403, 429, 502, 503, 504].includes(response.status)) {
+      const rssRes = await safeFetchText(base + '/feed', {
+        headers: { accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
+        maxBytes: 1_000_000,
+        requireFull200: true,
+      });
+      const rssType = rssRes.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
+      if (rssRes.ok && !rssRes.blocked_ssrf && rssRes.headers?.get('cf-mitigated') !== 'challenge' &&
+          (!rssType || /^(?:text\/(?:plain|xml)|application\/(?:xml|rss\+xml))$/.test(rssType))) {
+        try {
+          const items = readNewsItems(rssRes.text, safeLimit);
+          return {
+            label,
+            rows: items.slice(0, safeLimit).map((it) => {
+              const dt = it.pubDate ? Date.parse(it.pubDate) : NaN;
+              return {
+                publication: label,
+                title: it.title || '',
+                subtitle: '',
+                post_date: Number.isFinite(dt) ? new Date(dt).toISOString() : '',
+                canonical_url: it.link,
+                reaction_count: null,
+                comment_count: null,
+              };
+            }),
+          };
+        } catch { /* Preserve original archive failure when /feed is absent or malformed. */ }
+      }
+    }
+    return {label, issue:sourceIssue('SUBSTACK',index,response)};
   });
   const checked = batches.filter(b => b.rows);
   const failed = batches.filter(b => b.issue);
@@ -510,7 +629,7 @@ async function readEdgar(url, maxBytes, signal, decode = null) {
   if (signal?.stopped) throw new FeedUnavailable('SEC',0);
   // HTTP 200 is not evidence of a complete submission. Cache the validated
   // public observation only, never raw documents or access denials.
-  const response = await fetchText(url, { maxBytes, decode, retries: 0, requireFull200:true, redirect:'manual',
+  const response = await fetchText(url, { maxBytes, decode, retries: 1, retryStatuses: [0, 502, 503, 504], requireFull200:true, redirect:'manual',
     headers:{'user-agent':`UltrathinkLabs/${release.version} (contact@eurocompliancestudio.com)`} });
   if (!response.ok) throw new FeedUnavailable('SEC', response.status);
   return response.text;
@@ -530,23 +649,35 @@ export async function scanPurchases(limit, signal) {
   try { page=filingWindow(atom); }
   catch { throw new FeedUnavailable('SEC',200); }
   const selected=page.filings.slice(0,limit);
-  const results=await mapConcurrent(selected,3,async item=>{
-    const text=await readEdgar(item.url.replace(/-index\.html?$/,'.txt'),512_000,signal);
+  let checkedCount = 0;
+  let failedCount = 0;
+  let firstErr = null;
+  const results = await mapConcurrent(selected, 3, async (item) => {
     try {
-      const row=purchaseFiling(text,item);
-      return row && {...row,filing_url:item.url};
-    } catch { throw new FeedUnavailable('SEC',200); }
+      const text = await readEdgar(item.url.replace(/-index\.html?$/, '.txt'), 512_000, signal);
+      let row;
+      try { row = purchaseFiling(text, item); }
+      catch { throw new FeedUnavailable('SEC', 200); }
+      checkedCount++;
+      return row && { ...row, filing_url: item.url };
+    } catch (err) {
+      failedCount++;
+      if (!firstErr) firstErr = err;
+      return null;
+    }
   });
-  const rows=results.filter(Boolean);
-  const scan={
-    filings_requested:limit, filings_checked:selected.length,
-    atom_entries:page.atom_entries, unique_filings:page.filings.length,
-    amendments_checked:selected.filter(item=>item.form==='4/A').length,
-    with_purchases:rows.length, complete:selected.length===limit,
-    checked_at:new Date().toISOString(), newest_entry_at:page.newest_entry_at,
+  if (checkedCount === 0) throw firstErr || new FeedUnavailable('SEC', 503);
+  const rows = results.filter(Boolean);
+  const scan = {
+    filings_requested: limit, filings_checked: checkedCount,
+    ...(failedCount > 0 ? { filings_unavailable: failedCount } : {}),
+    atom_entries: page.atom_entries, unique_filings: page.filings.length,
+    amendments_checked: selected.filter(item => item.form === '4/A').length,
+    with_purchases: rows.length, complete: checkedCount === limit && failedCount === 0,
+    checked_at: new Date().toISOString(), newest_entry_at: page.newest_entry_at,
   };
   // A short window or an empty scan is never a reusable public success.
-  return {rows,scan,partial:!scan.complete || !rows.length};
+  return { rows, scan, partial: !scan.complete || !rows.length };
 }
 
 /** 10. Biotech Phase-3 industry clinical trial completion catalysts. */

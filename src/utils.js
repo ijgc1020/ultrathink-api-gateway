@@ -16,11 +16,30 @@ const DEC = new TextDecoder('utf-8', { fatal: false });
 export const SEC_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
-  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'strict-transport-security': 'max-age=31536000; includeSubDomains; preload',
+};
+export const HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "connect-src 'self' https://api.eurocompliancestudio.com https://cloudflareinsights.com",
+  "font-src 'self' data:",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+export const HTML_SEC_HEADERS = {
+  'content-security-policy': HTML_CSP,
+  'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'cross-origin-opener-policy': 'same-origin',
+  'x-permitted-cross-domain-policies': 'none',
 };
 export const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+  'access-control-allow-methods': 'GET, HEAD, POST, DELETE, OPTIONS',
   'access-control-allow-headers': 'Authorization, Payment-Authorization, Content-Type, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version, X-MCP-Toolsets, PAYMENT-SIGNATURE, X-PAYMENT',
   'access-control-expose-headers': 'Mcp-Session-Id, MCP-Protocol-Version, Link, X-Markdown-Tokens, ETag, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt',
 };
@@ -64,8 +83,33 @@ export const csvSafeCell = (v, maxLen = 64) => {
   return `"${c.replace(/"/g, '""')}"`;
 };
 export const isValidLlmsTxt = (r) => Boolean(r?.ok && r.text.trim().length > 20 && !/<html/i.test(r.text.slice(0, 200)));
+export function hasAsciiControl(str) {
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+  }
+  return false;
+}
+export function hasXmlControlOrRepl(str) {
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x08 || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f) || c === 0xfffd) return true;
+  }
+  return false;
+}
+export function hasNonPrintableOrSurrogate(str, rejectTabNlCr = false) {
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (rejectTabNlCr ? (c <= 0x1f || c === 0xfffe || c === 0xffff) : (c <= 0x08 || c === 0x0b || c === 0x0c || (c >= 0x0e && c <= 0x1f))) return true;
+    if (c >= 0xd800 && c <= 0xdfff) return true;
+  }
+  return false;
+}
 export const plainFile = (r) => !/^text\/html\b/i.test(r.headers?.get('content-type') || '')
-  && !/^\s*[\[{]/.test(r.text) && !/<(?:!doctype|html|head|body)\b|[\u0000\ufffd]/i.test(r.text);
+  && !/^\s*[[{]/.test(r.text) && !/<(?:!doctype|html|head|body)\b|\ufffd/i.test(r.text) && !r.text.includes('\0');
 export const completeRecord = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value)
   && !value.error && !value.partial && !value.incomplete && !value.truncated
   && value.success !== false && value.ok !== false && value.complete !== false
@@ -83,12 +127,15 @@ export function extractEmailsSafe(html, maxCount = 15, maxScan = 250_000) {
 export function isTagBoundaryChar(ch) {
   return !ch || ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 }
-const NON_ASCII_RE = /[^\x00-\x7f]/;
+function hasNonAscii(s) {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return true;
+  return false;
+}
 const ASCII_UPPER_RUN_RE = /[A-Z]+/g;
 /** ASCII-only lowercasing (plus Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
 export function foldAsciiLower(str) {
   const s = String(str ?? '');
-  if (!NON_ASCII_RE.test(s)) return s.toLowerCase();
+  if (!hasNonAscii(s)) return s.toLowerCase();
   const r = s.replace(ASCII_UPPER_RUN_RE, (m) => m.toLowerCase());
   return r.includes('\u0130') ? r.replace(/\u0130/g, 'i') : r;
 }
@@ -253,7 +300,7 @@ export function parseRssItems(xml, max = 50) {
 export async function mapConcurrent(items, concurrency, fn) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return [];
-  const out = new Array(list.length);
+  const out = Array.from({ length: list.length });
   let next = 0;
   const workers = Array.from({ length: Math.min(concurrency, list.length) }, async () => {
     while (next < list.length) {
@@ -289,10 +336,10 @@ export function checkNotModified(request, etag, extraHeaders = {}) {
 function timingSafeEqualStr(a, b) {
   const ba = ENC.encode(String(a || ''));
   const bb = ENC.encode(String(b || ''));
-  if (ba.length !== bb.length || ba.length === 0) return false;
-  if (typeof crypto?.subtle?.timingSafeEqual === 'function') return crypto.subtle.timingSafeEqual(ba, bb);
-  let diff = 0;
-  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  if (ba.length === 0 || bb.length === 0) return false;
+  const maxLen = Math.max(ba.length, bb.length);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) diff |= (ba[i] ?? 0) ^ (bb[i] ?? 0);
   return diff === 0;
 }
 
@@ -341,7 +388,7 @@ export const corsPreflightResponse = () => new Response(null, { status: 204, hea
 export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
   new Response(typeof data === 'string' ? data : JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...BASE_HEADERS, ...extraHeaders } });
 export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
-  new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...extraHeaders } });
+  new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...(contentType === 'text/html' ? HTML_SEC_HEADERS : {}), ...extraHeaders } });
 
 async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null, decode = null) {
   if (!body || typeof body.getReader !== 'function') return '';
@@ -392,7 +439,40 @@ export async function readBoundedText(request, maxBytes = 1_048_576, checkLength
   return readStream(request.body, maxBytes, true, expected, null, decode);
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null, signal = null } = {}) {
+const TRANSIENT_HTTP_STATUSES = new Set([0, 429, 502, 503, 504]);
+const MAX_RETRY_AFTER_MS = 2000;
+
+export function parseRetryAfterMs(headers) {
+  const raw = headers?.get?.('retry-after');
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const dt = Date.parse(trimmed);
+  return Number.isFinite(dt) ? Math.max(0, dt - Date.now()) : null;
+}
+
+function computeRetryDelayMs(headers, attempt, remainingBudgetMs) {
+  if (remainingBudgetMs <= 300) return -1;
+  const raMs = parseRetryAfterMs(headers);
+  if (raMs !== null) {
+    if (raMs > MAX_RETRY_AFTER_MS || raMs + 250 >= remainingBudgetMs) return -1;
+    return Math.max(50, raMs);
+  }
+  const cap = Math.min(600, 220 * (attempt + 1));
+  const jitter = 60 + Math.floor(Math.random() * Math.max(1, cap - 60));
+  return jitter + 250 < remainingBudgetMs ? jitter : -1;
+}
+
+function sleepAbortable(ms, signal) {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => { clearTimeout(t); resolve(); };
+    const t = setTimeout(() => { signal?.removeEventListener?.('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null, signal = null, skipBodyOnStatuses = null } = {}) {
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   if (signal?.aborted) ctrl.abort();
@@ -405,8 +485,9 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       init.cf = { cacheEverything: true, cacheTtlByStatus: { '200': cfCacheTtl, '201-599': -1 } };
     }
     const resp = await fetch(url, init);
-    // A denied feed may never finish streaming. Keep its status without draining the body.
-    if ((requireFull200 && (resp.status !== 200 || resp.headers.has('content-range') || resp.headers.get('cf-mitigated')==='challenge')) ||
+    // Cancel unread error bodies immediately on retryable transient statuses or denied feeds.
+    if ((skipBodyOnStatuses && skipBodyOnStatuses.has(resp.status)) ||
+        (requireFull200 && (resp.status !== 200 || resp.headers.has('content-range') || resp.headers.get('cf-mitigated')==='challenge')) ||
         (redirect === 'manual' && resp.status >= 300 && resp.status < 400)) {
       resp.body?.cancel?.().catch(() => {});
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
@@ -427,50 +508,93 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
   }
 }
 
+const NETWORK_ONLY_STATUSES = new Set([0]);
+
 export async function fetchText(url, options = {}) {
-  const retries = options.retries ?? 1;
+  const method = String(options.method || 'GET').toUpperCase();
+  const idempotent = method === 'GET' || method === 'HEAD';
+  const explicitRetries = options.retries !== undefined;
+  const maxRetries = idempotent ? Math.max(0, Math.min(3, Math.trunc(options.retries ?? 1))) : 0;
+  const retryStatuses = options.retryStatuses
+    ? new Set(options.retryStatuses)
+    : (explicitRetries || options.retryTransient ? TRANSIENT_HTTP_STATUSES : NETWORK_ONLY_STATUSES);
   const redirect = options.redirect === 'manual' ? 'manual' : 'follow';
-  let last = await fetchTextOnce(url, { ...options, redirect });
-  if (last.status === 0 && retries > 0) {
-    await new Promise((r) => setTimeout(r, 200));
-    last = await fetchTextOnce(url, { ...options, redirect });
+  const perAttemptTimeout = Math.max(250, options.timeoutMs || DEFAULT_FETCH_TIMEOUT_MS);
+  const totalBudgetMs = Math.max(perAttemptTimeout, Number(options.totalTimeoutMs) || (perAttemptTimeout * (maxRetries + 1) + maxRetries * 650));
+  const deadline = Date.now() + totalBudgetMs;
+  let last;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const rem = deadline - Date.now();
+    if (rem <= 0 || options.signal?.aborted) break;
+    const canRetryAfter = attempt < maxRetries;
+    last = await fetchTextOnce(url, {
+      ...options,
+      redirect,
+      timeoutMs: Math.min(perAttemptTimeout, rem),
+      skipBodyOnStatuses: canRetryAfter ? retryStatuses : null,
+    });
+    if (!canRetryAfter || !retryStatuses.has(last.status) || options.signal?.aborted) break;
+    const delayMs = computeRetryDelayMs(last.headers, attempt, deadline - Date.now());
+    if (delayMs < 0) break;
+    await sleepAbortable(delayMs, options.signal);
   }
-  return last;
+  return last || { ok: false, status: 0, url, text: '', headers: null, error: 'Request aborted' };
 }
 
 export async function safeFetchText(rawUrl, options = {}) {
   let parsed;
   try { parsed = assertSafePublicHttpUrl(rawUrl); }
   catch (err) { return { ok: false, status: 400, url: String(rawUrl || ''), text: '', error: err.message, blocked_ssrf: true }; }
-  let current = parsed.toString();
-  let curOrigin = parsed.origin;
-  let hdrs = { ...(options.headers || {}) };
-  const deadline = Date.now() + (options.timeoutMs || DEFAULT_FETCH_TIMEOUT_MS);
-  for (let hop = 0; hop <= MAX_SAFE_REDIRECTS; hop++) {
-    const rem = deadline - Date.now();
-    if (rem <= 0) return { ok: false, status: 0, url: current, text: '', error: 'Request timeout' };
-    const res = await fetchTextOnce(current, { ...options, headers: hdrs, timeoutMs: rem, redirect: 'manual' });
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers?.get('location');
-      if (!loc) return res;
-      try {
-        const nextParsed = assertSafePublicHttpUrl(new URL(loc, current).toString());
-        if (nextParsed.origin !== curOrigin) {
-          for (const k of Object.keys(hdrs)) {
-            const lk = k.toLowerCase();
-            if (lk === 'authorization' || lk === 'cookie') delete hdrs[k];
+  const method = String(options.method || 'GET').toUpperCase();
+  const idempotent = method === 'GET' || method === 'HEAD';
+  const maxRetries = idempotent ? Math.max(0, Math.min(2, Math.trunc(options.retries ?? 0))) : 0;
+  const retryStatuses = options.retryStatuses ? new Set(options.retryStatuses) : TRANSIENT_HTTP_STATUSES;
+  const deadline = Date.now() + Math.max(250, options.timeoutMs || DEFAULT_FETCH_TIMEOUT_MS);
+  let lastRes = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let current = parsed.toString();
+    let curOrigin = parsed.origin;
+    const hdrs = { ...options.headers };
+    const canRetryAfter = attempt < maxRetries;
+    let hopResult = null;
+    for (let hop = 0; hop <= MAX_SAFE_REDIRECTS; hop++) {
+      const rem = deadline - Date.now();
+      if (rem <= 0) { hopResult = { ok: false, status: 0, url: current, text: '', error: 'Request timeout' }; break; }
+      const res = await fetchTextOnce(current, {
+        ...options,
+        headers: hdrs,
+        timeoutMs: rem,
+        redirect: 'manual',
+        skipBodyOnStatuses: canRetryAfter ? retryStatuses : null,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers?.get('location');
+        if (!loc) { hopResult = res; break; }
+        try {
+          const nextParsed = assertSafePublicHttpUrl(new URL(loc, current).toString());
+          if (nextParsed.origin !== curOrigin) {
+            for (const k of Object.keys(hdrs)) {
+              const lk = k.toLowerCase();
+              if (lk === 'authorization' || lk === 'cookie') delete hdrs[k];
+            }
+            curOrigin = nextParsed.origin;
           }
-          curOrigin = nextParsed.origin;
+          current = nextParsed.toString();
+        } catch (err) {
+          return { ok: false, status: 400, url: current, text: '', error: `Blocked redirect: ${err.message}`, blocked_ssrf: true };
         }
-        current = nextParsed.toString();
-      } catch (err) {
-        return { ok: false, status: 400, url: current, text: '', error: `Blocked redirect: ${err.message}`, blocked_ssrf: true };
+        continue;
       }
-      continue;
+      hopResult = { ...res, url: current };
+      break;
     }
-    return { ...res, url: current };
+    lastRes = hopResult || { ok: false, status: 0, url: current, text: '', error: 'Too many redirects' };
+    if (!canRetryAfter || !retryStatuses.has(lastRes.status) || options.signal?.aborted) return lastRes;
+    const delayMs = computeRetryDelayMs(lastRes.headers, attempt, deadline - Date.now());
+    if (delayMs < 0) return lastRes;
+    await sleepAbortable(delayMs, options.signal);
   }
-  return { ok: false, status: 0, url: current, text: '', error: 'Too many redirects' };
+  return lastRes;
 }
 
 async function parseJsonResp(r) {
@@ -480,11 +604,11 @@ async function parseJsonResp(r) {
 }
 
 export async function safeFetchJson(rawUrl, options = {}) {
-  return parseJsonResp(await safeFetchText(rawUrl, { ...options, headers: { accept: 'application/json', ...(options.headers || {}) } }));
+  return parseJsonResp(await safeFetchText(rawUrl, { ...options, headers: { accept: 'application/json', ...options.headers } }));
 }
 
 export async function fetchJson(url, options = {}) {
-  const headers = { accept: 'application/json', ...(options.headers || {}) };
+  const headers = { accept: 'application/json', ...options.headers };
   if (options.jsonBody !== undefined) headers['content-type'] = 'application/json';
   const body = options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : options.body;
   return parseJsonResp(await fetchText(url, { ...options, headers, body }));
@@ -500,7 +624,9 @@ export function hasProEntitlement(request, env) {
   const h = request.headers;
   if (env?.RAPIDAPI_PROXY_SECRET && timingSafeEqualStr(h.get('x-rapidapi-proxy-secret'), env.RAPIDAPI_PROXY_SECRET)) return true;
   if (env?.ZYLA_PROXY_SECRET && timingSafeEqualStr(h.get('x-zyla-secret'), env.ZYLA_PROXY_SECRET)) return true;
-  const bearer = (h.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const authHdr = h.get('authorization') || '';
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHdr);
+  const bearer = bearerMatch ? bearerMatch[1].trim() : '';
   const key = (h.get('x-api-key') || bearer || '').trim();
   if (!key) return false;
   for (const valid of getApiKeySet(env)) if (timingSafeEqualStr(key, valid)) return true;

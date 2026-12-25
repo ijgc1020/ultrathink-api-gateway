@@ -1,4 +1,4 @@
-import { assertSafePublicHttpUrl } from './utils.js';
+import { assertSafePublicHttpUrl, hasAsciiControl } from './utils.js';
 import { tokenTarget } from './engines_agent_desk.js';
 import { normalizeVat, KybInvalidInput, registryTarget } from './engines_global.js';
 
@@ -35,7 +35,7 @@ export function decisionInput(spec, input, mode) {
       args[key] = +raw;
       continue;
     }
-    if (typeof raw !== 'string' || !raw.trim() || /[\x00-\x1f\x7f]/.test(raw)) return invalid(`Provide a nonempty string for ${key}.`);
+    if (typeof raw !== 'string' || !raw.trim() || hasAsciiControl(raw)) return invalid(`Provide a nonempty string for ${key}.`);
     const value = raw.trim();
     args[key] = ['country','vat_country','form_type','ticker'].includes(key) ? value.toUpperCase()
       : ['transaction_type','chain'].includes(key) ? value.toLowerCase() : value;

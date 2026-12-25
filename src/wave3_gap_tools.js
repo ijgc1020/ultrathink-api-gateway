@@ -2,7 +2,7 @@
 
 import { validateEinvoiceXml } from './engines_compliance.js';
 import { convertAndRepairEudrInput } from './reddit_gap_tools.js';
-import { escXml, fetchJson, memoSet, round, safeJsonLd } from './utils.js';
+import { escXml, fetchJson, hasNonPrintableOrSurrogate, memoSet, round, safeJsonLd } from './utils.js';
 
 const EUDR_HIGH_RISK = new Set(['BY', 'KP', 'MM', 'RU']);
 const EUDR_LOW_RISK = new Set([
@@ -150,7 +150,7 @@ function documentResult(input, build) {
 
 function textField(value, label, max, required = true) {
   if (!required && value === undefined) return '';
-  requireField(typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\uFFFE\uFFFF\uD800-\uDFFF]/u.test(value),
+  requireField(typeof value === 'string' && value.length <= max && !hasNonPrintableOrSurrogate(value, true),
     `${label} must contain up to ${max} printable characters.`);
   const text = value.trim();
   requireField(!required || text, `${label} is required.`);

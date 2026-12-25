@@ -1,6 +1,6 @@
 {
   "name": "ultrathink-decision-desk",
-  "version": "4.10.0",
+  "version": "4.10.1",
   "description": "41 read-only MCP tools & 5 agent skills for SEC EDGAR insider clusters + XBRL, Polymarket/Kalshi CLOB edge, Solana/Base token safety, injection-screened web extraction, and zero-storage EU statutory compliance.",
   "author": {
     "name": "Ultrathink Labs",

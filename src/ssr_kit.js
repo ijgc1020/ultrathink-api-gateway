@@ -1,6 +1,6 @@
 /** Studio SSR Design System: Blue-Slate Light + Deep-Navy Dark OKLCH Parity, Deduplicated Global CSS, Cmd+K Palette, Toasts, Zero-Copy Cache. */
 
-import { BASE_HEADERS, checkNotModified, completePublicHit, regionalCache, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, memoSet, safeJsonLd } from './utils.js';
+import { BASE_HEADERS, checkNotModified, completePublicHit, regionalCache, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, HTML_SEC_HEADERS, memoSet, safeJsonLd } from './utils.js';
 
 export const RAPIDAPI_URL = 'https://rapidapi.com/IanG-0DoZ8MW2-/api/ultrathink-edge-data-seo-geo-api';
 export const RAPIDAPI_PRICING_URL = DEFAULT_PRO_CHECKOUT_URL;
@@ -297,7 +297,7 @@ const EDGE_MEMO = new Map();
 export const hasStaticMemoKey = (key) => STATIC_MEMO.has(key);
 
 export function renderFooterHtml() {
-  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="https://eurocompliancestudio.com/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
+  return `<footer class="no-print"><div><strong>Ultrathink Labs</strong> · <a href="https://eurocompliancestudio.com/">Studio</a> · <a href="/ucp-leaderboard">Top-100 UCP</a> · <a href="/compare">Compare</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/integrations">Integrations</a> · <a href="/actors">Apify Actors</a> · <a href="/contact">Contact</a> · <a href="/impressum">Impressum</a> · <a href="/accessibility">Accessibility</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/.well-known/ucp">UCP</a> · <a href="/.well-known/agent-card.json">A2A</a> · <a href="/openapi.json">OpenAPI</a> · <a href="${RAPIDAPI_PRICING_URL}" target="_blank" rel="noopener">Pro API</a></div><div>Automated checks for review · No legal advice</div></footer>`;
 }
 
 function renderGlobalTopbar(activeNav = '', lang = 'en', showLangs = false) {
@@ -367,7 +367,7 @@ function serveMemoStatic(memo, maxEntries, request, key, builder, contentType, c
     const bytes = encodeUtf8(body);
     const etag = fnv1aEtag(body);
     const svgCsp = contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {};
-    const htmlSec = contentType === 'text/html' ? { 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' } : {};
+    const htmlSec = contentType === 'text/html' ? HTML_SEC_HEADERS : {};
     const mdHeaders = contentType === 'text/markdown' ? {
       'x-markdown-tokens': String(Math.max(1, Math.ceil(body.length / 4))),
       'content-signal': 'ai-train=yes, search=yes, ai-input=yes',
@@ -479,7 +479,8 @@ async function buildDynamic(builder,cacheKey,ttlSec,swrSec,ctx,isPrivate,share) 
   const bytes = encodeUtf8(bodyStr);
   const etag = fnv1aEtag(bodyStr);
   const cc = isPrivate || ttlSec<=0 ? 'private, no-store' : `public, max-age=${ttlSec}, s-maxage=${ttlSec}, stale-while-revalidate=${swrSec}`;
-  const baseHeaders = { ...BASE_HEADERS, ...result.headers, 'cache-control': cc, etag };
+  const isHtml = String(result.headers?.['content-type'] || '').toLowerCase().startsWith('text/html');
+  const baseHeaders = { ...BASE_HEADERS, ...(isHtml ? HTML_SEC_HEADERS : {}), ...result.headers, 'cache-control': cc, etag };
   const status = result.status || 200;
   if (!isPrivate && ttlSec > 0) {
     const hitHeaders = { ...baseHeaders, 'x-edge-cache': 'MEM-HIT' };

@@ -390,7 +390,7 @@ test('8. Shift-Left UX, configs & plugin manifests: playground, 1-click install 
   assert.ok(wrangler.includes('[observability]') && wrangler.includes('enabled = true') && wrangler.includes('head_sampling_rate = 1'));
 
   const serverJson = JSON.parse(readFileSync(new URL('./server.json', import.meta.url), 'utf8'));
-  assert.equal(serverJson.version, '4.10.0');
+  assert.equal(serverJson.version, '4.10.1');
   assert.ok(serverJson.description.length <= 100, `server.json description exceeds 100-char Official MCP Registry schema limit (${serverJson.description.length})`);
   assert.equal(serverJson.remotes[0].type, 'streamable-http');
   assert.equal(serverJson.remotes[0].url, 'https://api.eurocompliancestudio.com/mcp');
@@ -402,7 +402,7 @@ test('8. Shift-Left UX, configs & plugin manifests: playground, 1-click install 
   assert.equal(market.plugins[0].skills.length, 5);
 
   const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
-  assert.ok(readme.startsWith('# Ultrathink API Gateway · 4.10.0'));
+  assert.ok(readme.startsWith('# Ultrathink API Gateway · 4.10.1'));
   assert.ok(!readme.includes('Stop there unless you have arranged separate access'));
   assert.ok(readme.includes('cursor.com/en/install-mcp?name=ultrathink-desk'));
   assert.ok(readme.includes('/mcp/desk'));

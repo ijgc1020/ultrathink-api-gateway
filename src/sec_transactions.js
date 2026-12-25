@@ -1,3 +1,5 @@
+import { hasXmlControlOrRepl } from './utils.js';
+
 // Ownership XML is capped by the caller. Parse this subset in one pass without
 // fetching schemas, resolving DTDs or interpreting markup inside comments/text.
 const SCALE = 10n ** 12n;
@@ -16,7 +18,7 @@ function decoded(text) {
 }
 
 export function parseXml(xml, attributes = false) {
-  if (typeof xml !== 'string' || /[\0-\x08\x0B\x0C\x0E-\x1F\uFFFD]/.test(xml)) invalid();
+  if (typeof xml !== 'string' || hasXmlControlOrRepl(xml)) invalid();
   const root = { name:'', children:[], text:'' };
   if (attributes) root.attrs = Object.create(null);
   const stack = [root];

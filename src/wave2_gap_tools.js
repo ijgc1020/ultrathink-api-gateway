@@ -3,7 +3,7 @@
 import { validateGs1Gtin } from './wave3_gap_tools.js';
 import { generateUcpManifest } from './engines_ucp.js';
 import { wooProfile } from './commerce_profiles.js';
-import { assertSafePublicHttpUrl, escHtml, parseCsvLine } from './utils.js';
+import { assertSafePublicHttpUrl, escHtml, hasNonPrintableOrSurrogate, parseCsvLine } from './utils.js';
 
 const escLiquid = (v) => escHtml(v).replace(/\{\{/g, '&#123;&#123;').replace(/\{%/g, '&#123;%').replace(/\}\}/g, '&#125;&#125;').replace(/%\}/g, '%&#125;');
 const singleLine = (s, max = 140) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
@@ -20,7 +20,7 @@ export function buildEuGpsrBlock(input) {
   const p = {};
   for (const [key, limit] of Object.entries(limits)) {
     const value = data[key] === undefined ? '' : data[key];
-    if (typeof value !== 'string' || value.length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uD800-\uDFFF]/u.test(value)) {
+    if (typeof value !== 'string' || value.length > limit || hasNonPrintableOrSurrogate(value)) {
       invalid.push(`${key} must contain up to ${limit} printable characters.`);
       p[key] = '';
     } else {
@@ -83,7 +83,7 @@ export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.c
   if (url.protocol!=='https:' || url.port || url.pathname!=='/' || !url.hostname.includes('.') ||
       !/^[a-z0-9.-]+$/.test(url.hostname) || !/^(?:https:\/\/)?[a-z0-9.-]+(?::443)?\/?$/i.test(storeUrl)) invalid();
   const safeOrigin = url.origin;
-  const safeName = singleLine(storeName || 'Store', 120).replace(/[\[\]<>#]/g,'');
+  const safeName = singleLine(storeName || 'Store', 120).replace(/[[\]<>#]/g,'');
   const safePlat = singleLine(platform || 'woocommerce', 40).toLowerCase();
   const woo = safePlat==='woocommerce';
   if (!['woocommerce','nextjs','magento','custom'].includes(safePlat)) {

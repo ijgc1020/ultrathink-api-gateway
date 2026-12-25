@@ -990,8 +990,21 @@ function marketUnavailable(message) {
   throw err;
 }
 
-function escapeRegex(s) {
-  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isAsciiWordCode = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+function hasWordBoundaryMatch(hayLower, termLower) {
+  if (!termLower) return true;
+  const startsWord = isAsciiWordCode(termLower.charCodeAt(0));
+  const endsWord = isAsciiWordCode(termLower.charCodeAt(termLower.length - 1));
+  let pos = 0;
+  while ((pos = hayLower.indexOf(termLower, pos)) !== -1) {
+    const leftOk = !startsWord || pos === 0 || !isAsciiWordCode(hayLower.charCodeAt(pos - 1));
+    const endPos = pos + termLower.length;
+    const rightOk = !endsWord || endPos === hayLower.length || !isAsciiWordCode(hayLower.charCodeAt(endPos));
+    if (leftOk && rightOk) return true;
+    pos += 1;
+  }
+  return false;
 }
 
 function outcomeMetadata(market) {
@@ -1065,13 +1078,12 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
           || nonSports.find((m) => topicRe.test(String(m.slug || '')));
       } else {
         const terms = q.slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 12);
-        const wordRes = terms.map((t) => new RegExp(`\\b${escapeRegex(t)}\\b`, 'i'));
         market = listings.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''}`;
-          return wordRes.every((re) => re.test(hay));
+          const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
+          return terms.every((t) => hasWordBoundaryMatch(hay, t));
         }) || listings.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`;
-          return wordRes.every((re) => re.test(hay));
+          const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`.toLowerCase();
+          return terms.every((t) => hasWordBoundaryMatch(hay, t));
         }) || listings.find((m) => {
           const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
           return terms.every((t) => hay.includes(t));
@@ -1331,6 +1343,7 @@ function dexPairs(response, chain, matches, sourceStatus) {
   const pairs = [];
   const ids = new Set();
   let sameChain = false;
+  let badLiquidity = false;
   for (const row of rows ?? []) {
     if (!completeRecord(row) || typeof row.chainId !== 'string' || !row.chainId.trim() ||
         row.chainId !== row.chainId.trim()) fail('INVALID_PAIR');
@@ -1339,6 +1352,11 @@ function dexPairs(response, chain, matches, sourceStatus) {
     const tokens = [row.baseToken, row.quoteToken].filter(t => t != null);
     if (!tokens.length || tokens.some(t => !completeRecord(t) || typeof t.address !== 'string' || !t.address.trim())) fail('INVALID_PAIR');
     if (!tokens.some(t => matches(t.address))) continue;
+    if (row.liquidity == null || (completeRecord(row.liquidity) && row.liquidity.usd == null)) {
+      // Skip unfunded/dust pools that omit liquidity.usd when valid liquid pools exist on-chain.
+      badLiquidity = true;
+      continue;
+    }
     if (!completeRecord(row.liquidity) || quoteNumber(row.liquidity.usd) === null ||
         Number(row.liquidity.usd) > Number.MAX_SAFE_INTEGER) fail('INVALID_LIQUIDITY');
     if (row.pairAddress != null) {
@@ -1349,6 +1367,7 @@ function dexPairs(response, chain, matches, sourceStatus) {
     }
     pairs.push(row);
   }
+  if (!pairs.length && badLiquidity) fail('INVALID_LIQUIDITY');
   if (sameChain && !pairs.length) fail('IDENTITY_MISMATCH');
   pairs.sort((a, b) => Number(b.liquidity.usd) - Number(a.liquidity.usd));
   const topPools = pairs.slice(0, 10);
@@ -1373,7 +1392,7 @@ function poolTotal(pairs, read, count = false) {
 /**
  * FLAGSHIP 3: /v1/x402/token-verdict
  */
-export async function engineTokenVerdict({ chain = '', address = '', shared = false, ctx = null, goplusToken = '' }) {
+export async function engineTokenVerdict({ chain = '', address = '', shared = false, allowProviderStale = false, ctx = null, goplusToken = '' }) {
   const addr = String(address || '').trim();
   if (!addr) return badRequest('Supply a token address (Solana base58 mint or EVM 0x40-hex address).');
   const {cfg:chainCfg,error} = tokenTarget(chain, addr);
@@ -1383,24 +1402,49 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
   // Network and address are both part of identity. Solana mints are case-sensitive.
   const matches = value => typeof value === 'string' && (isSol ? value : value.toLowerCase()) === lookupAddr;
   const gpHeaders = goplusToken ? { authorization: `Bearer ${goplusToken}` } : undefined;
-  const fetchGoPlus = () => fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, { headers: gpHeaders, requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual' });
+  const fetchGoPlus = () => fetchJson(`https://api.gopluslabs.io/api/v1/${chainCfg.goplusPath}?contract_addresses=${encodeURIComponent(lookupAddr)}`, {
+    headers: gpHeaders, requireFull200: true, timeoutMs: 6500, retries: 0, redirect: 'manual',
+    ...(shared && !goplusToken ? { cfCacheTtl: 180 } : {}),
+  });
   const fetchDex = () => fetchJson(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(addr)}`, { requireFull200: true, timeoutMs: 6500, cfCacheTtl: 60 });
   const fetchRug = () => isSol
     ? fetchJson(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report/summary`, { requireFull200: true, timeoutMs: 5500, cfCacheTtl: 60 })
     : Promise.resolve({ ok: false, data: null });
 
   const unwrapCached = (entry) => (entry?.data?.__raw ? entry.data.__raw : entry?.data);
+  const fetchGoPlusShared = async () => {
+    const GP_DEGRADED = Symbol('gp_degraded');
+    try {
+      const entry = await runEdgeCached(`gp-v1:${chainCfg.canonical}:${lookupAddr}`, 180, async () => {
+        if (Date.now() < goplusBackoffUntil) {
+          const raw = { ok: false, status: 429, data: { code: 4029, message: 'GoPlus rate-limit backoff active' } };
+          if (allowProviderStale) {
+            const err = new Error('GoPlus backoff');
+            err[GP_DEGRADED] = raw;
+            throw err;
+          }
+          return { partial: true, __raw: raw };
+        }
+        const res = await fetchGoPlus();
+        const parsed = goPlusEvidence(res, matches, isSol);
+        const gpCode = Number(res?.data?.code);
+        if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 20_000;
+        if (parsed.status.status === 'ok') return { ok: true, status: 200, data: res.data };
+        if (allowProviderStale && (res?.status === 429 || res?.status >= 500 || res?.status === 0 || gpCode === 4029)) {
+          const err = new Error('GoPlus transient limit');
+          err[GP_DEGRADED] = res;
+          throw err;
+        }
+        return { partial: true, __raw: res };
+      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 3600 } : null);
+      return unwrapCached(entry);
+    } catch (err) {
+      if (err && Object.prototype.hasOwnProperty.call(err, GP_DEGRADED)) return err[GP_DEGRADED];
+      throw err;
+    }
+  };
   const [gpRes, dexRes, rcRes] = shared ? await Promise.all([
-    runEdgeCached(`gp-v1:${chainCfg.canonical}:${lookupAddr}`, 180, async () => {
-      if (Date.now() < goplusBackoffUntil) {
-        return { partial: true, __raw: { ok: false, status: 429, data: { code: 4029, message: 'GoPlus rate-limit backoff active' } } };
-      }
-      const res = await fetchGoPlus();
-      const parsed = goPlusEvidence(res, matches, isSol);
-      const gpCode = Number(res?.data?.code);
-      if (res?.status === 429 || gpCode === 4029 || gpCode === 402) goplusBackoffUntil = Date.now() + 20_000;
-      return parsed.status.status === 'ok' ? { ok: true, status: 200, data: res.data } : { partial: true, __raw: res };
-    }, ctx).then(unwrapCached),
+    fetchGoPlusShared(),
     runEdgeCached(`dex-v1:${chainCfg.dexChain}:${lookupAddr}`, 90, async () => {
       const res = await fetchDex();
       if (!completeJson(res) || !Array.isArray(res.data?.pairs)) return { partial: true, __raw: res };
@@ -2021,13 +2065,43 @@ export function scanPromptInjection(html, markdown, preLower = null) {
 
 /** O(n) linear extractors for <title>, <meta name="description">, <link rel="canonical">, and <a href=> count. */
 function extractAttrLinear(tagStr, attrName) {
-  const re = ATTR_RE_MAP[attrName] || new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]{0,600})"|'([^']{0,600})')`, 'i');
-  const m = tagStr.match(re);
-  if (m) return (m[1] ?? m[2] ?? '').trim();
+  const re = ATTR_RE_MAP[attrName];
+  if (re) {
+    const m = tagStr.match(re);
+    if (m) return (m[1] ?? m[2] ?? '').trim();
+  }
+  const needle = foldAsciiLower(attrName);
   const low = foldAsciiLower(tagStr);
-  const idx = low.indexOf(`${attrName}=`);
-  if (idx === -1) return '';
-  return tagStr.slice(idx + attrName.length + 1).split(/[\s>]/, 1)[0].replace(/^["']|["']$/g, '').trim();
+  const nLen = needle.length;
+  const len = low.length;
+  let pos = 0;
+  while ((pos = low.indexOf(needle, pos)) !== -1) {
+    const prev = pos > 0 ? low.charCodeAt(pos - 1) : 32;
+    if (prev <= 32 || prev === 60 || prev === 47) {
+      let i = pos + nLen;
+      while (i < len && low.charCodeAt(i) <= 32) i++;
+      if (i < len && low.charCodeAt(i) === 61) {
+        i++;
+        while (i < len && low.charCodeAt(i) <= 32) i++;
+        if (i >= len) return '';
+        const q = tagStr.charCodeAt(i);
+        if (q === 34 || q === 39) {
+          const close = tagStr.indexOf(q === 34 ? '"' : "'", i + 1);
+          if (close !== -1 && close - i - 1 <= 600) return tagStr.slice(i + 1, close).trim();
+          return tagStr.slice(i + 1, Math.min(len, i + 601)).trim();
+        }
+        let end = i;
+        while (end < len && end - i < 600) {
+          const c = tagStr.charCodeAt(end);
+          if (c <= 32 || c === 62) break;
+          end++;
+        }
+        return tagStr.slice(i, end).trim();
+      }
+    }
+    pos += nLen;
+  }
+  return '';
 }
 
 function extractHeadMetadataLinear(html, fallbackUrl) {

@@ -35,7 +35,8 @@ test('reuses warm public feed reads across REST and MCP without cross-request pr
 });
 test('no cached feed after a rejection or a genuinely empty archive',async t=>{
   let round=0;
-  const fetch=t.mock.method(globalThis,'fetch',async()=>{
+  const fetch=t.mock.method(globalThis,'fetch',async(url)=>{
+    if (String(url).endsWith('/feed')) return new Response('Busy',{status:429});
     round++;
     return round===1 ? new Response('Busy',{status:429}) : Response.json(round===2?[]:[post]);
   });
@@ -48,7 +49,7 @@ test('no cached feed after a rejection or a genuinely empty archive',async t=>{
     if(round===2)assert.equal(doc.count,0);
     if(round===3)assert.equal(doc.count,1);
   }
-  assert.equal(fetch.mock.callCount(),3);
+  assert.equal(round,3);
 });
 test('private headers, custom URLs and disabled caches always bypass anonymous results',async t=>{
   let i=0;

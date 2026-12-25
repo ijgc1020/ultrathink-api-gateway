@@ -139,7 +139,7 @@ const PSEO_MESH_HTML = `<details class="guides no-print"><summary>Guides · EN /
 <nav aria-label="Guides">${Object.entries(PSEO_PAGES).map(([slug, page]) =>
   `<a lang="${page.lang}" href="${slug}">${escHtml(page.h1)}</a>`).join('')}</nav></details>`;
 
-export function renderPseoFooterContent(pageCfg, origin, reqPath) {
+export function renderPseoFooterContent(pageCfg, _origin, _reqPath) {
   const capsuleHtml = pageCfg?.capsule ? `<section class="box no-print" style="margin-top:18px;border-left:3px solid var(--acc)"><strong style="color:var(--fg);font-size:13px">Overview</strong><p style="margin:6px 0 0;color:var(--fg-2);font-size:13.5px;line-height:1.65">${escHtml(pageCfg.capsule)}</p></section>` : '';
   const faqs = pageCfg?.faqs || [];
   const faqHtml = faqs.length ? `<section class="box no-print" style="margin-top:14px"><strong style="font-size:13px;color:var(--fg)">Frequently Asked Questions</strong>${faqs.map(([q, a]) => `<details style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><summary style="cursor:pointer;font-weight:700;color:var(--fg);font-size:13.5px">${escHtml(q)}</summary><p style="margin:6px 0 0;color:var(--fg-2);font-size:13px;line-height:1.6">${escHtml(a)}</p></details>`).join('')}</section>` : '';
@@ -156,7 +156,7 @@ export function buildSitemapXml(origin, extraPaths = []) {
     ['/', '1.0', 'daily'], ['/ucp-leaderboard', '0.95', 'daily'], ...extraPaths,
     ['/en', '0.9', 'weekly'], ['/de', '0.9', 'weekly'], ['/fr', '0.9', 'weekly'], ['/es', '0.9', 'weekly'],
     ...Object.keys(PSEO_PAGES).map((p) => [p, '0.85', 'weekly']),
-    ['/integrations', '0.8', 'weekly'], ['/actors', '0.9', 'weekly'], ['/benchmarks', '0.9', 'daily'], ['/skill.md', '0.85', 'weekly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
+    ['/integrations', '0.8', 'weekly'], ['/actors', '0.9', 'weekly'], ['/benchmarks', '0.9', 'daily'], ['/skill.md', '0.85', 'weekly'], ['/contact', '0.5', 'monthly'], ['/impressum', '0.4', 'monthly'], ['/accessibility', '0.5', 'monthly'], ['/privacy', '0.4', 'monthly'], ['/terms', '0.4', 'monthly'], ['/llms.txt', '0.8', 'weekly'],
     ['/llms-full.txt', '0.8', 'weekly'], ['/feed.xml', '0.7', 'daily'], ['/openapi.json', '0.7', 'weekly'],
     ['/.well-known/agent-card.json', '0.7', 'weekly'], ['/.well-known/x402', '0.85', 'daily'],
   ];
