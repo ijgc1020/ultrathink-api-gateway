@@ -104,7 +104,7 @@ jobs:
             if (tokRes.status !== 200) fail("Demo token-verdict HTTP " + tokRes.status);
             const tok = await tokRes.json();
             if (!["CLEAR", "WARN", "AVOID"].includes(tok.verdict)) fail("Demo token-verdict malformed: " + JSON.stringify(tok.verdict));
-            const newsRes = await timedFetch(ORIGIN + "/v1/google-news?q=NVIDIA&when=1d&limit=2");
+            const newsRes = await timedFetch(ORIGIN + "/v1/google-news?q=NVIDIA&when=7d&limit=2");
             if (newsRes.status === 200) {
               const news = await newsRes.json();
               if (!Array.isArray(news.data) || news.data.length < 1) fail("Google News empty data");

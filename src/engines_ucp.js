@@ -64,10 +64,11 @@ export function buildStrictMcpServerCard(origin, toolCount = 41) {
   const o = String(origin || 'https://eurocompliancestudio.com').replace(/\/+$/, '');
   return {
     $schema: CANONICAL_MCP_SCHEMA,
+    name: 'io.github.ijgc1020/ultrathink-api-gateway',
     version: release.version,
     protocolVersion: '2025-11-25',
     serverInfo: {
-      name: 'io.github.ijgc1020/ultrathink-api-gateway',
+      name: 'ultrathink-labs-edge-mcp',
       title: 'Ultrathink Labs Edge MCP',
       version: release.version,
     },
@@ -185,7 +186,7 @@ export function buildMcpDiscoveryJson(origin, tools) {
       glama_connector: 'https://glama.ai/mcp/connectors/io.github.ijgc1020/ultrathink-api-gateway',
       npm_cli: 'https://www.npmjs.com/package/ultrathink-decision-desk',
       npm_n8n_node: 'https://www.npmjs.com/package/n8n-nodes-ultrathink-data',
-      chrome_web_store_v1_3_0: 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj',
+      chrome_web_store_v1_3_3: 'https://chromewebstore.google.com/detail/highmebdpljbnljeiajnncbifedijcaj',
       shopify_app: 'https://app.eurocompliancestudio.com/',
     },
     authentication: { type: 'none_or_api_key', pro_checkout: DEFAULT_POLAR_CHECKOUT_URL },
@@ -417,7 +418,9 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   });
   const [ucpResp, llmsResp, robResp, { a2aResp, modernA2a, legacyA2a }, mdResp] = await Promise.all([
     file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
-    sharedHit?.llms || file('/llms.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
+    sharedHit?.llms || runGate(() => safeFetchText(origin + '/llms.txt', {
+      timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 16_384, requireFull200: false, signal,
+    })),
     sharedHit?.robots || file('/robots.txt', 524_288, UCP_FETCH_TIMEOUT_MS),
     a2aChain,
     // This check only observes the negotiated MIME type. A full homepage may exceed the prefix.
@@ -430,12 +433,16 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
     return cards.includes(true) ? true : cards.includes(null) ? null : false;
   })();
   const ucp = observe(ucpResp, false, manifest);
-  const llms = observe(llmsResp, false, r => plainFile(r) && isValidLlmsTxt(r) ? true : null);
+  const llms = observe(llmsResp, false, (r) => {
+    const clean = r.capped ? { ...r, text: r.text.replace(/\ufffd$/, '') } : r;
+    return plainFile(clean) && isValidLlmsTxt(clean) ? true : null;
+  });
   const robots = observe(robResp, [], r => plainFile(r) && (!r.text.trim() || /^\s*(?:user-agent|sitemap)\s*:/im.test(r.text))
     ? parseBlockedAiBots(r.text) : null);
   const markdown = observe(mdResp, false, r => /^text\/markdown\b/i.test(r.headers.get('content-type') || ''));
   const out = auditResult(origin, domain, ucpResp.status || 0, ucp, llms, robots, a2a, markdown, generateUcpManifest(origin));
-  const upstreamNoStore = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].some((r) => /\b(no-store|private)\b/i.test(r?.headers?.get?.('cache-control') || ''));
+  const upstreamNoStore = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp]
+    .some((r) => r?.status === 200 && /\b(no-store|private)\b/i.test(r?.headers?.get?.('cache-control') || ''));
   if (upstreamNoStore) Object.defineProperty(out, '__privateUpstream', { value: true, enumerable: false });
   if (out.partial || noCacheReq || upstreamNoStore) return out;
   memoSet(UCP_AUDIT_MEMO, origin, { data: structuredClone(out), exp: Date.now() + 600_000 }, 256);

@@ -1,7 +1,10 @@
 /** Studio SSR Design System: Blue-Slate Light + Deep-Navy Dark OKLCH Parity, Unified Global CSS/JS, WCAG 2.2 AA Cmd+K, Zero-Copy Cache. */
 
+import release from '../server.json' with { type: 'json' };
 import { fillTpl, getUiBundle, getUiBundleIfLoaded, onUiBundleHydrate } from './ui_bundle.js';
 import { adjustIsolateCacheBytes, BASE_HEADERS, checkNotModified, completePublicHit, DEFAULT_POLAR_CHECKOUT_URL, DEFAULT_PRO_CHECKOUT_URL, encodeUtf8, escHtml, fnv1aEtag, HTML_SEC_HEADERS, memoSet, regionalCache, safeJsonLd } from './utils.js';
+
+const STATIC_L2_PREFIX = `__static_v${encodeURIComponent(String(release?.version || '4'))}`;
 
 export const POLAR_PRO_CHECKOUT_URL = DEFAULT_POLAR_CHECKOUT_URL;
 export const RAPIDAPI_PRICING_URL = DEFAULT_PRO_CHECKOUT_URL;
@@ -62,6 +65,10 @@ function edgeMemoSet(key, entry) {
 }
 
 export const hasStaticMemoKey = (key) => STATIC_MEMO.has(key);
+export function clearStaticMemo() {
+  STATIC_MEMO.clear();
+}
+
 export function clearEdgeMemo() {
   if (edgeMemoTrackedBytes > 0) adjustIsolateCacheBytes(-edgeMemoTrackedBytes);
   edgeMemoTrackedBytes = 0;
@@ -137,6 +144,18 @@ export function renderPage({
   return `<!doctype html><html lang="${escHtml(lang)}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/><meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)"/><meta name="theme-color" content="#101522" media="(prefers-color-scheme: dark)"/><title>${safeTitle}</title><meta name="description" content="${safeDesc}"/>${robots ? `<meta name="robots" content="${escHtml(robots)}"/>` : ''}<link rel="canonical" href="${safeCan}"/>${hl}<link rel="icon" type="image/svg+xml" href="${favHref}"/><link rel="alternate" type="application/atom+xml" title="EuroCompliance Studio Feed" href="${safeOrigin}/feed.xml"/><meta property="og:type" content="website"/><meta property="og:title" content="${safeTitle}"/><meta property="og:description" content="${safeDesc}"/><meta property="og:url" content="${safeCan}"/><meta property="og:image" content="${safeOg}"/>${twTags}${ldTags}<script>${b.js.themeInit}</script><style>${baseCss}${extraCss}</style></head><body><a class="skip" href="#main">Skip to main content</a>${renderGlobalTopbar(activeNav, lang, showLangs)}<div class="wrap">${topBarHtml}<main id="main">${bodyHtml}</main>${proBar}${showFooter ? renderFooterHtml() : ''}</div>${cmdModal}<script>\n${finalScript}\n</script></body></html>`;
 }
 
+function respondFromMemoEntry(request, entry, headers = entry.headers) {
+  if (request?.headers?.get?.('if-none-match')) {
+    const notMod = checkNotModified(request, entry.etag, headers);
+    if (notMod) return notMod;
+  } else if (headers['last-modified'] &&
+      request?.headers?.get('if-modified-since') === headers['last-modified'] &&
+      (request.method === 'GET' || request.method === 'HEAD')) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(request?.method === 'HEAD' ? null : entry.bytes, { status: 200, headers });
+}
+
 function serveMemoStatic(memo, maxEntries, request, key, builder, contentType, cacheControl, extraHeaders = {}) {
   let entry = memo.get(key);
   if (entry) {
@@ -158,20 +177,72 @@ function serveMemoStatic(memo, maxEntries, request, key, builder, contentType, c
     if (contentType === 'text/html') headers['last-modified'] = new Date().toUTCString();
     entry = memoSet(memo, key, { bytes, etag, headers }, maxEntries);
   }
-  if (request?.headers?.get?.('if-none-match')) {
-    const notMod = checkNotModified(request, entry.etag, entry.headers);
-    if (notMod) return notMod;
-  } else if (entry.headers['last-modified'] &&
-      request?.headers?.get('if-modified-since') === entry.headers['last-modified'] &&
-      (request.method === 'GET' || request.method === 'HEAD')) {
-    return new Response(null, { status: 304, headers: entry.headers });
-  }
-  return new Response(request?.method === 'HEAD' ? null : entry.bytes, { status: 200, headers: entry.headers });
+  return respondFromMemoEntry(request, entry);
 }
 
 /** Zero-copy isolate-memoized response (pre-encoded Uint8Array + pre-built headers + ETag/304). */
 export function cachedStatic(request, key, builder, contentType, cacheControl, extraHeaders = {}) {
   return serveMemoStatic(STATIC_MEMO, 360, request, key, builder, contentType, cacheControl, extraHeaders);
+}
+
+/** L1 STATIC_MEMO + L2 caches.default check BEFORE hydrating assets (warm POP hits do 0 env.ASSETS fetches). */
+export async function cachedStaticHydrated(request, key, hydrate, builder, contentType, cacheControl, extraHeaders = {}, ctx = null) {
+  let entry = STATIC_MEMO.get(key);
+  if (entry) {
+    STATIC_MEMO.delete(key);
+    STATIC_MEMO.set(key, entry);
+    return respondFromMemoEntry(request, entry);
+  }
+  const cache = regionalCache();
+  const l2Url = cache ? `https://api.eurocompliancestudio.com/${STATIC_L2_PREFIX}/${encodeURIComponent(key)}` : '';
+  if (cache) {
+    try {
+      const hit = await cache.match(new Request(l2Url));
+      if (completePublicHit(hit)) {
+        const headers = Object.fromEntries(hit.headers);
+        delete headers['content-encoding'];
+        delete headers['content-length'];
+        delete headers['cf-cache-status'];
+        delete headers.age;
+        delete headers.date;
+        if (headers['x-ut-vary']) {
+          headers.vary = headers['x-ut-vary'];
+          delete headers['x-ut-vary'];
+        }
+        headers['cache-control'] = cacheControl;
+        const bytes = new Uint8Array(await hit.arrayBuffer());
+        const validLen = !hit.headers.has('content-length') || hit.headers.has('content-encoding') ||
+            Number(hit.headers.get('content-length')) === bytes.byteLength;
+        if (validLen && typeof headers.etag === 'string' && headers.etag.length > 0) {
+          const etag = headers.etag;
+          const memHeaders = { ...headers, 'x-edge-cache': 'STATIC-MEM' };
+          entry = memoSet(STATIC_MEMO, key, { bytes, etag, headers: memHeaders }, 360);
+          return respondFromMemoEntry(request, entry, { ...headers, 'x-edge-cache': 'STATIC-EDGE' });
+        }
+      } else {
+        hit?.body?.cancel?.().catch?.(() => {});
+      }
+    } catch { /* Fall through to asset hydration and fresh render. */ }
+  }
+  if (hydrate) await hydrate();
+  const res = serveMemoStatic(STATIC_MEMO, 360, request, key, builder, contentType, cacheControl, extraHeaders);
+  if (cache && ctx?.waitUntil) {
+    const built = STATIC_MEMO.get(key);
+    if (built) {
+      const putHeaders = { ...built.headers, 'cache-control': 'public, max-age=3600, s-maxage=3600' };
+      let storedVary = '';
+      for (const k of Object.keys(putHeaders)) {
+        if (k.toLowerCase() === 'vary') {
+          storedVary = putHeaders[k];
+          delete putHeaders[k];
+        }
+      }
+      if (storedVary) putHeaders['x-ut-vary'] = storedVary;
+      const fill = async () => cache.put(new Request(l2Url), new Response(built.bytes, { status: 200, headers: putHeaders }));
+      try { ctx.waitUntil(fill().catch(() => {})); } catch { /* Request context already closed. */ }
+    }
+  }
+  return res;
 }
 
 /** Bounded dynamic OG SVG cache isolated from STATIC_MEMO to prevent eviction DoS. */

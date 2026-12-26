@@ -129,12 +129,27 @@ test('invalid keywords fail before requesting any data',async t=>{
 });
 test('HTS index loads lazily via Cloudflare ASSETS binding and /_internal/hts.json stays private (404)', async t => {
   clearHtsIndexCache();
-  let assetHits = 0;
+  const fetchedPaths = [];
+  const metaPayload = {
+    edition: index.edition,
+    published: index.published,
+    url: index.url,
+    sha256: index.sha256,
+    rowCount: index.rowCount,
+    codeCount: index.codeCount,
+    inherited: index.inherited,
+    chapters: Object.keys(index.chapters).sort(),
+    pool: index.pool,
+  };
   const mockAssets = {
     async fetch(req) {
-      assetHits++;
-      assert.equal(new URL(req.url).pathname, '/_internal/hts.json');
-      return Response.json(index);
+      const p = new URL(req.url).pathname;
+      fetchedPaths.push(p);
+      if (p === '/_internal/hts_meta.json') return Response.json(metaPayload);
+      const m = /^\/_internal\/hts_ch\/(\d{2})\.tsv$/.exec(p);
+      if (m && index.chapters[m[1]]) return new Response(index.chapters[m[1]], { status: 200 });
+      if (p === '/_internal/hts.json') return Response.json(index);
+      return new Response('missing', { status: 404 });
     },
   };
   t.mock.method(Date, 'now', () => now + 7200002);
@@ -147,22 +162,32 @@ test('HTS index loads lazily via Cloudflare ASSETS binding and /_internal/hts.js
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.data[0].general_duty, 'Free');
-  assert.equal(assetHits, 1);
-  // Second call uses in-isolate cache (0 additional ASSETS fetches)
+  assert.deepEqual([...fetchedPaths].sort(), ['/_internal/hts_ch/84.tsv', '/_internal/hts_meta.json']);
+  // Repeat lookup in same chapter uses in-isolate cache (0 additional ASSETS fetches)
+  const resSame = await worker.fetch(
+    new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=8471.30&limit=1'),
+    { GATEWAY_AUTH_MODE: 'open', US_TARIFF_SOURCE: 'published', ASSETS: mockAssets },
+    {},
+  );
+  assert.equal(resSame.status, 200);
+  assert.equal(fetchedPaths.length, 2);
+  // Lookup in chapter 01 fetches ONLY hts_ch/01.tsv (reuses cached hts_meta.json, never hts.json)
   const res2 = await worker.fetch(
     new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=0101.21.00.10&limit=1'),
     { GATEWAY_AUTH_MODE: 'open', US_TARIFF_SOURCE: 'published', ASSETS: mockAssets },
     {},
   );
   assert.equal(res2.status, 200);
-  assert.equal(assetHits, 1);
-  // Direct public request to /_internal/hts.json returns 404 from Worker
-  const priv = await worker.fetch(
-    new Request('https://api.eurocompliancestudio.com/_internal/hts.json'),
-    { GATEWAY_AUTH_MODE: 'open', ASSETS: mockAssets },
-    {},
-  );
-  assert.equal(priv.status, 404);
+  assert.deepEqual([...fetchedPaths].sort(), ['/_internal/hts_ch/01.tsv', '/_internal/hts_ch/84.tsv', '/_internal/hts_meta.json']);
+  // Direct public requests to /_internal/hts* stay private (404 from Worker)
+  for (const privPath of ['/_internal/hts.json', '/_internal/hts_meta.json', '/_internal/hts_ch/84.tsv']) {
+    const priv = await worker.fetch(
+      new Request(`https://api.eurocompliancestudio.com${privPath}`),
+      { GATEWAY_AUTH_MODE: 'open', ASSETS: mockAssets },
+      {},
+    );
+    assert.equal(priv.status, 404, `${privPath} must stay private 404`);
+  }
   // Failing ASSETS binding returns clean HTTP 503 JSON instead of uncaught exception
   clearHtsIndexCache();
   const broken = await worker.fetch(

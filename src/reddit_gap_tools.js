@@ -2,7 +2,7 @@
 
 import { auditEuSiteCompliance, validateAndRepairEudrGeoJson } from './engines_compliance.js';
 import { engineTariffLookup } from './engines_global.js';
-import { escHtml, parseCsvLine } from './utils.js';
+import { escHtml, extractAllTagBodiesLinear, extractFirstTagBodyLinear, foldAsciiLower, parseCsvLine } from './utils.js';
 
 const ISO3_TO_ISO2 = {
   BRA: 'BR', COL: 'CO', IDN: 'ID', CIV: 'CI', GHA: 'GH', PER: 'PE', ETH: 'ET', VNM: 'VN', MYS: 'MY', ECU: 'EC',
@@ -17,12 +17,15 @@ function parseKmlToGeoJson(kml) {
   if (/<(?:\w+:)?(?:innerBoundaryIs|LineString|MultiGeometry)\b/i.test(kml)) {
     return { error:'KML with holes, lines or multiple geometries needs GeoJSON input to preserve boundaries.' };
   }
-  const blocks = [...kml.matchAll(/<Placemark\b[^>]*>([\s\S]*?)<\/Placemark>/gi)].map((m) => m[1]);
-  if (!blocks.length) blocks.push(kml);
+  const kmlLow = foldAsciiLower(kml);
+  const blocks = extractAllTagBodiesLinear(kml, kmlLow, 'placemark');
+  const useWhole = !blocks.length;
+  if (useWhole) blocks.push(kml);
   for (const [i, block] of blocks.entries()) {
-    const name = (block.match(/<name[^>]*>([\s\S]*?)<\/name>/i)?.[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim() || `KML Plot #${i + 1}`;
-    for (const cm of block.matchAll(/<coordinates[^>]*>([\s\S]*?)<\/coordinates>/gi)) {
-      const tuples = cm[1].trim().split(/\s+/).map(tok => tok.split(','));
+    const blockLow = useWhole ? kmlLow : foldAsciiLower(block);
+    const name = extractFirstTagBodyLinear(block, blockLow, 'name').replace(/<!\[CDATA\[|\]\]>/g, '').trim() || `KML Plot #${i + 1}`;
+    for (const coordRaw of extractAllTagBodiesLinear(block, blockLow, 'coordinates')) {
+      const tuples = coordRaw.trim().split(/\s+/).map(tok => tok.split(','));
       if (tuples.length === 2 || tuples.some(pair => pair.length < 2 || pair.slice(0,2).some(n => !n || !Number.isFinite(Number(n))))) {
         return { error:'Incomplete or nonnumeric KML coordinates.' };
       }
@@ -229,7 +232,7 @@ function fixedUnits(raw, places, name) {
 }
 
 export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,
-  origin, dest='US', baseRatePct }, source, assets) {
+  origin, dest='US', baseRatePct }, source, assets, ctx = null) {
   const goods = fixedUnits(valueUsd,2,'goods value'), freight = fixedUnits(freightUsd,2,'freight');
   const quantity = fixedUnits(qty,0,'quantity');
   if (!goods || !quantity || quantity > 1000000n) dutyInputError('Use a positive goods value and 1 to 1,000,000 whole units.');
@@ -251,7 +254,7 @@ export async function calculateImportDuty({ hts='', keyword='', valueUsd, freigh
   if (unknownOrigin) warnings.push('This origin is outside the supported U.S. Schedule C code list. Use a specific country of origin.');
   if (digits.length === 9) warnings.push('SHOPIFY-CSV-ZERO-STRIP: Check the original product code for a missing leading zero.');
   if (!exact) warnings.push('Select and verify a 10-digit commodity code before estimating duty.');
-  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source, assets);
+  const matches = manual ? [] : await engineTariffLookup({ keyword:digits || term, country:safeDest, limit:8 }, source, assets, ctx);
   const candidates = matches.filter(m => String(m.hts_code || m.code || '').replace(/[. ]/g,'') === digits);
   const best = exact && candidates.length === 1 ? candidates[0] : null;
   const specialChapter = safeDest==='US' && /^(98|99)/.test(digits);

@@ -281,16 +281,9 @@ export function buildPaymentRequiredObject(spec, origin, env, errorMessage = 'Pa
   };
 }
 
-// One rendered unsigned challenge per route and isolate. Never retain a
-// request, selector, signature, facilitator rejection, or response stream.
-const publicChallenges = new WeakMap();
-export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}, extraHeaders = null) {
-  const isDefaultMsg = arguments.length <= 3 || (errorMessage === 'Payment Required' && !Object.keys(extra).length);
-  const standard = isDefaultMsg && X402_ROUTE_MAP.get(spec.path) === spec;
-  const key = standard && JSON.stringify([origin,spec.amountAtomic,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
-    env?.X402_FACILITATOR_URL?.trim() ? getFacilitatorList(env)[0].solanaFeePayer : FACILITATORS[0].solanaFeePayer]);
-  const hit = standard && publicChallenges.get(spec);
-  if (hit && hit.key===key) return jsonResponse(hit.body,402,extraHeaders ? { ...hit.headers, ...extraHeaders } : hit.headers);
+export const DEFAULT_X402_ORIGIN = 'https://api.eurocompliancestudio.com';
+
+export function buildStandardChallenge(spec, origin = DEFAULT_X402_ORIGIN, env = null, errorMessage = 'Payment Required') {
   // The same challenge travels in two headers. Keep space for proxy headers
   // under the 16 KiB client limit, including on facilitator rejections.
   const message = encodeUtf8(JSON.stringify(errorMessage)).length > 200 ? 'Payment Required' : errorMessage;
@@ -308,30 +301,52 @@ export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payme
     // Include an auditable transaction and its matching summary. The catalog
     // carries the complete row and all additional coverage fields.
     const output = challenge.extensions.bazaar.info.output;
-    const {company,cluster_summary:s,insider_trades:[r]} = output.example;
+    const { company, cluster_summary: s, insider_trades: [r] } = output.example;
     output.example = {
       ...output.example,
-      example_notice:'Illustration. Score and receipt are placeholders.',
-      company:{ticker:company.ticker,cik:company.cik,name:company.name},
-      cluster_summary:{filings_parsed:s.filings_parsed,transactions_returned:s.transactions_returned,
-        open_market_buy_usd:s.open_market_buy_usd,open_market_sell_usd:s.open_market_sell_usd,net_insider_usd:s.net_insider_usd},
-      insider_trades:[{ticker:r.ticker,transaction_code:r.transaction_code,
-        transaction_shares:r.transaction_shares,transaction_price_per_share:r.transaction_price_per_share,
-        transaction_value_usd:r.transaction_value_usd,filing_row:r.filing_row,filing_url:r.filing_url}],
+      example_notice: 'Illustration. Score and receipt are placeholders.',
+      company: { ticker: company.ticker, cik: company.cik, name: company.name },
+      cluster_summary: {
+        filings_parsed: s.filings_parsed, transactions_returned: s.transactions_returned,
+        open_market_buy_usd: s.open_market_buy_usd, open_market_sell_usd: s.open_market_sell_usd, net_insider_usd: s.net_insider_usd,
+      },
+      insider_trades: [{
+        ticker: r.ticker, transaction_code: r.transaction_code,
+        transaction_shares: r.transaction_shares, transaction_price_per_share: r.transaction_price_per_share,
+        transaction_value_usd: r.transaction_value_usd, filing_row: r.filing_row, filing_url: r.filing_url,
+      }],
     };
   }
-  const serialized = JSON.stringify(challenge);
-  const encoded = toBase64Utf8(serialized);
+  const body = JSON.stringify(challenge);
+  return { challenge, body, encoded: toBase64Utf8(body) };
+}
+
+// One rendered unsigned challenge per route and isolate. Never retain a
+// request, selector, signature, facilitator rejection, or response stream.
+const publicChallenges = new WeakMap();
+export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}, extraHeaders = null) {
+  const isDefaultMsg = arguments.length <= 3 || (errorMessage === 'Payment Required' && !Object.keys(extra).length);
+  const standard = isDefaultMsg && X402_ROUTE_MAP.get(spec.path) === spec;
+  const key = standard && JSON.stringify([origin,spec.amountAtomic,env?.X402_PAY_TO_BASE,env?.X402_PAY_TO_SOLANA,
+    env?.X402_FACILITATOR_URL?.trim() ? getFacilitatorList(env)[0].solanaFeePayer : FACILITATORS[0].solanaFeePayer]);
+  const hit = standard && publicChallenges.get(spec);
+  if (hit && hit.key===key) return jsonResponse(hit.body,402,extraHeaders ? { ...hit.headers, ...extraHeaders } : hit.headers);
+  const normOrigin = String(origin || '').replace(/\/+$/, '');
+  const usePrecomputed = standard && spec.defaultChallenge && normOrigin === DEFAULT_X402_ORIGIN
+    && (!env?.X402_PAY_TO_BASE || String(env.X402_PAY_TO_BASE).trim() === DEFAULT_PAY_TO_BASE)
+    && (!env?.X402_PAY_TO_SOLANA || String(env.X402_PAY_TO_SOLANA).trim() === DEFAULT_PAY_TO_SOLANA)
+    && !env?.X402_FACILITATOR_URL?.trim();
+  const built = usePrecomputed ? spec.defaultChallenge : buildStandardChallenge(spec, origin, env, errorMessage);
   const headers = {
     'cache-control':'no-store',
     'x-robots-tag':'noindex, nofollow',
     link:`<${origin}/.well-known/x402>; rel="service-desc", <${origin}/benchmarks>; rel="alternate"`,
-    'payment-required':encoded,
-    'x-payment-required':encoded,
+    'payment-required':built.encoded,
+    'x-payment-required':built.encoded,
     'access-control-expose-headers':PAYMENT_HEADERS_ALLOW,
   };
-  if (standard) publicChallenges.set(spec,{key,body:serialized,headers});
-  return jsonResponse(Object.keys(extra).length ? {...challenge,...extra} : serialized,402,extraHeaders ? { ...headers, ...extraHeaders } : headers);
+  if (standard) publicChallenges.set(spec,{key,body:built.body,headers});
+  return jsonResponse(Object.keys(extra).length ? {...built.challenge,...extra} : built.body,402,extraHeaders ? { ...headers, ...extraHeaders } : headers);
 }
 
 function addressesEqual(network, a, b) {

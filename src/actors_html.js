@@ -14,10 +14,13 @@ const eventUnits = {
   'fda-record':'FDA record', 'kyb-record':'KYB record', 'lip-market':'LIP market',
   'podcast-enriched':'enriched podcast', 'reg-document':'regulatory document', 'url-audited':'audited URL',
 };
-const usd = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:10 });
+let usdFmt = null;
 const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function formatUsd(n) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n >= 1000 || n < 0) return usd.format(n);
+  if (typeof n !== 'number' || !Number.isFinite(n) || n >= 1000 || n < 0) {
+    usdFmt ??= new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:10 });
+    return usdFmt.format(n);
+  }
   const fixed = n.toFixed(10).replace(/0+$/, '');
   const dot = fixed.indexOf('.');
   if (dot === -1) return `$${fixed}.00`;

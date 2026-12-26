@@ -24,6 +24,28 @@ const siteParam = (name, example) => ({
 });
 
 const JSON_BODY = { required: true, content: { 'application/json': { schema: { type: 'object' } } } };
+const BATCH_BODY = {
+  required: true,
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['items'],
+        properties: {
+          mode: { type: 'string', enum: ['einvoice', 'eudr'], default: 'einvoice', description: 'Batch validation mode: einvoice (XML strings) or eudr (GeoJSON/KML/CSV payloads).' },
+          items: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 25,
+            items: { oneOf: [{ type: 'string' }, { type: 'object' }] },
+            description: '1 to 25 e-invoice XML strings (mode="einvoice") or EUDR geometry payloads (mode="eudr").',
+          },
+        },
+      },
+    },
+  },
+};
 const TEXT_BODY = {
   required: true,
   content: {
@@ -331,6 +353,18 @@ function queryParameters(spec, demo = false) {
   });
 }
 
+function x402BodySchema(spec) {
+  const properties = Object.fromEntries(
+    Object.entries(spec.inputSchema).map(([name, { description, ...schema }]) => [name, { ...schema, ...(description ? { description } : {}) }]),
+  );
+  const rules = spec.inputSchema.ticker ? { required: ['ticker'] }
+    : spec.inputSchema.address ? { required: ['address'] }
+    : spec.inputSchema.vat_number ? { anyOf: ['q', 'url', 'vat_number'].map((k) => ({ required: [k] })), dependentRequired: { vat_country: ['vat_number'] } }
+    : spec.inputSchema.url ? { required: ['url'] }
+    : { not: { required: ['slug', 'market_id'] } };
+  return { type: 'object', properties, additionalProperties: false, ...rules };
+}
+
 function decisionResponses(paid, sec, token) {
   const result = sec ? 'SecResult' : token ? 'TokenResult' : 'DecisionResult';
   return {
@@ -363,10 +397,15 @@ const ENDPOINTS = [
     { name: 'filings', in: 'query', required: false, schema: filingLimit, description: 'Number of distinct Form 4 or 4/A accessions to inspect.' },
   ]],
   ['/v1/biotech-catalysts', 'get', 'getBiotechCatalysts', 'US ClinicalTrials.gov Phase-3 Biotech Catalysts', [p('condition'), p('limit', 'integer', 15)]],
-  ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [p('symbols', 'string', '2330,2317,2454,2382,6669'), p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
+  ['/v1/taiwan-monthly-revenue', 'get', 'getTaiwanMonthlyRevenue', 'Taiwan TWSE Monthly Revenue (TSMC/Foxconn/AI Supply Chain, English ISO JSON)', [{ name: 'symbols', in: 'query', schema: { type: 'string' }, example: '2330,2317,2454,2382,6669', description: 'Optional comma-separated TWSE stock symbols. When omitted, returns top-25 issuers.' }, p('industry'), p('min_yoy_pct', 'number'), p('limit', 'integer', 25)]],
   ['/v1/tariff-hts-lookup', 'get', 'lookupTariffHts', 'Dated USITC tariff schedule and UK HMRC code search. Check edition, classification and Chapter 99 references.', [p('keyword', 'string', 'laptop'), p('country', 'string', 'US', ['US', 'UK']), p('limit', 'integer', 15)]],
   ['/v1/eu-ted-tenders', 'get', 'getEuTedTenders', 'EU TED v3 Multi-Country Public Procurement Tenders (27 EU Nations)', [p('countries'), p('keyword'), p('days', 'integer', 14), p('limit', 'integer', 15)]],
-  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Company registry or VAT lookup. Check the named source and its coverage, including any fallback to GLEIF.', [p('country', 'string', undefined, ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL']), p('q'), p('vat_country'), p('vat_number'), p('limit', 'integer', 10)]],
+  ['/v1/eu-kyb-registry', 'get', 'queryEuLatamKyb', 'Company registry or VAT lookup. Check the named source and its coverage, including any fallback to GLEIF.', [
+    { name: 'country', in: 'query', schema: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'] }, example: 'FR', description: 'Registry country code (defaults to FR for registry lookups; omit for VIES VAT-only lookups).' },
+    { name: 'q', in: 'query', schema: { type: 'string' }, example: 'mistral', description: 'Company name, SIREN, NIP, ICO, CNPJ, or LEI (defaults to "mistral" for registry lookups when omitted without VAT parameters).' },
+    p('vat_country'), p('vat_number'),
+    { name: 'limit', in: 'query', schema: { type: 'integer', default: 10, minimum: 1, maximum: 20 } },
+  ]],
   ['/v1/france-bodacc-events', 'get', 'getFranceBodaccEvents', 'France BODACC Official Corporate Insolvency, M&A & Deregistration Events', [p('q'), p('family'), p('department'), p('limit', 'integer', 15)]],
   ['/v1/spain-boe-gazette', 'get', 'getSpainBoeGazette', 'Spain Official State Gazette (BOE) Daily Laws, Grants & Tenders', [p('date'), p('keyword'), p('limit', 'integer', 25)]],
   ['/v1/china-modelscope-radar', 'get', 'getChinaModelScopeRadar', 'China Alibaba ModelScope Open-Weights AI Model Releases', [p('q'), p('sort', 'string', 'GmtModified'), p('limit', 'integer', 15)]],
@@ -374,7 +413,7 @@ const ENDPOINTS = [
   ['/v1/global-recalls', 'get', 'getGlobalProductRecalls', 'Global GTIN/EAN Product Safety Recalls (FR RappelConso + US CPSC + EU RASFF)', [p('q'), p('gtin'), p('source', 'string', 'ALL', ['ALL', 'FR', 'US', 'EU']), p('limit', 'integer', 15)]],
   ['/v1/eu-site-compliance', 'get', 'auditEuSiteCompliance', 'EU/DACH Multi-Compliance Scanner (BFSG/EAA + DSGVO Google Fonts + Impressum + DMARC/SPF + llms.txt)', [siteParam('url', 'https://apify.com')]],
   ['/v1/compliance-validate', 'post', 'validateCompliancePayload', 'Review invoice XML structure and arithmetic or inspect EUDR geometry. Check the output before submission.', [p('mode', 'string', 'einvoice', ['einvoice', 'eudr'])], TEXT_BODY],
-  ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch Invoice review CSV & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], JSON_BODY, { 402: { description: 'Pro API Key Required' } }],
+  ['/v1/compliance-batch', 'post', 'batchComplianceValidate', 'Pro Batch Invoice review CSV & EUDR GeoJSON Merger (Up to 25 Files, Pro API Key Required)', [], BATCH_BODY],
   ['/v1/ucp-audit', 'get', 'auditUcpCommerce', 'Google Universal Commerce Protocol (/.well-known/ucp) Validator, AI Bot Checker & Manifest Generator', [siteParam('url', 'https://eurocompliancestudio.com')]],
   ['/v1/ucp-leaderboard', 'get', 'getUcpBenchmarkLeaderboard', 'Stored UCP, A2A, llms.txt and robots.txt benchmark'],
   ['/v1/ucp-compare', 'get', 'compareDomainsUcp', 'Head-to-Head Google UCP, A2A Agent Card, /llms.txt & AI Bot Comparison of Any Two Public Domains', [siteParam('a', 'allbirds.com'), siteParam('b', 'amazon.com')]],
@@ -498,7 +537,21 @@ export function generateOpenApiTemplate() {
       if (sec) op.externalDocs = { url: SEC_TRIAL_URL, description: 'Try SEC research, download a source-linked CSV and preview unsigned quotes' };
     }
     if (path === '/v1/compliance-batch') op.responses[402] = { description: 'Pro subscription required.' };
-    paths[path] = { [method]: op };
+    if (paid) {
+      const { parameters: _omitParams, ...postBase } = op;
+      const postOp = {
+        ...postBase,
+        operationId: operationId.replace(/^get/, 'post'),
+        requestBody: {
+          required: false,
+          description: 'JSON object of route arguments (send {} or omit for an unsigned HTTP 402 quote).',
+          content: { 'application/json': { schema: x402BodySchema(paid) } },
+        },
+      };
+      paths[path] = { [method]: op, post: postOp };
+    } else {
+      paths[path] = { [method]: op };
+    }
   }
   return {
     openapi: '3.1.0',

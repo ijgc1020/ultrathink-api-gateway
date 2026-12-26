@@ -301,7 +301,7 @@ test('v4.13.0 Fix 4: HTS newestReststopEdition accepts pre-parsed array, L2 cach
   const beforeVerify = attestorSrc.slice(0, attestorSrc.indexOf('async function verifyArchiveJsonArtifact'));
   assert.ok(!beforeVerify.includes("'accept-encoding': 'identity'"), 'fetchRequired & fetchReststopWithRetries must keep gzip enabled');
   assert.ok(attestorSrc.slice(attestorSrc.indexOf('async function verifyArchiveJsonArtifact')).includes("'accept-encoding': 'identity'"), 'verifyArchiveJsonArtifact must send identity with Range');
-  assert.match(attestorSrc, /EuroComplianceStudio-HTS-Attestor\/4\.13\.0/);
+  assert.match(attestorSrc, /EuroComplianceStudio-HTS-Attestor\/4\.14\.0/);
   assert.match(attestorSrc, /ARCHIVE_UA\s*=\s*'Mozilla\/5\.0/);
   assert.match(attestorSrc, /25_000/);
   assert.ok(attestorSrc.indexOf('const now = Date.now()') > attestorSrc.indexOf('Promise.all(['), 'now must be computed AFTER USITC fetches complete');
@@ -916,4 +916,52 @@ test('v4.13.0 Omega v4 WSL closure: non-shared Google News gzip CL, script-safe 
   assert.equal(csvOut.valid_10_digit_count, 1);
   assert.equal(csvOut.auto_fixed_zero_strips, 1);
   assert.equal(csvOut.issues[0]?.code, 'SHOPIFY-CSV-ZERO-STRIP');
+
+  // 5) [Inquisitor P1/P2] HTML5 abrupt comments <!--> / <!--->, prose `< template >`, non-void <script .../>, L2_HIT stale parity & inch-mark CSV pre-scan
+  const abruptHtml = '<!doctype html><html lang="de"><head><!--><!---><script src="https://www.googletagmanager.com/gtag/js?id=G-1"></script><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"></head><body><p>a < template > b</p><script src=https://example.com/>const fake = "<img src=x><input type=text>";</script><main><h1>Hi</h1></main></body></html>';
+  t.mock.method(globalThis, 'fetch', async (raw) => {
+    const u = new URL(typeof raw === 'string' ? raw : raw.url);
+    if (u.hostname === 'cloudflare-dns.com' || u.hostname === 'dns.google') return Response.json({ Status: 0, Answer: [{ type: 16, data: '"v=DMARC1; p=reject"' }] });
+    if (u.pathname === '/') return new Response(abruptHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    return new Response('', { status: 404 });
+  });
+  const euAbrupt = await auditEuSiteCompliance('https://abrupt-comment.example/');
+  assert.equal(euAbrupt.dsgvo_privacy.remote_google_fonts_detected, true, 'HTML5 <!--> / <!---> and prose < template > must not swallow trackers/fonts');
+  assert.ok(euAbrupt.dsgvo_privacy.html_trackers_detected.includes('Google Analytics / GTM'));
+  assert.equal(euAbrupt.bfsg_accessibility.images_missing_alt, 0, 'Unquoted trailing slash on <script> in stripTagBlockLinear must not leak fake <img>');
+  assert.equal(euAbrupt.bfsg_accessibility.inputs_missing_label, 0, 'Unquoted trailing slash on <script> in stripTagBlockLinear must not leak fake <input>');
+
+  // L2_HIT on already-stale payload must NOT re-arm l1StaleUntil or overwrite fetched_at
+  const storeL2 = installMockCaches(t);
+  clearL1EdgeCache();
+  let l2Now = Date.UTC(2026, 11, 26, 20, 0, 0);
+  t.mock.method(Date, 'now', () => l2Now);
+  await runEdgeCached('v413:l2-stale-no-rearm', 10, async () => ({ ok: true, stale: true, fetched_at: origTs }), CTX, null, { staleIfErrorSec: 3600, staleRetryCooldownMs: 0 });
+  assert.ok(storeL2.size >= 1);
+  clearL1EdgeCache();
+  l2Now += 2_000;
+  const r2Hit = await runEdgeCached('v413:l2-stale-no-rearm', 10, async () => { throw new Error('should hit L2'); }, CTX, null, { staleIfErrorSec: 3600, staleRetryCooldownMs: 0 });
+  assert.equal(r2Hit.cacheStatus, 'L2_HIT');
+  l2Now += 15_000;
+  await assert.rejects(
+    () => runEdgeCached('v413:l2-stale-no-rearm', 10, async () => { throw new Error('upstream down'); }, CTX, null, { staleIfErrorSec: 3600, staleRetryCooldownMs: 0 }),
+    /upstream down/,
+    'Cold-isolate L2_HIT on already-stale payload must NOT re-arm staleIfError',
+  );
+  clearL1EdgeCache();
+
+  // CR-only CSV with mid-field inch mark (10") AND quoted \n, plus CRLF CSV with inch mark AND literal \r before comma
+  const crInch = auditAndSanitizeShopifyHtsCsv('Title,Variant HS Code,Body\r10" Widget,8471300100,"line1\nline2"\r20" Gadget,0101210000,ok\r');
+  assert.equal(crInch.valid, true);
+  assert.equal(crInch.rows_checked, 2);
+  const crlfInch = auditAndSanitizeShopifyHtsCsv('10" Title,Variant HS Code,Body\r\n"foo"\r,8471300100,ok\r\n');
+  assert.equal(crlfInch.valid, true);
+  assert.equal(crlfInch.rows_checked, 1);
+
+  // Linear O(n) anti-DoS guard on 30,000 repeated comments (both --> and --!> forms)
+  const tDos0 = performance.now();
+  stripTemplateKeepingScripts('<!--x-->'.repeat(30000), { stripComments: true });
+  stripTemplateKeepingScripts('<!--x--!>'.repeat(30000), { stripComments: true });
+  const dosMs = performance.now() - tDos0;
+  assert.ok(dosMs < 250, `Expected linear O(n) comment stripping under 250ms, got ${dosMs.toFixed(1)}ms`);
 });

@@ -8,6 +8,7 @@ import { SEC_TRIAL_URL, trialHtml } from './trial.js';
  */
 
 import { BASE_NETWORK, BASE_USDC_ASSET, buildPaymentRequiredObject, getFacilitatorList, getPayToConfig, onX402CatalogHydrate, SOLANA_NETWORK, SOLANA_USDC_ASSET, X402_ENDPOINTS, X402_VERSION } from './x402.js';
+import { TEMPO_CHAIN_ID, TEMPO_USDC_ASSET } from './mpp.js';
 import { SCOPED_MCP_ENDPOINTS } from './engines_ucp.js';
 import { getUiBundle } from './ui_bundle.js';
 import { getDirectProCheckoutUrl } from './utils.js';
@@ -57,8 +58,9 @@ export function buildX402Catalog(origin, env) {
     x402Version: X402_VERSION,
     updated_utc: '2026-12-21',
     networks: [
-      { network: BASE_NETWORK, asset: BASE_USDC_ASSET, symbol: 'USDC', payTo: payTo.base },
-      { network: SOLANA_NETWORK, asset: SOLANA_USDC_ASSET, symbol: 'USDC', payTo: payTo.solana, feePayer: facs[0].solanaFeePayer },
+      { network: BASE_NETWORK, asset: BASE_USDC_ASSET, symbol: 'USDC', protocol: 'x402', payTo: payTo.base },
+      { network: SOLANA_NETWORK, asset: SOLANA_USDC_ASSET, symbol: 'USDC', protocol: 'x402', payTo: payTo.solana, feePayer: facs[0].solanaFeePayer },
+      { network: `eip155:${TEMPO_CHAIN_ID}`, asset: TEMPO_USDC_ASSET, symbol: 'USDC.e', protocol: 'mpp', method: 'tempo', intent: 'charge', payTo: payTo.base },
     ],
     // Only the shipped public facilitator addresses belong in discovery.
     facilitators: facs.map(f=>f.name==='custom'?{name:f.name}:{name:f.name,url:f.baseUrl}),
@@ -91,6 +93,7 @@ export function buildX402Catalog(origin, env) {
       path: spec.path,
       url: `${o}${spec.path}`,
       method: spec.method,
+      methods: spec.method === 'GET' ? ['GET', 'POST'] : [spec.method],
       price_usdc: spec.priceUsd,
       amount_atomic: spec.amountAtomic,
       title: spec.title,

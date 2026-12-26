@@ -1,7 +1,7 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
 import { hasRepeatedJsonKeys } from './site_inputs.js';
 import { archiveURL, newestEdition, newestReststopEdition, releaseListURL } from './usitc_release.js';
-import { completePublicHit, decodeUtf8, encodeUtf8, fetchText, foldAsciiLower, hasAsciiControl, regionalCache, sha256Hex } from './utils.js';
+import { completePublicHit, decodeUtf8, encodeUtf8, fetchText, foldAsciiLower, hasAsciiControl, regionalCache, safeStr, sha256Hex } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
 const EDITION_RE = /^(\d{4}) HTS (?:Revision \d+|Basic Edition)$/;
@@ -19,19 +19,24 @@ const HOUR = 3600000;
 const HTS_L2_CACHE_URL = `https://api.eurocompliancestudio.com/__edge_cache/hts-schedule-v1/${encodeURIComponent(edition)}/${published}/${sha256.slice(0, 16)}`;
 let observed;
 let cachedIndex = null;
+let cachedMeta = null;
+let cachedChapters = Object.create(null);
 let cachedJwks = null;
 let lastJwksRefreshAt = 0;
 let dataGovSkipUntil = 0;
+const jwkKeyCache = new Map();
+const MAX_JWK_KEY_CACHE = 32;
 
-async function readIndexPayload(assets) {
+async function readHtsAsset(relPath, assets, asJson) {
   if (assets && typeof assets.fetch === 'function') {
-    const res = await assets.fetch(new Request('https://assets.invalid/_internal/hts.json'));
+    const res = await assets.fetch(new Request(`https://assets.invalid/_internal/${relPath}`));
     if (!res.ok) {
       res.body?.cancel?.().catch(() => {});
-      throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+      return { ok: false, status: res.status };
     }
+    if (!asJson) return { ok: true, data: await res.text() };
     try {
-      return await res.json();
+      return { ok: true, data: await res.json() };
     } catch {
       throw Object.assign(new Error('Published HTS schedule asset malformed JSON.'), { statusCode: 503 });
     }
@@ -39,14 +44,29 @@ async function readIndexPayload(assets) {
   if (typeof process !== 'undefined' && process.versions?.node) {
     const fsMod = 'node:' + 'fs/promises';
     const { readFile } = await import(fsMod);
-    const raw = await readFile(new URL('../assets/_internal/hts.json', import.meta.url), 'utf8');
+    let raw;
     try {
-      return JSON.parse(raw);
+      raw = await readFile(new URL(`../assets/_internal/${relPath}`, import.meta.url), 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { ok: false, status: 404 };
+      throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+    }
+    if (!asJson) return { ok: true, data: raw };
+    try {
+      return { ok: true, data: JSON.parse(raw) };
     } catch {
       throw Object.assign(new Error('Published HTS schedule asset malformed JSON.'), { statusCode: 503 });
     }
   }
   throw Object.assign(new Error('Published HTS schedule asset binding unavailable.'), { statusCode: 503 });
+}
+
+async function readIndexPayload(assets) {
+  const res = await readHtsAsset('hts.json', assets, true);
+  if (!res.ok) {
+    throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+  }
+  return res.data;
 }
 
 async function loadIndex(assets) {
@@ -67,8 +87,53 @@ async function loadIndex(assets) {
   return cachedIndex;
 }
 
+async function loadNumericChapter(ch, assets) {
+  if (cachedIndex) {
+    return { pool: cachedIndex.pool, chunk: cachedIndex.chapters[ch] || '' };
+  }
+  if (cachedMeta) {
+    if (!cachedMeta.chapterSet.has(ch)) return { pool: cachedMeta.pool, chunk: '' };
+    if (cachedChapters[ch] !== undefined) return { pool: cachedMeta.pool, chunk: cachedChapters[ch] };
+    const chapRes = await readHtsAsset(`hts_ch/${ch}.tsv`, assets, false);
+    if (!chapRes.ok) {
+      throw Object.assign(new Error('Published HTS chapter asset unavailable.'), { statusCode: 503 });
+    }
+    cachedChapters[ch] = chapRes.data;
+    return { pool: cachedMeta.pool, chunk: chapRes.data };
+  }
+  const [metaRes, chapRes] = await Promise.all([
+    readHtsAsset('hts_meta.json', assets, true),
+    cachedChapters[ch] !== undefined
+      ? Promise.resolve({ ok: true, data: cachedChapters[ch], warm: true })
+      : readHtsAsset(`hts_ch/${ch}.tsv`, assets, false),
+  ]);
+  if (!metaRes.ok) {
+    if (metaRes.status === 404) {
+      const full = await loadIndex(assets);
+      return { pool: full.pool, chunk: full.chapters[ch] || '' };
+    }
+    throw Object.assign(new Error('Published HTS schedule asset unavailable.'), { statusCode: 503 });
+  }
+  if (typeof metaRes.data?.pool !== 'string' || !Array.isArray(metaRes.data?.chapters)) {
+    throw Object.assign(new Error('Published HTS metadata asset malformed.'), { statusCode: 503 });
+  }
+  cachedMeta = {
+    pool: metaRes.data.pool,
+    chapterKeys: metaRes.data.chapters,
+    chapterSet: new Set(metaRes.data.chapters),
+  };
+  if (!cachedMeta.chapterSet.has(ch)) return { pool: cachedMeta.pool, chunk: '' };
+  if (!chapRes.ok) {
+    throw Object.assign(new Error('Published HTS chapter asset unavailable.'), { statusCode: 503 });
+  }
+  if (!chapRes.warm) cachedChapters[ch] = chapRes.data;
+  return { pool: cachedMeta.pool, chunk: chapRes.data };
+}
+
 export function clearHtsIndexCache() {
   cachedIndex = null;
+  cachedMeta = null;
+  cachedChapters = Object.create(null);
 }
 
 export function clearHtsScheduleCache() {
@@ -76,6 +141,7 @@ export function clearHtsScheduleCache() {
   cachedJwks = null;
   lastJwksRefreshAt = 0;
   dataGovSkipUntil = 0;
+  jwkKeyCache.clear();
 }
 
 function decodeBase64UrlBytes(b64u) {
@@ -165,13 +231,21 @@ async function verifyOidcAttestationDetailed(attText, jwksText, now = Date.now()
   }
 
   try {
-    const pubKey = await crypto.subtle.importKey(
-      'jwk',
-      { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig', ext: true },
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify'],
-    );
+    const keyId = `${jwk.kid}:${jwk.n}:${jwk.e}`;
+    let pubKey = jwkKeyCache.get(keyId);
+    if (!pubKey) {
+      pubKey = await crypto.subtle.importKey(
+        'jwk',
+        { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig', ext: true },
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify'],
+      );
+      if (jwkKeyCache.size >= MAX_JWK_KEY_CACHE) {
+        jwkKeyCache.delete(jwkKeyCache.keys().next().value);
+      }
+      jwkKeyCache.set(keyId, pubKey);
+    }
     const signingInput = encodeUtf8(`${att.oidc_header_b64u}.${att.oidc_payload_b64u}`);
     const sigOk = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', pubKey, sigBytes, signingInput);
     if (!sigOk) return { ok: false, reason: 'bad_sig' };
@@ -199,8 +273,18 @@ export async function verifyOidcAttestation(attText, jwksText, now = Date.now())
 }
 
 export function catalogStatus(html,now) {
-  const json = html.match(/<script type="application\/ld\+json">\s*([\s\S]*?)<\/script>/i)?.[1];
-  const date = html.match(/Catalog Last Checked:\s*<strong>([A-Za-z]+ \d{1,2}, \d{4}) at /)?.[1];
+  const rawHtml = safeStr(html);
+  const low = foldAsciiLower(rawHtml);
+  let json = '';
+  const openTag = '<script type="application/ld+json">';
+  const openIdx = low.indexOf(openTag);
+  if (openIdx >= 0) {
+    let bodyStart = openIdx + openTag.length;
+    while (bodyStart < rawHtml.length && rawHtml.charCodeAt(bodyStart) <= 32) bodyStart++;
+    const closeIdx = low.indexOf('</script>', bodyStart);
+    if (closeIdx >= 0) json = rawHtml.slice(bodyStart, closeIdx);
+  }
+  const date = rawHtml.match(/Catalog Last Checked:\s*<strong>([A-Za-z]+ \d{1,2}, \d{4}) at /)?.[1];
   const checked = Date.parse(date+' UTC');
   if (!json || !Number.isFinite(checked) || checked>now || checked<Date.parse(published+'T00:00:00Z') || now-checked>=14*24*HOUR) return null;
   let doc;
@@ -228,34 +312,39 @@ export function catalogStatus(html,now) {
 // or crosses into a new calendar year before USITC publishes the next year's
 // Basic Edition, fall back to the authoritative USITC reststop API & archive list.
 async function fetchOidcConfirmation(editionYear) {
-  const attRes = await fetchText(ATTESTATION_URL, {
-    maxBytes: 16384, timeoutMs: 2500, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
-  });
-  let doneAt = Date.now();
-  const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
-  if (!attOk) {
-    return { latest: null, doneAt, err: `oidc_att:${attRes.status || 0}:${attRes.error || ''}` };
-  }
   const fetchFreshJwks = async () => {
     const jwksRes = await fetchText(GITHUB_JWKS_URL, {
       maxBytes: 32768, timeoutMs: 2500, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
     });
-    doneAt = Date.now();
+    const ts = Date.now();
     if (jwksRes.ok && !jwksRes.capped && jwksRes.status === 200 && !jwksRes.headers?.has('content-range') && jwksRes.headers?.get('cf-mitigated') !== 'challenge') {
-      cachedJwks = { text: jwksRes.text, until: doneAt + HOUR };
-      return jwksRes.text;
+      cachedJwks = { text: jwksRes.text, until: ts + HOUR };
+      return { text: jwksRes.text, ts };
     }
-    return null;
+    return { text: null, ts };
   };
-  const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > doneAt);
-  let jwksText = jwksFromCache ? cachedJwks.text : await fetchFreshJwks();
+  const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > Date.now());
+  const cachedJwksText = jwksFromCache ? cachedJwks.text : null;
+  const attPromise = fetchText(ATTESTATION_URL, {
+    maxBytes: 16384, timeoutMs: 2500, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
+  });
+  const [attRes, jwksInit] = jwksFromCache
+    ? [await attPromise, { text: cachedJwksText, ts: Date.now() }]
+    : await Promise.all([attPromise, fetchFreshJwks()]);
+  let doneAt = Math.max(Date.now(), jwksInit.ts);
+  const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
+  if (!attOk) {
+    return { latest: null, doneAt, err: `oidc_att:${attRes.status || 0}:${attRes.error || ''}` };
+  }
+  let jwksText = jwksInit.text;
   let vRes = jwksText ? await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt) : { ok: false, reason: 'jwks_unavailable' };
   // Refresh cached JWKS ONLY on unknown_kid/bad_sig and at most once per 60s (prevents JWKS stampede).
   if (!vRes.ok && jwksFromCache && (vRes.reason === 'unknown_kid' || vRes.reason === 'bad_sig') && (doneAt - lastJwksRefreshAt >= 60_000)) {
     lastJwksRefreshAt = doneAt;
     const refreshed = await fetchFreshJwks();
-    if (refreshed && refreshed !== jwksText) {
-      jwksText = refreshed;
+    doneAt = Math.max(doneAt, refreshed.ts);
+    if (refreshed.text && refreshed.text !== jwksText) {
+      jwksText = refreshed.text;
       vRes = await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt);
     }
   }
@@ -279,7 +368,7 @@ async function fetchOidcConfirmation(editionYear) {
   return { latest: null, doneAt, err: `oidc:${jwksText ? (vRes.reason || 'verify_failed') : 'jwks_unavailable'}` };
 }
 
-async function schedule() {
+async function schedule(ctx = null) {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
   const edgeCache = regionalCache();
@@ -404,12 +493,19 @@ async function schedule() {
     observed = { info, at: doneAt, until };
     if (edgeCache && until > doneAt + 5000) {
       const ttlSec = Math.max(30, Math.min(3600, Math.floor((until - doneAt) / 1000)));
-      try {
-        await edgeCache.put(new Request(HTS_L2_CACHE_URL), new Response(JSON.stringify({ info, at: doneAt, until }), {
-          status: 200,
-          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}` },
-        }));
-      } catch { /* Never fail request on L2 write error */ }
+      const writeL2 = async () => {
+        try {
+          await edgeCache.put(new Request(HTS_L2_CACHE_URL), new Response(JSON.stringify({ info, at: doneAt, until }), {
+            status: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}` },
+          }));
+        } catch { /* Never fail request on L2 write error */ }
+      };
+      if (ctx?.waitUntil) {
+        try { ctx.waitUntil(writeL2()); } catch { /* Request context already closed. */ }
+      } else {
+        await writeL2();
+      }
     }
   } else {
     observed = { info, at:doneAt, until:doneAt+60_000 };
@@ -477,22 +573,31 @@ function findRowByDescPos(descOffsets, pos) {
   return hi;
 }
 
-export async function lookupPublished(keyword,limit,assets) {
+export async function lookupPublished(keyword, limit, assets, ctx = null) {
   if (!keyword?.trim() || hasAsciiControl(keyword)) throw new TypeError('Invalid search term');
-  const [{ chapters, chaptersDesc, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule()]);
-  const rows = [];
-  rows.schedule = {...info};
   const suggestion = /^laptops?$/i.test(keyword);
-  const prefix = suggestion ? '847130' : keyword.replace(/[. ]/g,'');
+  const prefix = suggestion ? '847130' : keyword.replace(/[. ]/g, '');
   if (/^\d+$/.test(prefix)) {
-    const chunk = chapters[prefix.slice(0,2)];
-    if (!chunk || prefix.length > 10) return rows;
+    if (prefix.length < 2 || prefix.length > 10) {
+      const info = await schedule(ctx);
+      const rows = [];
+      rows.schedule = { ...info };
+      return rows;
+    }
+    const ch = prefix.slice(0, 2);
+    const [{ pool, chunk }, info] = await Promise.all([loadNumericChapter(ch, assets), schedule(ctx)]);
+    const rows = [];
+    rows.schedule = { ...info };
+    if (!chunk) return rows;
     let at = 0;
-    while (rows.length<limit && (at=chunk.indexOf('\n'+prefix,at))>=0) {
-      rows.push(unpack(pool,chunk,++at,info,suggestion));
+    while (rows.length < limit && (at = chunk.indexOf('\n' + prefix, at)) >= 0) {
+      rows.push(unpack(pool, chunk, ++at, info, suggestion));
     }
     return rows;
   }
+  const [{ chapters, chaptersDesc, chapterKeys, pool }, info] = await Promise.all([loadIndex(assets), schedule(ctx)]);
+  const rows = [];
+  rows.schedule = { ...info };
   // Only descriptions are searchable. Never match a rate, a reference in a
   // footnote or a number internal to the packed data.
   const needle = foldAsciiLower(keyword);

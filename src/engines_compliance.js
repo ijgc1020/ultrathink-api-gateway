@@ -166,7 +166,6 @@ function findElementSlice(xml, lower, localName, attrFilter = '') {
 /** Linear O(n) XML element matcher for namespaced localName tags (returns openTag + body slices). */
 function findLocalElementsLinear(xml, lower, localLower, bodyRequired = true) {
   const tLen = localLower.length;
-  const len = lower.length;
   const isNameChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95 || c === 46;
   const matchTag = (idx, isClose) => {
     const minIdx = isClose ? 1 : 0;
@@ -185,18 +184,16 @@ function findLocalElementsLinear(xml, lower, localLower, bodyRequired = true) {
     return -1;
   };
   const out = [];
+  const lastGt = xml.lastIndexOf('>');
+  if (lastGt < 0) return out;
   let pos = 0;
-  while (pos < len) {
+  while (pos < lastGt) {
     const idx = lower.indexOf(localLower, pos);
-    if (idx < 0) break;
+    if (idx < 0 || idx >= lastGt) break;
     const lt = matchTag(idx, false);
     if (lt < 0) { pos = idx + tLen; continue; }
     const gt = findTagEnd(xml, lt);
-    if (gt < 0) {
-      if (xml.indexOf('>', lt) < 0) break;
-      pos = idx + tLen;
-      continue;
-    }
+    if (gt < 0) { pos = idx + tLen; continue; }
     const openTag = xml.slice(lt, gt + 1);
     if (!bodyRequired) {
       out.push({ openTag, body: '' });
@@ -207,9 +204,9 @@ function findLocalElementsLinear(xml, lower, localLower, bodyRequired = true) {
     let cPos = gt + 1;
     let closeLt = -1;
     let closeGt = -1;
-    while (cPos < len) {
+    while (cPos < lastGt) {
       const cIdx = lower.indexOf(localLower, cPos);
-      if (cIdx < 0) break;
+      if (cIdx < 0 || cIdx >= lastGt) break;
       const clt = matchTag(cIdx, true);
       if (clt >= gt + 1) {
         const cgt = xml.indexOf('>', cIdx + tLen);
@@ -400,15 +397,12 @@ export function validateEinvoiceXml(xmlRaw) {
     moneyFields.add(field);
   }
   let currencyMismatch = false;
-  for (let p = 0; p < totals.xml.length;) {
+  const totalsLastGt = totals.xml.lastIndexOf('>');
+  for (let p = 0; p < totalsLastGt;) {
     const lt = totals.xml.indexOf('<', p);
-    if (lt === -1) break;
+    if (lt === -1 || lt >= totalsLastGt) break;
     const gt = findTagEnd(totals.xml, lt);
-    if (gt === -1) {
-      if (totals.xml.indexOf('>', lt) === -1) break;
-      p = lt + 1;
-      continue;
-    }
+    if (gt === -1) { p = lt + 1; continue; }
     const c1 = totals.xml.charCodeAt(lt + 1);
     if (c1 !== 47 && c1 !== 33 && c1 !== 63) {
       const openTag = totals.xml.slice(lt, gt + 1);

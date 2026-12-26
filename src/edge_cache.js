@@ -54,6 +54,10 @@ export const DEMO_WEB_HOSTS = new Set([
   'eurocompliancestudio.com', 'www.eurocompliancestudio.com', 'example.com', 'www.example.com',
 ]);
 
+const DEMO_COMPLIANCE_HOSTS = new Set([
+  ...DEMO_WEB_HOSTS, 'mistral.ai', 'www.mistral.ai',
+]);
+
 function safeClone(val) {
   try {
     return structuredClone(val);
@@ -219,7 +223,7 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
         const parsed = JSON.parse(rawText);
         const now = Date.now();
         const remaining = expires - now;
-        const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.scan?.checked_at || new Date(now).toISOString();
+        const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.fetched_at || parsed?.fetchedAt || parsed?.scan?.checked_at || new Date(now).toISOString();
         if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, false))) {
           const l1StaleUntil = staleSec > 0 && !parsed?.stale
             ? (Number.isFinite(staleUntil) && staleUntil > 0 ? staleUntil : expires + staleSec * 1000)
@@ -360,11 +364,9 @@ export function isFreeDemoAllowed(kind, params = {}) {
     const vat = String(params.vatNumber || params.vat_number || params.vat || '').trim();
     if (vat) return false;
     const rawUrl = String(params.url || params.domain || '').trim();
-    if (rawUrl) {
-      const complianceHosts = new Set([...DEMO_WEB_HOSTS, 'mistral.ai', 'www.mistral.ai']);
-      if (!isSafeDemoUrl(rawUrl, complianceHosts)) return false;
-    }
-    return DEMO_COMPLIANCE_QUERIES.has(q);
+    if (rawUrl && !isSafeDemoUrl(rawUrl, DEMO_COMPLIANCE_HOSTS)) return false;
+    if (q) return DEMO_COMPLIANCE_QUERIES.has(q);
+    return Boolean(rawUrl);
   }
   if (kind === 'web') {
     if (params.max_chars > 12000) return false;

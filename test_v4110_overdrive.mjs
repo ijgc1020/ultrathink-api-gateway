@@ -1418,6 +1418,7 @@ test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled lo
       })],
       ['api:/.well-known/x402', new Request('https://api.eurocompliancestudio.com/.well-known/x402')],
       ['api:/v1/tariff-hts-lookup', new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=8471.30.0100&limit=1')],
+      ['api:/v1/tariff-hts-lookup:text', new Request('https://api.eurocompliancestudio.com/v1/tariff-hts-lookup?keyword=copper&limit=1')],
     ];
     const statuses = {};
     for (const [label, req] of checks) {
@@ -1430,7 +1431,7 @@ test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled lo
     indexUrl,
     assetDirUrl,
     files: [
-      'actors.json', 'gap_tools.json', 'hts.json', 'integrations.json', 'legal.json',
+      'actors.json', 'gap_tools.json', 'hts.json', 'hts_ch/84.tsv', 'hts_meta.json', 'integrations.json', 'legal.json',
       'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'ui_bundle.json', 'woo_plugin.php', 'x402.json',
     ],
   });
@@ -1439,9 +1440,9 @@ test('v4.11.0 P1-2: cold-start isolate with process.getBuiltinModule disabled lo
     assert.equal(status, 200, `Cold-start route ${label} expected 200, got ${status}`);
   }
   assert.deepEqual(posResult.fetched, [
-    'actors.json', 'gap_tools.json', 'hts.json', 'integrations.json', 'legal.json',
+    'actors.json', 'gap_tools.json', 'hts.json', 'hts_ch/84.tsv', 'hts_meta.json', 'integrations.json', 'legal.json',
     'mcp_meta.json', 'openapi.json', 'pseo.json', 'ucp.json', 'ui_bundle.json', 'woo_plugin.php', 'x402.json',
-  ], 'All 12 assets/_internal/* files must be fetched through env.ASSETS on cold start');
+  ], 'All assets/_internal/* files (including sharded HTS) must be fetched through env.ASSETS on cold start');
 
   // Negative control: without env.ASSETS and with process.getBuiltinModule disabled, asset-backed routes fail closed 503
   const negResult = await runWorker(`

@@ -10,8 +10,8 @@ const STRICT_JSON_MEDIA_RE = /^(?:application|text)\/(?:[a-z0-9.+-]+\+)?json$/i;
 const TTL_MS = 48 * 3600 * 1000;
 const MIN_HTS_JSON_BYTES = 1_000_000;
 
-const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.13.0';
-const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.13.0)';
+const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.14.0';
+const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.14.0)';
 
 async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 3, fetchImpl = fetch, timeoutMs = 25_000, extraHeaders = null) {
   let lastErr = null;

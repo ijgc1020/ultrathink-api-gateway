@@ -308,7 +308,7 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
         byEnd.set(row.end, row);
       }
     }
-    const sorted = [...byEnd.values()].sort((a, b) => b.end.localeCompare(a.end));
+    const sorted = [...byEnd.values()].sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0));
     const latest = sorted[0];
     const latestYr = Number(latest.end.slice(0, 4));
     const prev = sorted.find((x) => x.end < latest.end && latestYr - Number(x.end.slice(0, 4)) === 1);
@@ -317,7 +317,9 @@ function pickLatestXbrlMetric(factMaps, tagNames, unit = 'USD', requireAnnualFlo
 
   const eligible = all.filter((x) => isQuarterlyOrAnnual(x) || !x.form);
   const pool = eligible.length ? eligible : all;
-  pool.sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed) || a.priority - b.priority);
+  pool.sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0)
+    || (a.filed < b.filed ? 1 : a.filed > b.filed ? -1 : 0)
+    || a.priority - b.priority);
   const latest = pool[0];
   return { latest: latest.val, prev: null, start: latest.start || null, end: latest.end, form: latest.form };
 }

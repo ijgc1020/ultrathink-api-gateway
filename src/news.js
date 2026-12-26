@@ -126,19 +126,24 @@ function article(item) {
 
 // Check the identity and shape before promoting a regional snapshot to L1.
 export function validNewsWindow(hit, query, ttl, maxAgeSec = null) {
-  const age = Date.now() - Date.parse(hit.fetched);
-  const maxMs = maxAgeSec != null ? maxAgeSec * 1000 : Math.min(ttl, 180) * 1000;
-  if (!(age >= -60_000 && age < maxMs) || hit.sourceIssues || !Array.isArray(hit.rows) ||
-      !hit.rows.length || hit.rows.length>50) return false;
-  const seen = new Set();
-  for (const row of hit.rows) {
-    if (row?.query!==query || row.error || row.partial || seen.has(row.google_news_url) ||
-        ['title','google_news_url','source_name','source_url','published_utc'].some(k=>typeof row[k]!=='string')) return false;
-    article({title:row.title.trim(), link:row.google_news_url, pubDate:row.published_utc,
-      source:row.source_name, sourceUrl:row.source_url});
-    seen.add(row.google_news_url);
+  if (!hit || typeof hit !== 'object') return false;
+  try {
+    const age = Date.now() - Date.parse(hit.fetched);
+    const maxMs = maxAgeSec != null ? maxAgeSec * 1000 : Math.min(ttl, 180) * 1000;
+    if (!(age >= -60_000 && age < maxMs) || hit.sourceIssues || !Array.isArray(hit.rows) ||
+        !hit.rows.length || hit.rows.length>50) return false;
+    const seen = new Set();
+    for (const row of hit.rows) {
+      if (row?.query!==query || row.error || row.partial || seen.has(row.google_news_url) ||
+          ['title','google_news_url','source_name','source_url','published_utc'].some(k=>typeof row[k]!=='string')) return false;
+      article({title:row.title.trim(), link:row.google_news_url, pubDate:row.published_utc,
+        source:row.source_name, sourceUrl:row.source_url});
+      seen.add(row.google_news_url);
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 // Only direct feed metadata can assert completion. A story about an
@@ -163,7 +168,7 @@ export function readPodcastContact(xml, capped = false) {
   readFeed(xml,0,header,capped);
   if (!header.title) malformed();
   const email = header['itunes:email'] || '';
-  return /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email) && email.length<=254 ? email : '';
+  return email.length <= 254 && /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email) ? email : '';
 }
 
 function readFeed(xml, limit, podcast = null, capped = false) {

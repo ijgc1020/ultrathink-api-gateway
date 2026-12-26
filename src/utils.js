@@ -109,7 +109,11 @@ export const csvSafeCell = (v, maxLen = 64) => {
   if (/^[\s\p{Cf}]*[=+\-@]/u.test(c.normalize('NFKC'))) c = `'${c}`;
   return `"${c.replace(/"/g, '""')}"`;
 };
-export const isValidLlmsTxt = (r) => Boolean(r?.ok && r.text.trim().length > 20 && !/<html/i.test(r.text.slice(0, 200)));
+export const isValidLlmsTxt = (r) => {
+  if (!r?.ok) return false;
+  const t = safeStr(r.text).trim();
+  return t.length > 20 && /\s/.test(t) && !/<html/i.test(t.slice(0, 200));
+};
 export function hasAsciiControl(str) {
   const s = String(str ?? '');
   for (let i = 0; i < s.length; i++) {
@@ -233,21 +237,18 @@ export function readTagAttr(tag, targetName, quotedOnly = false) {
 /** Single-pass O(n) opening tag scanner. Callback returns false to stop early. */
 export function forEachOpenTag(html, tagName, cb, preLower = null) {
   const s = safeStr(html);
+  const lastGt = s.lastIndexOf('>');
+  if (lastGt === -1) return;
   const low = preLower ?? foldAsciiLower(s);
   const needle = '<' + foldAsciiLower(tagName);
   const nLen = needle.length;
-  const len = s.length;
   let pos = 0;
-  while (pos < len) {
+  while (pos < lastGt) {
     const lt = low.indexOf(needle, pos);
-    if (lt === -1) break;
+    if (lt === -1 || lt >= lastGt) break;
     if (!isTagBoundaryChar(low[lt + nLen])) { pos = lt + nLen; continue; }
     const gt = findTagEnd(s, lt);
-    if (gt === -1) {
-      if (s.indexOf('>', lt) === -1) break;
-      pos = lt + nLen;
-      continue;
-    }
+    if (gt === -1) { pos = lt + nLen; continue; }
     if (cb(s.slice(lt, gt + 1), lt, gt) === false) break;
     pos = gt + 1;
   }
@@ -255,31 +256,28 @@ export function forEachOpenTag(html, tagName, cb, preLower = null) {
 /** Linear O(n) extractor for all <tag ...>...</tag> bodies (returns early on unclosed EOF). */
 export function extractAllTagBodiesLinear(src, preLower, tagLower, max = Infinity) {
   const s = safeStr(src);
+  const lastGt = s.lastIndexOf('>');
+  if (lastGt === -1) return [];
   const low = preLower ?? foldAsciiLower(s);
   const openNeedle = '<' + tagLower;
   const closeNeedle = '</' + tagLower;
   const oLen = openNeedle.length;
   const cLen = closeNeedle.length;
-  const len = s.length;
   const out = [];
   let pos = 0;
-  while (pos < len && out.length < max) {
+  while (pos < lastGt && out.length < max) {
     const lt = low.indexOf(openNeedle, pos);
-    if (lt === -1) break;
+    if (lt === -1 || lt >= lastGt) break;
     if (!isTagBoundaryChar(low[lt + oLen])) { pos = lt + oLen; continue; }
     const gt = findTagEnd(s, lt);
-    if (gt === -1) {
-      if (s.indexOf('>', lt) === -1) break;
-      pos = lt + oLen;
-      continue;
-    }
+    if (gt === -1) { pos = lt + oLen; continue; }
     if (s.charCodeAt(gt - 1) === 47) { pos = gt + 1; continue; }
     let cPos = gt + 1;
     let closeLt = -1;
     let closeGt = -1;
-    while (cPos < len) {
+    while (cPos < lastGt) {
       const idx = low.indexOf(closeNeedle, cPos);
-      if (idx === -1) break;
+      if (idx === -1 || idx >= lastGt) break;
       const after = low[idx + cLen];
       if (after === '>' || after === ' ' || after === '\t' || after === '\n' || after === '\r') {
         const endGt = s.indexOf('>', idx + cLen);
@@ -365,8 +363,7 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
       i = lt + 1;
       continue;
     }
-    let p = lt + 1;
-    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    const p = lt + 1;
     if (p < gt && firstChars.has(low.charCodeAt(p))) {
       let endName = p;
       while (endName < gt) {
@@ -434,28 +431,45 @@ export function stripTemplateKeepingScripts(html, { stripComments = false } = {}
     }
     return len;
   };
+  let nextCommentEnd = 0;
+  let nextBangCommentEnd = 0;
+  const findHtmlCommentEnd = (lt) => {
+    // WHATWG HTML §13.2.5.43-50: handle abrupt-closing <!-->, <!--->, -->, and --!> in O(n) total time.
+    if (s.charCodeAt(lt + 4) === 62) return lt + 5;
+    if (s.charCodeAt(lt + 4) === 45 && s.charCodeAt(lt + 5) === 62) return lt + 6;
+    const from = lt + 4;
+    if (nextCommentEnd !== -1 && nextCommentEnd < from) nextCommentEnd = s.indexOf('-->', from);
+    if (nextBangCommentEnd !== -1 && nextBangCommentEnd < from) nextBangCommentEnd = s.indexOf('--!>', from);
+    if (nextCommentEnd === -1) return nextBangCommentEnd === -1 ? -1 : nextBangCommentEnd + 4;
+    if (nextBangCommentEnd === -1 || nextCommentEnd < nextBangCommentEnd) return nextCommentEnd + 3;
+    return nextBangCommentEnd + 4;
+  };
   const parts = [];
   let lastEmit = 0;
   let i = 0;
   while (i < len) {
     const lt = s.indexOf('<', i);
     if (lt === -1) break;
-    if (stripComments && s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
-      if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
-      parts.push(' ');
-      const end = s.indexOf('-->', lt + 4);
-      if (end === -1) {
-        lastEmit = len;
-        break;
+    if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
+      const end = findHtmlCommentEnd(lt);
+      if (stripComments) {
+        if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
+        parts.push(' ');
+        if (end === -1) {
+          lastEmit = len;
+          break;
+        }
+        i = end;
+        lastEmit = i;
+      } else {
+        if (end === -1) break;
+        i = end;
       }
-      i = end + 3;
-      lastEmit = i;
       continue;
     }
     const gt = findTagEnd(s, lt);
     if (gt === -1) { i = lt + 1; continue; }
-    let p = lt + 1;
-    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    const p = lt + 1;
     let endName = p;
     while (endName < gt) {
       const c = low.charCodeAt(endName);
@@ -477,20 +491,16 @@ export function stripTemplateKeepingScripts(html, { stripComments = false } = {}
         const tLt = s.indexOf('<', search);
         if (tLt === -1) { search = len; break; }
         if (s.charCodeAt(tLt + 1) === 33 && s.startsWith('<!--', tLt)) {
-          const end = s.indexOf('-->', tLt + 4);
+          const end = findHtmlCommentEnd(tLt);
           if (end === -1) { search = len; break; }
-          search = end + 3;
+          search = end;
           continue;
         }
         const tGt = findTagEnd(s, tLt);
         if (tGt === -1) { search = tLt + 1; continue; }
         let tp = tLt + 1;
-        while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
         const isClose = tp < tGt && low.charCodeAt(tp) === 47;
-        if (isClose) {
-          tp++;
-          while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
-        }
+        if (isClose) tp++;
         let tEnd = tp;
         while (tEnd < tGt) {
           const c = low.charCodeAt(tEnd);

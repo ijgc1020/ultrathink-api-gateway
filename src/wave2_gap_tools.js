@@ -134,14 +134,24 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
   let hasUnquotedLf = false;
   if (text.includes('\n')) {
     let inQ = false;
+    let atFieldStart = true;
     for (let k = 0; k < text.length; k++) {
       const c = text.charCodeAt(k);
-      if (c === 34) {
-        if (inQ && k + 1 < text.length && text.charCodeAt(k + 1) === 34) { k++; continue; }
-        inQ = !inQ;
-      } else if (c === 10 && !inQ) {
+      if (inQ) {
+        if (c === 34) {
+          if (k + 1 < text.length && text.charCodeAt(k + 1) === 34) { k++; continue; }
+          inQ = false;
+        }
+      } else if (c === 34 && atFieldStart) {
+        inQ = true;
+        atFieldStart = false;
+      } else if (c === 10) {
         hasUnquotedLf = true;
         break;
+      } else if (c === 44 || c === 13) {
+        atFieldStart = true;
+      } else {
+        atFieldStart = false;
       }
     }
   }

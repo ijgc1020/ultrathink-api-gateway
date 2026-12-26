@@ -505,6 +505,24 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
     const expectedLen = txType === 0x01 ? 11 : txType === 0x02 ? 12 : 13;
     if (items.length !== expectedLen) return { ok: false, reason: 'invalid_transaction_rlp' };
     if (rlpCanonicalUint(items[0]) !== wantChain) return { ok: false, reason: 'invalid_transaction_chain_id' };
+    const nonce = rlpCanonicalUint(items[1]);
+    if (nonce === null) return { ok: false, reason: 'invalid_transaction_rlp' };
+    if (txType === 0x01) {
+      const gasPrice = rlpCanonicalUint(items[2]);
+      const gasLimit = rlpCanonicalUint(items[3]);
+      const val = rlpCanonicalUint(items[5]);
+      if (gasPrice === null || gasPrice === 0n || gasLimit === null || gasLimit < 21_000n || val === null || !Array.isArray(items[7])) {
+        return { ok: false, reason: 'invalid_transaction_gas_or_fee' };
+      }
+    } else {
+      const maxPrio = rlpCanonicalUint(items[2]);
+      const maxFee = rlpCanonicalUint(items[3]);
+      const gasLimit = rlpCanonicalUint(items[4]);
+      const val = rlpCanonicalUint(items[6]);
+      if (maxPrio === null || maxFee === null || maxFee === 0n || maxFee < maxPrio || gasLimit === null || gasLimit < 21_000n || val === null || !Array.isArray(items[8])) {
+        return { ok: false, reason: 'invalid_transaction_gas_or_fee' };
+      }
+    }
     const toIdx = txType === 0x01 ? 4 : 5;
     const dataIdx = txType === 0x01 ? 6 : 7;
     const yp = rlpCanonicalUint(items[expectedLen - 3]);
@@ -523,6 +541,12 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
     }
     const items = decoded.val;
     if (rlpCanonicalUint(items[0]) !== wantChain) return { ok: false, reason: 'invalid_transaction_chain_id' };
+    const maxPrio = rlpCanonicalUint(items[1]);
+    const maxFee = rlpCanonicalUint(items[2]);
+    const gasLimit = rlpCanonicalUint(items[3]);
+    if (maxPrio === null || maxFee === null || maxFee === 0n || maxFee < maxPrio || gasLimit === null || gasLimit < 21_000n) {
+      return { ok: false, reason: 'invalid_transaction_gas_or_fee' };
+    }
     const calls = items[4];
     if (!Array.isArray(calls) || !calls.length || calls.length > 16) return { ok: false, reason: 'invalid_transaction_target' };
     const sigNode = items[items.length - 1];
@@ -565,6 +589,13 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
     const v = rlpCanonicalUint(items[6]);
     if (v === null || v < 35n || ((v - 35n) >> 1n) !== wantChain) {
       return { ok: false, reason: 'invalid_transaction_chain_id' };
+    }
+    const nonce = rlpCanonicalUint(items[0]);
+    const gasPrice = rlpCanonicalUint(items[1]);
+    const gasLimit = rlpCanonicalUint(items[2]);
+    const val = rlpCanonicalUint(items[4]);
+    if (nonce === null || gasPrice === null || gasPrice === 0n || gasLimit === null || gasLimit < 21_000n || val === null) {
+      return { ok: false, reason: 'invalid_transaction_gas_or_fee' };
     }
     const r = rlpCanonicalUint(items[7]);
     const s = rlpCanonicalUint(items[8]);
@@ -926,6 +957,16 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   };
 }
 
+async function burnRejectedChallenge(env, keys, reason) {
+  for (const k of keys) recordLocalReplay(k);
+  if (typeof env?.MPP_REPLAY_KV?.put === 'function') {
+    const meta = JSON.stringify({ rejected: String(reason || 'rejected').slice(0, 64), at: new Date().toISOString() });
+    await Promise.allSettled(
+      keys.map((k) => Promise.resolve().then(() => env.MPP_REPLAY_KV.put(k, meta, { expirationTtl: MPP_REPLAY_TTL_SEC }))),
+    );
+  }
+}
+
 /**
  * Settles a pre-verified MPP Tempo Credential AFTER the decision engine has produced a complete result.
  * - `transaction` (pull): broadcasts via `eth_sendRawTransactionSync` (fallback `eth_sendRawTransaction` + poll)
@@ -934,6 +975,7 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
 export async function settleMppCredential(verified, env, fetchImpl = fetch) {
   const { challenge, payload, currency, recipient, amount, realm, rpcUrl, preVerifiedPush } = verified;
   const idKey = `mpp:id:${challenge.id}`;
+  const burnKeys = verified.expectedTxHash ? [idKey, `mpp:tx:${verified.expectedTxHash}`] : [idKey];
 
   try {
     if (payload.type === 'hash' && preVerifiedPush) {
@@ -966,7 +1008,7 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
       const sendRes = await tempoRpc(rpcUrl, 'eth_sendRawTransaction', [payload.signature], fetchImpl);
       if (!sendRes.ok || typeof sendRes.result !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(sendRes.result)) {
         const isClientErr = isDefinitiveClientRpcError(sendRes.rpcError);
-        if (isClientErr) recordLocalReplay(idKey); // Burn challenge ID on definitive client error to prevent spam
+        if (isClientErr) await burnRejectedChallenge(env, burnKeys, sendRes.error || 'broadcast_failed');
         return { ok: false, status: isClientErr ? 402 : 502, reason: sendRes.error || 'broadcast_failed' };
       }
       txHash = sendRes.result;
@@ -985,7 +1027,7 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
       if (!receipt) return { ok: false, status: 502, reason: 'settlement_confirmation_timeout', txHash };
     } else {
       const isClientErr = isDefinitiveClientRpcError(syncRes.rpcError);
-      if (isClientErr) recordLocalReplay(idKey); // Burn challenge ID on definitive client error to prevent spam
+      if (isClientErr) await burnRejectedChallenge(env, burnKeys, syncRes.error || 'broadcast_failed');
       return { ok: false, status: isClientErr ? 402 : 502, reason: syncRes.error || 'broadcast_failed' };
     }
 
@@ -999,7 +1041,7 @@ export async function settleMppCredential(verified, env, fetchImpl = fetch) {
       expectedTxHash: verified.expectedTxHash || null,
     });
     if (!check.ok) {
-      recordLocalReplay(idKey);
+      await burnRejectedChallenge(env, burnKeys, check.reason);
       return { ok: false, status: 402, reason: check.reason, txHash };
     }
 

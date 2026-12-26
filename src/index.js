@@ -25,7 +25,7 @@ import { buildOpenApiJson, ensureOpenApi, knownQueryName, OPENAPI_PATHS } from '
 import { buildFaqJsonLdObj, buildLlmsFullTxt, buildSitemapXml, ensurePseoCatalog, INDEXNOW_KEY, PSEO_PAGES, PSEO_ROUTES } from './pseo_catalog.js';
 import { calculateImportDuty, convertAndRepairEudrInput, generateBfsgStatement } from './reddit_gap_tools.js';
 import { renderMcpDirectoryHtml } from './directory.js';
-import { cachedBadgeStatic, cachedDynamic, cachedOgStatic, cachedStatic, getFaviconSvg, renderPage } from './ssr_kit.js';
+import { cachedBadgeStatic, cachedDynamic, cachedOgStatic, cachedStatic, cachedStaticHydrated, getFaviconSvg, renderPage } from './ssr_kit.js';
 import { renderLlmsTxt, renderStudioHtml } from './studio_html.js';
 import { ensureGapTools, GAP_TOOL_PATHS, GAP_TOOLS, renderGapToolPage } from './tool_catalog.js';
 import { ensureUiBundle, fillTpl, getUiBundle } from './ui_bundle.js';
@@ -57,6 +57,9 @@ const STUDIO_MAP = new Map([
   ['/fr', { lang: 'fr', tab: 1 }], ['/es', { lang: 'es', tab: 1 }],
   ...PSEO_ROUTES.map(([slug, lang, tab]) => [slug, { lang, tab }]),
 ]);
+async function ensureStudioAssets(assets) {
+  await Promise.all([ensurePseoCatalog(assets), ensureGapTools(assets), ensureUiBundle(assets)]);
+}
 async function ensureUiAssets(assets) {
   await Promise.all([ensurePseoCatalog(assets), ensureGapTools(assets), ensureLegalPages(assets), ensureActors(assets), ensureUiBundle(assets)]);
 }
@@ -109,7 +112,7 @@ const MCP_TOOL_HANDLERS = new Map([
   ['sec_form4_cash_buys', readFilings],
   ['biotech_phase3_catalysts', (a) => engineBiotech(a)],
   ['taiwan_monthly_revenue', (a) => engineTaiwanRevenue(a)],
-  ['tariff_hts_lookup', (a, opts) => engineTariffLookup(a, opts.tariffs, opts.assets)],
+  ['tariff_hts_lookup', (a, opts) => engineTariffLookup(a, opts.tariffs, opts.assets, opts.ctx)],
   ['eu_ted_tenders', (a) => engineEuTedTenders(a)],
   ['eu_latam_kyb_registry', registryRows],
   ['france_bodacc_events', (a) => engineFranceBodacc(a)],
@@ -121,7 +124,7 @@ const MCP_TOOL_HANDLERS = new Map([
   ['validate_einvoice_xml', async (a) => [validateEinvoiceXml(a.xml || '')]],
   ['repair_eudr_geojson', async (a) => [convertAndRepairEudrInput(a.input || a.geojson || a)]],
   ['generate_bfsg_statement', async (a) => [await generateBfsgStatement(a, renderOwnHomepage)]],
-  ['calculate_import_duty', (a, opts) => dutyRows(a, opts.tariffs, opts.assets)],
+  ['calculate_import_duty', (a, opts) => dutyRows(a, opts.tariffs, opts.assets, opts.ctx)],
   ['generate_woocommerce_ucp_pack', async (a) => [buildWooCommerceUcpBundle({ storeUrl: a.url, storeName: a.name, platform: a.platform === 'manual' ? 'woocommerce' : a.platform })]],
   ['generate_eu_gpsr_safety_block', async (a) => [buildEuGpsrBlock(a)]],
   ['sanitize_shopify_hts_csv', async (a) => [auditAndSanitizeShopifyHtsCsv(a.csv || '')]],
@@ -201,23 +204,27 @@ const dutyFields = new Map([
   ['hts','hts'],['keyword','keyword'],['q','keyword'],['origin','origin'],['dest','dest'],
   ['qty','qty'],['value_usd','valueUsd'],['freight_usd','freightUsd'],['base_rate_pct','baseRatePct'],
 ]);
+const dutyValidFields = new Set(dutyFields.values());
 
 // Resolve every selector exactly once before any lookup. Silently losing origin
 // or a supplied rate can turn a different calculation into a plausible answer.
-async function dutyRows(input,tariffs,assets) {
-  const args = readSelectors(input,'calculate_import_duty',dutyFields);
+async function dutyRows(input, tariffs, assets, ctx = null) {
+  const args = readSelectors(input, 'calculate_import_duty', dutyFields);
   if (args.hts && args.keyword) throw Object.assign(new Error('Choose only one tariff code or search keyword.'),{statusCode:400});
-  return [await calculateImportDuty(args,tariffs,assets)];
+  return [await calculateImportDuty(args, tariffs, assets, ctx)];
 }
 
 const registryFields = new Map([
   ['q','query'],['query','query'],['country','country'],['limit','limit'],
   ['vat_country','vatCountry'],['vatCountry','vatCountry'],['vat_number','vatNumber'],['vatNumber','vatNumber'],['vat','vatNumber'],
 ]);
+const registryValidFields = new Set(registryFields.values());
 function readSelectors(input,tool,names) {
   const rest = input instanceof URLSearchParams;
   const args = Object.create(null);
-  const fields = getMcpMeta().inputProps[tool];
+  const fields = names === dutyFields ? dutyValidFields
+    : names === registryFields ? registryValidFields
+    : getMcpMeta().inputProps[tool];
   for (const [key,value] of rest ? input : Object.entries(input)) {
     if (rest && /^(utm_|fbclid$)/i.test(key)) continue;
     const name = rest || names === registryFields ? names.get(key) : key;
@@ -261,7 +268,7 @@ const GET_API_MAP = new Map([
   ['/v1/sec-form4-buys', (sp, opts) => ['sec-edgar-insider-clusters', readFilings(sp, opts)]],
   ['/v1/biotech-catalysts', (sp) => ['biotech-fda-catalyst-radar', engineBiotech({ condition: sp.get('condition') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/taiwan-monthly-revenue', (sp) => ['taiwan-semiconductor-monthly-revenue', engineTaiwanRevenue({ symbols: parseCsv(sp.get('symbols'), ''), industry: sp.get('industry') || '', minYoyPct: parseOptionalNumber(sp.get('min_yoy_pct')), limit: clampInt(sp.get('limit'), 25, 1, 100) })]],
-  ['/v1/tariff-hts-lookup', (sp, opts) => ['us-uk-hts-tariff-duty-api', engineTariffLookup({ keyword: sp.get('keyword') ?? sp.get('q') ?? 'laptop', country: sp.get('country') ?? 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) }, opts.tariffs, opts.assets)]],
+  ['/v1/tariff-hts-lookup', (sp, opts) => ['us-uk-hts-tariff-duty-api', engineTariffLookup({ keyword: sp.get('keyword') ?? sp.get('q') ?? 'laptop', country: sp.get('country') ?? 'US', limit: clampInt(sp.get('limit'), 15, 1, 50) }, opts.tariffs, opts.assets, opts.ctx)]],
   ['/v1/eu-ted-tenders', (sp) => ['eu-ted-procurement-tenders', engineEuTedTenders({ countries: parseCsv(sp.get('countries') || sp.get('country'), ''), keyword: sp.get('keyword') || sp.get('q') || '', daysBack: clampInt(sp.get('days'), 14, 1, 90), limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
   ['/v1/eu-kyb-registry', sp => ['eu-latam-kyb-company-registry',registryRows(sp)]],
   ['/v1/france-bodacc-events', (sp) => ['france-bodacc-insolvency-events', engineFranceBodacc({ query: sp.get('q') || '', family: sp.get('family') || '', department: sp.get('department') || '', limit: clampInt(sp.get('limit'), 15, 1, 50) })]],
@@ -274,7 +281,7 @@ const GET_API_MAP = new Map([
   ['/v1/ucp-leaderboard', (_,opts) => ['google-ucp-2026-global-benchmark', Promise.resolve([opts.benchmark])]],
   ['/v1/ucp-compare', (sp, opts) => ['google-ucp-head-to-head-compare', compareSites(sp, opts)]],
   ['/v1/bfsg-statement', (sp) => ['eu-bfsg-eaa-statement-generator', generateBfsgStatement({ url: sp.get('url') || 'https://eurocompliancestudio.com', company: sp.get('company') || 'Your Company GmbH', email: sp.get('email') || 'accessibility@example.com', lang: sp.get('lang') || 'de' }, renderOwnHomepage).then((r) => [r])]],
-  ['/v1/import-duty-calc', (sp, opts) => ['us-uk-hts-import-duty-calculator', dutyRows(sp,opts.tariffs,opts.assets)]],
+  ['/v1/import-duty-calc', (sp, opts) => ['us-uk-hts-import-duty-calculator', dutyRows(sp, opts.tariffs, opts.assets, opts.ctx)]],
   ['/v1/woo-ucp-pack', sp=>['woocommerce-google-ucp-pack',wooBundle(sp)]],
   ['/v1/ai-attribution-kit', (sp) => ['ai-shopping-crawler-attribution-kit', Promise.resolve([buildAiAttributionKit(sp.get('domain') || 'yourstore.com')])]],
 ]);
@@ -1172,9 +1179,6 @@ export default {
         ) {
           await ensureUiAssets(env?.ASSETS);
         }
-        if (path === '/v1/import-duty-calc' || path === '/v1/eu-kyb-registry') {
-          await ensureMcpMeta(env?.ASSETS);
-        }
         if (path === '/v1/ucp-leaderboard') {
           if (!isPrivate) await refreshBenchmark(ctx, Date.now(), env?.ASSETS);
           else await ensureUcpBenchmark(env?.ASSETS);
@@ -1277,71 +1281,68 @@ export default {
       );
 
       if (isWebRoot) {
-        await ensureUiAssets(env?.ASSETS);
-        if (rootFmt === 'md' || wantMd) return cachedStatic(request, `home-md:${origin}`, () => renderPageMarkdown('/', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `home:${origin}`, () => renderStudioHtml('en', origin, 1, '/'), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => ensureStudioAssets(env?.ASSETS);
+        if (rootFmt === 'md' || wantMd) return await cachedStaticHydrated(request, `home-md:${origin}`, hydrate, () => renderPageMarkdown('/', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `home:${origin}`, hydrate, () => renderStudioHtml('en', origin, 1, '/'), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/' && url.hostname.startsWith('api.') && url.searchParams.get('format') !== 'json' && (
         url.searchParams.get('format') === 'html' || (/text\/html/i.test(request.headers.get('accept') || '') && rootFmt === 'html')
       )) {
-        await ensureUiBundle(env?.ASSETS);
-        return cachedStatic(request, `api-home-html:${url.origin}`, () => renderApiOriginHtml(url.origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return await cachedStaticHydrated(request, `api-home-html:${url.origin}`, () => ensureUiBundle(env?.ASSETS), () => renderApiOriginHtml(url.origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/') return cachedStatic(request, `health-root:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { vary: 'Accept', link: linkHdr });
       if (path === '/health') return cachedStatic(request, `health:${origin}`, () => renderHealth(origin), 'application/json', 'public, max-age=60, stale-while-revalidate=300', { link: linkHdr });
       if (path === '/openapi.json') {
-        await ensureOpenApi(env?.ASSETS);
-        return cachedStatic(request, `oa:${origin}`, () => buildOpenApiJson(origin), 'application/json', CC_HTML);
+        return await cachedStaticHydrated(request, `oa:${origin}`, () => ensureOpenApi(env?.ASSETS), () => buildOpenApiJson(origin), 'application/json', CC_HTML, {}, ctx);
       }
       if (path === '/ucp-leaderboard') {
         if (wantMd) return cachedStatic(request, `lb-md:${snapshot}:${origin}`, () => renderPageMarkdown('/ucp-leaderboard', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        await ensureUiBundle(env?.ASSETS);
-        return cachedStatic(request, `lb:${snapshot}:${origin}`, () => renderUcpLeaderboardHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        return await cachedStaticHydrated(request, `lb:${snapshot}:${origin}`, () => ensureUiBundle(env?.ASSETS), () => renderUcpLeaderboardHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (GAP_TOOL_PATHS.has(path)) {
-        await ensureUiAssets(env?.ASSETS);
-        if (wantMd) return cachedStatic(request, `gap-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `gap:${origin}:${path}`, () => renderGapToolPage(origin, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => Promise.all([ensureGapTools(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
+        if (wantMd) return await cachedStaticHydrated(request, `gap-md:${origin}:${path}`, () => ensureGapTools(env?.ASSETS), () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `gap:${origin}:${path}`, hydrate, () => renderGapToolPage(origin, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/mcp-tools-directory') {
-        await Promise.all([ensureUiAssets(env?.ASSETS), ensureMcpMeta(env?.ASSETS)]);
-        const mcpPageCfg = PSEO_PAGES['/mcp-tools-directory'];
-        const dirTools = getMcpMeta().directoryTools;
-        if (wantMd) return cachedStatic(request, `mcpdir-md:${origin}`, () => renderPageMarkdown(path, origin, { mcpTools: dirTools }), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `mcpdir:${origin}`, () => renderMcpDirectoryHtml(origin, dirTools, mcpPageCfg, buildFaqJsonLdObj(mcpPageCfg.faqs)), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => Promise.all([ensurePseoCatalog(env?.ASSETS), ensureUiBundle(env?.ASSETS), ensureMcpMeta(env?.ASSETS)]);
+        if (wantMd) {
+          return await cachedStaticHydrated(request, `mcpdir-md:${origin}`, () => Promise.all([ensurePseoCatalog(env?.ASSETS), ensureMcpMeta(env?.ASSETS)]), () => renderPageMarkdown(path, origin, { mcpTools: getMcpMeta().directoryTools }), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        }
+        return await cachedStaticHydrated(request, `mcpdir:${origin}`, hydrate, () => {
+          const mcpPageCfg = PSEO_PAGES['/mcp-tools-directory'];
+          return renderMcpDirectoryHtml(origin, getMcpMeta().directoryTools, mcpPageCfg, buildFaqJsonLdObj(mcpPageCfg.faqs));
+        }, 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       const studioCfg = STUDIO_MAP.get(path);
       if (studioCfg) {
-        await ensureUiAssets(env?.ASSETS);
-        if (wantMd) return cachedStatic(request, `st-md:${origin}:${path}`, () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `st:${origin}:${path}`, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => ensureStudioAssets(env?.ASSETS);
+        if (wantMd) return await cachedStaticHydrated(request, `st-md:${origin}:${path}`, () => Promise.all([ensurePseoCatalog(env?.ASSETS), ensureUiBundle(env?.ASSETS)]), () => renderPageMarkdown(path, origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `st:${origin}:${path}`, hydrate, () => renderStudioHtml(studioCfg.lang, origin, studioCfg.tab, path), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/integrations') {
-        await Promise.all([ensureIntegrationsPage(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        if (wantMd) return cachedStatic(request, `integrations-md:${origin}`, () => renderPageMarkdown('/integrations', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `integrations:${origin}`, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => Promise.all([ensureIntegrationsPage(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
+        if (wantMd) return await cachedStaticHydrated(request, `integrations-md:${origin}`, () => ensureUiBundle(env?.ASSETS), () => renderPageMarkdown('/integrations', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `integrations:${origin}`, hydrate, () => renderIntegrationsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/privacy') {
-        await Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        if (wantMd) return cachedStatic(request, `priv-md:${origin}`, () => renderPageMarkdown('/privacy', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `priv:${origin}`, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
+        if (wantMd) return await cachedStaticHydrated(request, `priv-md:${origin}`, () => ensureUiBundle(env?.ASSETS), () => renderPageMarkdown('/privacy', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `priv:${origin}`, hydrate, () => renderPrivacyHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/terms') {
-        await Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        if (wantMd) return cachedStatic(request, `term-md:${origin}`, () => renderPageMarkdown('/terms', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr });
-        return cachedStatic(request, `term:${origin}`, () => renderTermsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr });
+        const hydrate = () => Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
+        if (wantMd) return await cachedStaticHydrated(request, `term-md:${origin}`, () => ensureUiBundle(env?.ASSETS), () => renderPageMarkdown('/terms', origin), 'text/markdown', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
+        return await cachedStaticHydrated(request, `term:${origin}`, hydrate, () => renderTermsHtml(origin), 'text/html', CC_HTML, { vary: 'Accept', link: linkHdr }, ctx);
       }
       if (path === '/contact') {
-        await Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        return cachedStatic(request, `contact:${origin}`, () => renderContactHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
+        return await cachedStaticHydrated(request, `contact:${origin}`, () => Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]), () => renderContactHtml(origin), 'text/html', CC_HTML, { link: linkHdr }, ctx);
       }
       if (path === '/impressum') {
-        await Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        return cachedStatic(request, `impressum:${origin}`, () => renderImpressumHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
+        return await cachedStaticHydrated(request, `impressum:${origin}`, () => Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]), () => renderImpressumHtml(origin), 'text/html', CC_HTML, { link: linkHdr }, ctx);
       }
       if (path === '/accessibility') {
-        await Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]);
-        return cachedStatic(request, `a11y:${origin}`, () => renderAccessibilityHtml(origin), 'text/html', CC_HTML, { link: linkHdr });
+        return await cachedStaticHydrated(request, `a11y:${origin}`, () => Promise.all([ensureLegalPages(env?.ASSETS), ensureUiBundle(env?.ASSETS)]), () => renderAccessibilityHtml(origin), 'text/html', CC_HTML, { link: linkHdr }, ctx);
       }
       if (path === '/barrierefreiheit') return new Response(null, { status: 301, headers: { ...SEC_HEADERS, location: '/accessibility', 'cache-control': 'public, max-age=86400' } });
       if (path === '/pricing') return new Response(null, { status: 301, headers: { ...SEC_HEADERS, location: '/#access', 'cache-control': 'public, max-age=86400' } });
@@ -1458,14 +1459,16 @@ export default {
         const domB = pair ? pair[1] : (url.searchParams.get('b') || 'amazon.com');
         const isPrivate = !requestOptions(request,env,ctx).anonymous ||
           !publicCoordinates('/v1/ucp-compare',[['a',domA],['b',domB]]);
-        if (!isPrivate) await refreshBenchmark(ctx, Date.now(), env?.ASSETS);
-        else await ensureUcpBenchmark(env?.ASSETS);
-        if (!wantMd) await ensureUiBundle(env?.ASSETS);
-        const cacheKey = isPrivate ? '' : `${origin}/audit-v2/__ssr_compare?a=${encodeURIComponent(domA)}&b=${encodeURIComponent(domB)}&s=${encodeURIComponent(slug)}&fmt=${wantMd ? 'md' : 'html'}`;
+        const keyA = normalizePublicDomain(domA) || domA.trim().toLowerCase();
+        const keyB = normalizePublicDomain(domB) || domB.trim().toLowerCase();
+        const cacheKey = isPrivate ? '' : `${origin}/audit-v2/__ssr_compare?a=${encodeURIComponent(keyA)}&b=${encodeURIComponent(keyB)}&s=${encodeURIComponent(slug)}&fmt=${wantMd ? 'md' : 'html'}`;
         return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
           const cmp = await compareTwoDomainsUcp(domA, domB, { signal: AbortSignal.timeout(7000) });
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
+          if (!wantMd) await ensureUiBundle(env?.ASSETS);
           if (cmp.partial) {
+            if (!isPrivate) await refreshBenchmark(ctx, Date.now(), env?.ASSETS);
+            else await ensureUcpBenchmark(env?.ASSETS);
             const snap = buildSnapshotComparison(normalizePublicDomain(domA), normalizePublicDomain(domB));
             if (snap) {
               const snapHeaders = { 'cache-control': 'public, max-age=60', vary: 'Accept', link: linkHdr };

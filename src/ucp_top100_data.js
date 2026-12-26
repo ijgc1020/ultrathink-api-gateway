@@ -92,8 +92,13 @@ export function checkBenchmark(snapshot, now = Date.now()) {
     else if (k === 'avg_score') requireValid(Number.isFinite(meta[k]) && Math.abs(meta[k] - sum / complete.length) <= 0.05000001);
     else requireValid(meta[k] === v);
   }
-  checked.sort((a, b) => Number(a.partial) - Number(b.partial) || b.score - a.score || b.has_ucp - a.has_ucp ||
-    b.has_llms_txt - a.has_llms_txt || a.brand.toLowerCase().localeCompare(b.brand.toLowerCase(), 'en'));
+  checked.sort((a, b) => {
+    const cmp = Number(a.partial) - Number(b.partial) || b.score - a.score || b.has_ucp - a.has_ucp || b.has_llms_txt - a.has_llms_txt;
+    if (cmp) return cmp;
+    const ab = a.brand.toLowerCase();
+    const bb = b.brand.toLowerCase();
+    return ab < bb ? -1 : ab > bb ? 1 : 0;
+  });
   return { meta: summary, rows: checked };
 }
 

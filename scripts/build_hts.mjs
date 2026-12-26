@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { archiveURL, newestEdition } from '../src/usitc_release.js';
 
 const dest = new URL('../assets/_internal/hts.json',import.meta.url);
+const shardMetaDest = new URL('../assets/_internal/hts_meta.json',import.meta.url);
+const shardDir = new URL('../assets/_internal/hts_ch/',import.meta.url);
 const metaDest = new URL('../data/hts_meta.json',import.meta.url);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const BROWSER_HEADERS = {
@@ -77,18 +79,28 @@ for (const row of rows) {
 }
 assert.ok(codes.size>28000 && inherited>10000 && Object.keys(chapters).length>=98);
 for (const key of Object.keys(chapters)) chapters[key] = '\n'+chapters[key].join('\n')+'\n';
+const chapterKeys = Object.keys(chapters).sort();
 const data = { ...info, sha256, rowCount:rows.length, codeCount:codes.size, inherited, pool, chapters };
 console.log({records:rows.length, codes:codes.size, inherited});
 const metaBytes = JSON.stringify({ ...info, sha256, rowCount:rows.length, codeCount:codes.size, inherited }, null, 2) + '\n';
+const shardMetaBytes = JSON.stringify({ ...info, sha256, rowCount:rows.length, codeCount:codes.size, inherited, chapters: chapterKeys, pool });
 const bytes = JSON.stringify(data,null,1)+'\n';
 if (mode==='--check') {
   assert.equal(digest(await readFile(dest)),digest(bytes),'Rebuild the reviewed index before release');
   assert.equal(digest(await readFile(metaDest)),digest(metaBytes),'Rebuild hts_meta.json before release');
+  assert.equal(digest(await readFile(shardMetaDest)),digest(shardMetaBytes),'Rebuild assets/_internal/hts_meta.json before release');
+  for (const ch of chapterKeys) {
+    assert.equal(digest(await readFile(new URL(`${ch}.tsv`, shardDir))), digest(chapters[ch]), `Rebuild assets/_internal/hts_ch/${ch}.tsv before release`);
+  }
 } else {
   assert.equal(acceptedHash,sha256,'Check the new revision and digest first');
-  await mkdir(new URL('./', dest), { recursive: true });
+  await mkdir(shardDir, { recursive: true });
   const staging = new URL('./hts.json.tmp',dest);
   await writeFile(staging,bytes,{flag:'wx'});
   await rename(staging,dest);
   await writeFile(metaDest,metaBytes);
+  await writeFile(shardMetaDest,shardMetaBytes);
+  for (const ch of chapterKeys) {
+    await writeFile(new URL(`${ch}.tsv`, shardDir), chapters[ch]);
+  }
 }
