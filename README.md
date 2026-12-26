@@ -1,4 +1,4 @@
-# Ultrathink API Gateway · 4.12.0
+# Ultrathink API Gateway · 4.13.0
 
 [![Checked by What Agents Buy](https://whatagentsbuy.com/badge/api.eurocompliancestudio.com.svg)](https://whatagentsbuy.com/s/api.eurocompliancestudio.com?utm_source=badge) [![npm version](https://img.shields.io/npm/v/ultrathink-decision-desk.svg)](https://www.npmjs.com/package/ultrathink-decision-desk) [![Glama MCP server](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk/badges/score.svg)](https://glama.ai/mcp/servers/ijgc1020/ultrathink-decision-desk) [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ijgc1020-ultrathink-api-gateway-bbe0a5d1) [![Add to Cursor](https://img.shields.io/badge/Add_to-Cursor-111827?logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=ultrathink-desk&config=eyJ1cmwiOiJodHRwczovL2FwaS5ldXJvY29tcGxpYW5jZXN0dWRpby5jb20vbWNwL2Rlc2sifQ%3D%3D) [![Add to VS Code](https://img.shields.io/badge/Add_to-VS_Code-007ACC?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=ultrathink-desk&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fapi.eurocompliancestudio.com%2Fmcp%2Fdesk%22%7D) [![Add to Claude](https://img.shields.io/badge/Add_to-Claude-D97757?logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ultrathink%20Decision%20Desk&connectorUrl=https%3A%2F%2Fapi.eurocompliancestudio.com%2Fmcp)
 
@@ -135,7 +135,7 @@ On MCP `tools/call`, check HTTP status, JSON-RPC `error` and `result.isError`. O
 - **Recent Market-Wide SEC Form 4 Cash Buys:** [Scan 5 filings](https://api.eurocompliancestudio.com/v1/sec-form4-buys?filings=5&min_usd=0) or call `sec_form4_cash_buys` (`limit` 1–40, default 20 filings and `$10,000`). Check `scan.filings_checked`, `scan.with_purchases`, `scan.below_threshold` and `filing_url`.
 - **29 Apify Actors:** [Browse directory](https://eurocompliancestudio.com/actors) or read [JSON catalog](https://api.eurocompliancestudio.com/actors.json) (also exposed via MCP `resources/list` and `resources/read` with URI `https://api.eurocompliancestudio.com/actors.json`). Reading the catalog starts no Actor runs.
 
-## Review Invoices with 4.12.0
+## Review Invoices with 4.13.0
 
 Run the [local round trip](examples/invoice-review.mjs) from the repository root. It generates one fictional draft, sends the XML to the local review handler and checks the gross amount in process.
 

@@ -7,14 +7,14 @@ import { ownershipFiling, units, dollars } from './sec_transactions.js';
  */
 
 import { auditEuSiteCompliance, createSharedSiteProbes } from './engines_compliance.js';
-import { runEdgeCached } from './edge_cache.js';
+import { deleteL1EdgeKey, runEdgeCached } from './edge_cache.js';
 import { completeJson, completeRecord, engineEuLatamKyb, engineFranceBodacc, KybInvalidInput, KybSourceUnavailable, normalizeVat, registryTarget } from './engines_global.js';
 import { auditUcpAndAgenticCommerce } from './engines_ucp.js';
 import { assertSafePublicHttpUrl, clampInt, createConcurrencyGate, extractEmailsSafe, fetchJson, fetchText, findTagEnd, foldAsciiLower, isTagBoundaryChar, mapConcurrent, round, safeFetchText } from './utils.js';
 
 const SEC_UA = `UltrathinkLabs/${release.version} (contact@eurocompliancestudio.com)`;
 const TICKER_CACHE_TTL_MS = 3_600_000;
-const KALSHI_CACHE_TTL_MS = 12_000;
+const KALSHI_CACHE_TTL_MS = 45_000;
 const MAX_FORM4_FILINGS = 10;
 const ORDER_SIZES_USD = [100, 500, 1000, 5000, 10000];
 const VALID_FORM_TYPES = new Set(['4', '4/A', '5', '5/A']);
@@ -1240,14 +1240,23 @@ function compareVenues(book, noBook, kalshi, baseFeeBps, outcomes) {
 }
 
 
+const PURE_PRINTABLE_ASCII_RE = /^[\x20-\x7e]*$/;
 function normalizedTitle(s) {
   // Keep all numbers, operators, negations, and date punctuation. A fuzzy title is not a comparable market.
-  if (typeof s !== 'string') return '';
-  return s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ').replace(/\?$/, '');
+  if (typeof s !== 'string' || !s) return '';
+  let out;
+  if (PURE_PRINTABLE_ASCII_RE.test(s)) {
+    out = s.toLowerCase().trim();
+    if (out.includes('  ')) out = out.replace(/ {2,}/g, ' ');
+  } else {
+    out = s.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  }
+  return out.endsWith('?') ? out.slice(0, -1) : out;
 }
 
 export function clearKalshiCache() {
   kalshiCache = { expires: 0, count: 0, byTitle: new Map() };
+  deleteL1EdgeKey('kalshi-index-v1');
 }
 
 function parseKalshiPrice(dollars, cents) {
@@ -1257,16 +1266,29 @@ function parseKalshiPrice(dollars, cents) {
   return price > 0 && price < 1 ? price : null;
 }
 
+const ISO_EXPIRY_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/;
 function expiryTime(value) {
   // Avoid Date.parse's permissive handling of numbers, local times and calendar rollover.
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
-  const day = value.slice(0, 10);
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(day).toISOString().startsWith(day) ? time : NaN;
+  if (typeof value !== 'string') return NaN;
+  const m = ISO_EXPIRY_RE.exec(value);
+  if (!m) return NaN;
+  const yr = +m[1], mo = +m[2], dy = +m[3], hr = +m[4], mi = +m[5], sc = +m[6];
+  if (yr < 1970 || mo < 1 || mo > 12 || hr > 23 || mi > 59 || sc > 59) return NaN;
+  const maxDay = mo === 2 && ((yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0) ? 29 : DAYS_IN_MONTH[mo];
+  if (dy < 1 || dy > maxDay) return NaN;
+  const ms = m[7] ? +m[7].slice(0, 3).padEnd(3, '0') : 0;
+  let utc = Date.UTC(yr, mo - 1, dy, hr, mi, sc, ms);
+  if (m[8] !== 'Z') {
+    const tzH = +m[10], tzM = +m[11];
+    if (tzH > 23 || tzM > 59) return NaN;
+    const offMs = (tzH * 60 + tzM) * 60_000;
+    utc += m[9] === '+' ? -offMs : offMs;
+  }
+  return Number.isFinite(utc) ? utc : NaN;
 }
 
-async function fetchKalshiMarkets() {
-  const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 12 });
+async function fetchKalshiCompactIndex() {
+  const r = await fetchJson('https://api.elections.kalshi.com/trade-api/v2/events?limit=50&status=open&with_nested_markets=true', { requireFull200: true, timeoutMs: 6500, maxBytes: 3_500_000, retries: 0, cfCacheTtl: 45 });
   if (!completeJson(r) || !Array.isArray(r.data?.events)) return null;
   let count = 0;
   const byTitle = new Map();
@@ -1289,15 +1311,60 @@ async function fetchKalshiMarkets() {
       if (m.no_sub_title && normalizedTitle(m.no_sub_title) !== 'no') continue;
       let bucket = byTitle.get(mTitle);
       if (!bucket) { bucket = []; byTitle.set(mTitle, bucket); }
-      bucket.push({ m, closeMs });
+      bucket.push({
+        closeMs,
+        t: m.ticker,
+        ti: m.title,
+        a: parseKalshiPrice(m.yes_ask_dollars, m.yes_ask),
+        b: parseKalshiPrice(m.yes_bid_dollars, m.yes_bid),
+        as: quoteNumber(m.yes_ask_size_fp ?? m.yes_ask_size),
+        bs: quoteNumber(m.yes_bid_size_fp ?? m.yes_bid_size),
+      });
     }
+  }
+  return { count, entries: [...byTitle.entries()], byTitle };
+}
+
+function isValidKalshiIndex(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  if (!Number.isInteger(d.count) || d.count < 0 || !Array.isArray(d.entries)) return false;
+  for (let i = 0; i < d.entries.length; i++) {
+    const e = d.entries[i];
+    if (!Array.isArray(e) || e.length !== 2 || typeof e[0] !== 'string' || !Array.isArray(e[1])) return false;
+    for (let j = 0; j < e[1].length; j++) {
+      const item = e[1][j];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+      if (!Number.isFinite(item.closeMs) || typeof item.t !== 'string' || !item.t.trim() || typeof item.ti !== 'string') return false;
+      if ((item.a !== null && typeof item.a !== 'number') || (item.b !== null && typeof item.b !== 'number')) return false;
+      if ((item.as !== null && typeof item.as !== 'number') || (item.bs !== null && typeof item.bs !== 'number')) return false;
+    }
+  }
+  return true;
+}
+
+async function fetchKalshiMarkets(shared = false, ctx = null) {
+  let count = 0;
+  let byTitle = null;
+  if (shared) {
+    const cached = await runEdgeCached('kalshi-index-v1', 45, async () => {
+      const idx = await fetchKalshiCompactIndex();
+      return idx ? { count: idx.count, entries: idx.entries } : { partial: true };
+    }, ctx, isValidKalshiIndex, { clone: false });
+    if (!isValidKalshiIndex(cached?.data)) return null;
+    count = cached.data.count;
+    byTitle = new Map(cached.data.entries);
+  } else {
+    const idx = await fetchKalshiCompactIndex();
+    if (!idx) return null;
+    count = idx.count;
+    byTitle = idx.byTitle;
   }
   const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, count, byTitle };
   kalshiCache = entry;
   return entry;
 }
 
-async function matchKalshiMarket(question, polyYesMid, endMs) {
+async function matchKalshiMarket(question, polyYesMid, endMs, shared = false, ctx = null) {
   const empty = {
     status: 'ok', matched: false, ticker: null, title: null, yes_ask: null, yes_bid: null,
     yes_ask_size: null, yes_bid_size: null, prob_diff_bps: null, spread_vs_polymarket_bps: null, similarity_score: 0,
@@ -1306,7 +1373,7 @@ async function matchKalshiMarket(question, polyYesMid, endMs) {
   let cache = kalshiCache;
   if (now >= cache.expires || !cache.count) {
     // IoContext-safe: each request owns its own fetch I/O context.
-    cache = await fetchKalshiMarkets();
+    cache = await fetchKalshiMarkets(shared, ctx);
     if (!cache) return { ...empty, status: 'unavailable' };
   }
   const title = normalizedTitle(question);
@@ -1317,20 +1384,20 @@ async function matchKalshiMarket(question, polyYesMid, endMs) {
   let count = 0;
   for (let i = 0; i < bucket.length; i++) {
     if (bucket[i].closeMs === endMs) {
-      best = bucket[i].m;
+      best = bucket[i];
       if (++count > 1) return empty;
     }
   }
   if (count !== 1) return empty;
-  const ask = parseKalshiPrice(best.yes_ask_dollars, best.yes_ask);
-  const bid = parseKalshiPrice(best.yes_bid_dollars, best.yes_bid);
+  const ask = best.a;
+  const bid = best.b;
   const diff = ask && bid && ask > bid && polyYesMid > 0 && polyYesMid < 1
     ? Math.round(((ask + bid) / 2 - polyYesMid) * 10_000) : null;
   return {
-    status: 'ok', matched: true, ticker: String(best.ticker), title: best.title,
+    status: 'ok', matched: true, ticker: String(best.t), title: best.ti,
     yes_ask: ask, yes_bid: bid, prob_diff_bps: diff, spread_vs_polymarket_bps: diff,
-    yes_ask_size: quoteNumber(best.yes_ask_size_fp ?? best.yes_ask_size),
-    yes_bid_size: quoteNumber(best.yes_bid_size_fp ?? best.yes_bid_size),
+    yes_ask_size: best.as,
+    yes_bid_size: best.bs,
     similarity_score: 1,
   };
 }
@@ -1392,23 +1459,35 @@ function outcomeMetadata(market) {
 }
 
 // Broad searches can skip unsuitable listings. Exact ID and slug requests never substitute a different market.
-function preferredListings(rows) {
-  const dated = [];
-  const undated = [];
+function isBasicEligibleListing(market) {
+  return completeRecord(market) && market.active !== false && !market.closed
+    && market.acceptingOrders !== false && market.enableOrderBook !== false
+    && Boolean(normalizedTitle(market.question));
+}
+
+function pickBestAcrossPasses(rows, preds) {
   const now = Date.now();
-  for (const market of rows) {
-    if (!completeRecord(market) || !normalizedTitle(market.question) || market.active === false || market.closed
-      || market.acceptingOrders === false || market.enableOrderBook === false || !outcomeMetadata(market)?.binary) continue;
-    if (expiryTime(market.endDate) > now) dated.push(market);
-    else if (market.endDate == null) undated.push(market);
+  let firstUndated = null;
+  for (let p = 0; p < preds.length; p++) {
+    const pred = preds[p];
+    for (let i = 0; i < rows.length; i++) {
+      const market = rows[i];
+      if (pred && !pred(market)) continue;
+      if (!isBasicEligibleListing(market)) continue;
+      const dated = expiryTime(market.endDate) > now;
+      if (!dated && (market.endDate != null || firstUndated)) continue;
+      if (!outcomeMetadata(market)?.binary) continue;
+      if (dated) return market;
+      firstUndated = market;
+    }
   }
-  return dated.length ? dated : undated;
+  return firstUndated;
 }
 
 /**
  * FLAGSHIP 2: /v1/x402/prediction-edge
  */
-export async function enginePredictionEdge({ query = '', slug = '', marketId = '' }) {
+export async function enginePredictionEdge({ query = '', slug = '', marketId = '', shared = false, ctx = null }) {
   let market = null;
   if (marketId) {
     const r = await fetchJson(`https://gamma-api.polymarket.com/markets/${encodeURIComponent(String(marketId).trim())}`, { requireFull200: true, timeoutMs: 7000, cfCacheTtl: 30 });
@@ -1430,26 +1509,51 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
     if (!completeJson(r) || !Array.isArray(r.data)) marketUnavailable('Polymarket listings unavailable.');
     if (r.data.length) {
       const q = String(query || '').trim().toLowerCase();
-      const listings = preferredListings(r.data);
       if (!q) {
-        market = listings.find((m) => Number(m.liquidity || 0) > 10_000) || listings[0] || r.data[0];
+        const now = Date.now();
+        let datedAny = null, undatedDeep = null, undatedAny = null;
+        for (let i = 0; i < r.data.length; i++) {
+          const m = r.data[i];
+          if (!isBasicEligibleListing(m)) continue;
+          const dated = expiryTime(m.endDate) > now;
+          if (!dated && m.endDate != null) continue;
+          const deep = Number(m.liquidity || 0) > 10_000;
+          if (dated) {
+            if (!deep && datedAny) continue;
+            if (!outcomeMetadata(m)?.binary) continue;
+            if (deep) { market = m; break; }
+            datedAny = m;
+          } else if (!datedAny) {
+            if ((!deep && undatedAny) || (deep && undatedDeep)) continue;
+            if (!outcomeMetadata(m)?.binary) continue;
+            if (deep) undatedDeep = m;
+            else if (!undatedAny) undatedAny = m;
+          }
+        }
+        market = market || datedAny || undatedDeep || undatedAny || r.data[0];
       } else if (TOPIC_QUERY_REGEX[q]) {
         const topicRe = TOPIC_QUERY_REGEX[q];
-        const nonSports = listings.filter((m) => !SPORTS_NOISE_RE.test(`${m.question || ''} ${m.slug || ''}`));
-        market = nonSports.find((m) => topicRe.test(String(m.question || '')))
-          || nonSports.find((m) => topicRe.test(String(m.slug || '')));
+        const nonSports = r.data.filter((m) => m && !SPORTS_NOISE_RE.test(`${m.question || ''} ${m.slug || ''}`));
+        market = pickBestAcrossPasses(nonSports, [
+          (m) => topicRe.test(String(m.question || '')),
+          (m) => topicRe.test(String(m.slug || '')),
+        ]);
       } else {
         const terms = q.slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 12);
-        market = listings.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
-          return terms.every((t) => hasWordBoundaryMatch(hay, t));
-        }) || listings.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`.toLowerCase();
-          return terms.every((t) => hasWordBoundaryMatch(hay, t));
-        }) || listings.find((m) => {
-          const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
-          return terms.every((t) => hay.includes(t));
-        });
+        market = pickBestAcrossPasses(r.data, [
+          (m) => {
+            const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
+            return terms.every((t) => hasWordBoundaryMatch(hay, t));
+          },
+          (m) => {
+            const hay = `${m.question || ''} ${m.slug || ''} ${m.description || ''}`.toLowerCase();
+            return terms.every((t) => hasWordBoundaryMatch(hay, t));
+          },
+          (m) => {
+            const hay = `${m.question || ''} ${m.slug || ''}`.toLowerCase();
+            return terms.every((t) => hay.includes(t));
+          },
+        ]);
       }
       // Fallback: Polymarket Gamma public-search finds active topic markets (e.g. "ai") outside top-150 24h volume
       if (!market && q) {
@@ -1469,7 +1573,7 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
           const topicMatched = TOPIC_QUERY_REGEX[q]
             ? candidates.filter(m => TOPIC_QUERY_REGEX[q].test(`${m.question || ''} ${m.slug || ''}`))
             : candidates.filter(m => q.split(/\s+/).every(w => `${m.question || ''} ${m.slug || ''}`.toLowerCase().includes(w)));
-          market = preferredListings(topicMatched)[0] || null;
+          market = pickBestAcrossPasses(topicMatched, [null]) || null;
         }
       }
     }
@@ -1496,7 +1600,7 @@ export async function enginePredictionEdge({ query = '', slug = '', marketId = '
     fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[0])}`, { requireFull200: true, timeoutMs: 6000, retries: 0 }),
     fetchJson(`https://clob.polymarket.com/book?token_id=${encodeURIComponent(clobTokenIds[1])}`, { requireFull200: true, timeoutMs: 6000, retries: 0 }),
     fetchJson(`https://clob.polymarket.com/fee-rate?token_id=${encodeURIComponent(clobTokenIds[0])}`, { requireFull200: true, timeoutMs: 4000, retries: 0, cfCacheTtl: 120 }),
-    matchKalshiMarket(market.question, gammaPrices[0], endMs),
+    matchKalshiMarket(market.question, gammaPrices[0], endMs, shared, ctx),
   ]);
 
   const validBook = (r, token) => completeJson(r) && Array.isArray(r.data?.asks) && Array.isArray(r.data?.bids)
@@ -1808,7 +1912,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
           goplusBackoffByChain.delete(chainCfg.canonical);
           return { ok: true, status: 200, data: res.data };
         }
-        if (allowProviderStale && (isTransientStatus(res?.status) || gpCode === 4029)) {
+        if (allowProviderStale && (isTransientStatus(res?.status) || gpCode === 4029 || gpCode === 402 || gpCode === 5000)) {
           const err = new Error('GoPlus transient limit');
           err[GP_DEGRADED] = res;
           throw err;

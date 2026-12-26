@@ -1,7 +1,7 @@
 import meta from '../data/hts_meta.json' with { type:'json' };
 import { hasRepeatedJsonKeys } from './site_inputs.js';
 import { archiveURL, newestEdition, newestReststopEdition, releaseListURL } from './usitc_release.js';
-import { decodeUtf8, encodeUtf8, fetchText, foldAsciiLower, hasAsciiControl, sha256Hex } from './utils.js';
+import { completePublicHit, decodeUtf8, encodeUtf8, fetchText, foldAsciiLower, hasAsciiControl, regionalCache, sha256Hex } from './utils.js';
 
 const {edition, published, url, sha256} = meta;
 const EDITION_RE = /^(\d{4}) HTS (?:Revision \d+|Basic Edition)$/;
@@ -16,10 +16,12 @@ const OIDC_REF = 'refs/heads/main';
 const OIDC_WORKFLOW_REF = 'ijgc1020/ultrathink-api-gateway/.github/workflows/upstream-canaries.yml@refs/heads/main';
 const reference = { edition, published, url, sha256, archive:archiveURL, catalog, live:false };
 const HOUR = 3600000;
+const HTS_L2_CACHE_URL = `https://api.eurocompliancestudio.com/__edge_cache/hts-schedule-v1/${encodeURIComponent(edition)}/${published}/${sha256.slice(0, 16)}`;
 let observed;
 let cachedIndex = null;
 let cachedJwks = null;
 let lastJwksRefreshAt = 0;
+let dataGovSkipUntil = 0;
 
 async function readIndexPayload(assets) {
   if (assets && typeof assets.fetch === 'function') {
@@ -73,6 +75,7 @@ export function clearHtsScheduleCache() {
   observed = undefined;
   cachedJwks = null;
   lastJwksRefreshAt = 0;
+  dataGovSkipUntil = 0;
 }
 
 function decodeBase64UrlBytes(b64u) {
@@ -224,26 +227,100 @@ export function catalogStatus(html,now) {
 // catalog disables automatic estimates. When Data.gov harvest lags past 14 days
 // or crosses into a new calendar year before USITC publishes the next year's
 // Basic Edition, fall back to the authoritative USITC reststop API & archive list.
+async function fetchOidcConfirmation(editionYear) {
+  const attRes = await fetchText(ATTESTATION_URL, {
+    maxBytes: 16384, timeoutMs: 2500, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
+  });
+  let doneAt = Date.now();
+  const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
+  if (!attOk) {
+    return { latest: null, doneAt, err: `oidc_att:${attRes.status || 0}:${attRes.error || ''}` };
+  }
+  const fetchFreshJwks = async () => {
+    const jwksRes = await fetchText(GITHUB_JWKS_URL, {
+      maxBytes: 32768, timeoutMs: 2500, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
+    });
+    doneAt = Date.now();
+    if (jwksRes.ok && !jwksRes.capped && jwksRes.status === 200 && !jwksRes.headers?.has('content-range') && jwksRes.headers?.get('cf-mitigated') !== 'challenge') {
+      cachedJwks = { text: jwksRes.text, until: doneAt + HOUR };
+      return jwksRes.text;
+    }
+    return null;
+  };
+  const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > doneAt);
+  let jwksText = jwksFromCache ? cachedJwks.text : await fetchFreshJwks();
+  let vRes = jwksText ? await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt) : { ok: false, reason: 'jwks_unavailable' };
+  // Refresh cached JWKS ONLY on unknown_kid/bad_sig and at most once per 60s (prevents JWKS stampede).
+  if (!vRes.ok && jwksFromCache && (vRes.reason === 'unknown_kid' || vRes.reason === 'bad_sig') && (doneAt - lastJwksRefreshAt >= 60_000)) {
+    lastJwksRefreshAt = doneAt;
+    const refreshed = await fetchFreshJwks();
+    if (refreshed && refreshed !== jwksText) {
+      jwksText = refreshed;
+      vRes = await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt);
+    }
+  }
+  const verified = vRes.ok ? vRes.attestation : null;
+  const attEdMatch = verified && EDITION_RE.exec(verified.edition);
+  if (verified && attEdMatch && Number(attEdMatch[1]) >= editionYear) {
+    if (verified.edition !== edition || (verified.published === published && verified.url === url)) {
+      return {
+        latest: {
+          latest_edition: verified.edition,
+          catalog_updated: verified.checked_at.slice(0, 10),
+          verified_via: 'usitc_oidc_attestation',
+          attestation_expires_at: verified.expires_at,
+        },
+        doneAt,
+        err: null,
+      };
+    }
+    return { latest: null, doneAt, err: 'oidc:metadata_mismatch' };
+  }
+  return { latest: null, doneAt, err: `oidc:${jwksText ? (vRes.reason || 'verify_failed') : 'jwks_unavailable'}` };
+}
+
 async function schedule() {
   const now = Date.now();
   if (observed && now >= observed.at && observed.until > now) return observed.info;
+  const edgeCache = regionalCache();
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(new Request(HTS_L2_CACHE_URL));
+      if (completePublicHit(hit)) {
+        const cached = await hit.json();
+        if (cached && typeof cached.at === 'number' && typeof cached.until === 'number' &&
+            now >= cached.at && cached.until > now &&
+            new Date(now).getUTCFullYear() === new Date(cached.at).getUTCFullYear() &&
+            cached.info?.edition === edition && cached.info?.published === published && cached.info?.url === url &&
+            (cached.info.status === 'confirmed' || cached.info.status === 'superseded')) {
+          observed = { info: cached.info, at: cached.at, until: cached.until };
+          return cached.info;
+        }
+      } else {
+        hit?.body?.cancel?.().catch?.(() => {});
+      }
+    } catch { /* Fall through to live verification on L2 read error */ }
+  }
   const year = edition.slice(0, 4);
   const editionYear = Number(year);
   let doneAt = now;
   let latest = null;
-  // Data.gov only validates the bundled edition's calendar year; skip the 850 KB fetch once the UTC year rolls over.
-  if (new Date(now).getUTCFullYear() === editionYear) {
-    const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:4200,
+  // Data.gov only validates the bundled edition's calendar year; skip once UTC year rolls over or Data.gov recently returned 404/stale.
+  if (new Date(now).getUTCFullYear() === editionYear && now >= dataGovSkipUntil) {
+    const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:2200,
       retries:0, requireFull200:true, redirect:'manual'});
     doneAt = Date.now();
     latest = res.ok && catalogStatus(res.text, doneAt);
+    if (!latest && (res.status === 404 || res.status === 410 || (res.ok && res.status === 200))) {
+      dataGovSkipUntil = doneAt + 6 * HOUR;
+    }
   }
   let fallbackErr = null;
   if (!latest && new Date(doneAt).getUTCFullYear() >= editionYear) {
     // Avoid cfCacheTtl + requireFull200 compressed Content-Length mismatch in workerd on gzipped Akamai origins,
     // while keeping requireComplete: true so truncated/overflowed bodies are never accepted.
     const rest = await fetchText(releaseListURL, {
-      maxBytes: 256000, timeoutMs: 4200, requireComplete: true,
+      maxBytes: 256000, timeoutMs: 2200, requireComplete: true,
       headers: {
         'user-agent': 'EuroComplianceStudio-HTS-Check/1.0',
         accept: 'application/json',
@@ -253,13 +330,16 @@ async function schedule() {
     });
     doneAt = Date.now();
     const restOk = rest.ok && !rest.capped && rest.status === 200 && !rest.headers?.has('content-range') && rest.headers?.get('cf-mitigated') !== 'challenge';
+    let restParsed = null;
     let restAuthoritativeJson = false;
     let restNonJson200 = false;
     if (restOk) {
-      try { const parsed = JSON.parse(rest.text); restAuthoritativeJson = Array.isArray(parsed) && parsed.length > 0; }
-      catch { restNonJson200 = true; }
+      try {
+        restParsed = JSON.parse(rest.text);
+        restAuthoritativeJson = Array.isArray(restParsed) && restParsed.length > 0;
+      } catch { restNonJson200 = true; }
     }
-    const apiPrimary = new Date(doneAt).getUTCFullYear() >= editionYear && restOk && newestReststopEdition(rest.text, doneAt);
+    const apiPrimary = new Date(doneAt).getUTCFullYear() >= editionYear && restAuthoritativeJson && newestReststopEdition(restParsed, doneAt);
     const apiEdMatch = typeof apiPrimary?.edition === 'string' && EDITION_RE.exec(apiPrimary.edition);
     if (apiPrimary && apiEdMatch && Number(apiEdMatch[1]) >= editionYear) {
       if (apiPrimary.edition !== edition || apiPrimary.published === published) {
@@ -273,83 +353,40 @@ async function schedule() {
       fallbackErr = `reststop:${rest.status || 0}:${rest.error || (restAuthoritativeJson ? 'rejected_by_validator' : restNonJson200 ? 'non_json_200' : '')}`;
     }
     // Fail closed if official reststop API returned a valid non-empty JSON array that our validator rejected
-    // (never let a lagging HTML archive page override an authoritative API rejection).
+    // (never let a lagging archive page or attestation override an authoritative API rejection).
     if (!latest && !restAuthoritativeJson && new Date(doneAt).getUTCFullYear() >= editionYear) {
-      const arch = await fetchText(archiveURL, {
-        maxBytes: 512000, timeoutMs: rest.status === 0 ? 3200 : 4200, requireComplete: true,
-        headers: {
-          'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)',
-          accept: 'text/html',
-          'accept-encoding': 'identity',
-        },
-        retries: 0, redirect: 'manual',
-      });
-      doneAt = Date.now();
-      const archOk = arch.ok && !arch.capped && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
-      const primary = new Date(doneAt).getUTCFullYear() >= editionYear && archOk && newestEdition(arch.text);
-      const archEdMatch = typeof primary?.edition === 'string' && EDITION_RE.exec(primary.edition);
-      if (primary && archEdMatch && Number(archEdMatch[1]) >= editionYear) {
-        if (primary.edition !== edition || primary.url === url) {
-          latest = {
-            latest_edition: primary.edition,
-            catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
-            verified_via: 'usitc_archive',
-          };
-        }
+      const oidcResult = await fetchOidcConfirmation(editionYear);
+      doneAt = Math.max(Date.now(), oidcResult.doneAt);
+      if (oidcResult.latest) {
+        latest = oidcResult.latest;
       } else {
-        fallbackErr = `${fallbackErr || 'datagov_stale'}|archive:${arch.status || 0}:${arch.error || ''}`;
-      }
-    }
-    // Step 4: Secretless GitHub Actions OIDC RS256 dual-source attestation (ONLY when Data.gov, reststop & archive
-    // were unavailable/blocked and reststop did NOT return an authoritative JSON rejection).
-    if (!latest && !restAuthoritativeJson && new Date(doneAt).getUTCFullYear() >= editionYear) {
-      const attRes = await fetchText(ATTESTATION_URL, {
-        maxBytes: 16384, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
-      });
-      doneAt = Date.now();
-      const attOk = attRes.ok && !attRes.capped && attRes.status === 200 && !attRes.headers?.has('content-range') && attRes.headers?.get('cf-mitigated') !== 'challenge';
-      if (attOk) {
-        const fetchFreshJwks = async () => {
-          const jwksRes = await fetchText(GITHUB_JWKS_URL, {
-            maxBytes: 32768, timeoutMs: 4200, requireComplete: true, retries: 0, redirect: 'manual', cfCacheTtl: 300,
-          });
-          doneAt = Date.now();
-          if (jwksRes.ok && !jwksRes.capped && jwksRes.status === 200 && !jwksRes.headers?.has('content-range') && jwksRes.headers?.get('cf-mitigated') !== 'challenge') {
-            cachedJwks = { text: jwksRes.text, until: doneAt + HOUR };
-            return jwksRes.text;
-          }
-          return null;
-        };
-        const jwksFromCache = Boolean(cachedJwks && cachedJwks.until > doneAt);
-        let jwksText = jwksFromCache ? cachedJwks.text : await fetchFreshJwks();
-        let vRes = jwksText ? await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt) : { ok: false, reason: 'jwks_unavailable' };
-        // Refresh cached JWKS ONLY on unknown_kid/bad_sig and at most once per 60s (prevents JWKS stampede).
-        if (!vRes.ok && jwksFromCache && (vRes.reason === 'unknown_kid' || vRes.reason === 'bad_sig') && (doneAt - lastJwksRefreshAt >= 60_000)) {
-          lastJwksRefreshAt = doneAt;
-          const refreshed = await fetchFreshJwks();
-          if (refreshed && refreshed !== jwksText) {
-            jwksText = refreshed;
-            vRes = await verifyOidcAttestationDetailed(attRes.text, jwksText, doneAt);
-          }
-        }
-        const verified = vRes.ok ? vRes.attestation : null;
-        const attEdMatch = verified && EDITION_RE.exec(verified.edition);
-        if (verified && attEdMatch && Number(attEdMatch[1]) >= editionYear) {
-          if (verified.edition !== edition || (verified.published === published && verified.url === url)) {
+        const arch = await fetchText(archiveURL, {
+          maxBytes: 512000, timeoutMs: rest.status === 0 ? 3200 : 4200, requireComplete: true,
+          headers: {
+            'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)',
+            accept: 'text/html',
+            'accept-encoding': 'identity',
+          },
+          retries: 0, redirect: 'manual',
+        });
+        doneAt = Date.now();
+        const archOk = arch.ok && !arch.capped && arch.status === 200 && !arch.headers?.has('content-range') && arch.headers?.get('cf-mitigated') !== 'challenge';
+        const primary = new Date(doneAt).getUTCFullYear() >= editionYear && archOk && newestEdition(arch.text);
+        const archEdMatch = typeof primary?.edition === 'string' && EDITION_RE.exec(primary.edition);
+        if (primary && archEdMatch && Number(archEdMatch[1]) >= editionYear) {
+          if (primary.edition !== edition || primary.url === url) {
             latest = {
-              latest_edition: verified.edition,
-              catalog_updated: verified.checked_at.slice(0, 10),
-              verified_via: 'usitc_oidc_attestation',
-              attestation_expires_at: verified.expires_at,
+              latest_edition: primary.edition,
+              catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
+              verified_via: 'usitc_archive',
             };
-          } else {
-            fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:metadata_mismatch`;
           }
         } else {
-          fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc:${jwksText ? (vRes.reason || 'verify_failed') : 'jwks_unavailable'}`;
+          fallbackErr = `${fallbackErr || 'datagov_stale'}|archive:${arch.status || 0}:${arch.error || ''}`;
         }
-      } else {
-        fallbackErr = `${fallbackErr || 'datagov_stale'}|oidc_att:${attRes.status || 0}:${attRes.error || ''}`;
+        if (!latest && oidcResult.err) {
+          fallbackErr = `${fallbackErr || 'datagov_stale'}|${oidcResult.err}`;
+        }
       }
     }
   }
@@ -363,7 +400,17 @@ async function schedule() {
     const attExpMs = latest.attestation_expires_at ? Date.parse(latest.attestation_expires_at) : Infinity;
     // Re-check at the next UTC New Year boundary (never in the past once we cross Jan 1).
     const nextRollover = Date.UTC(new Date(doneAt).getUTCFullYear() + 1, 0, 1);
-    observed = { info, at: doneAt, until: Math.min(doneAt + HOUR, expires, attExpMs, nextRollover) };
+    const until = Math.min(doneAt + HOUR, expires, attExpMs, nextRollover);
+    observed = { info, at: doneAt, until };
+    if (edgeCache && until > doneAt + 5000) {
+      const ttlSec = Math.max(30, Math.min(3600, Math.floor((until - doneAt) / 1000)));
+      try {
+        await edgeCache.put(new Request(HTS_L2_CACHE_URL), new Response(JSON.stringify({ info, at: doneAt, until }), {
+          status: 200,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ttlSec}, s-maxage=${ttlSec}` },
+        }));
+      } catch { /* Never fail request on L2 write error */ }
+    }
   } else {
     observed = { info, at:doneAt, until:doneAt+60_000 };
   }

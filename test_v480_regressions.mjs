@@ -619,7 +619,7 @@ test('C16: 402 headers include X-Robots-Tag, Link, merged Access-Control-Expose-
 
 test('C17: SecResult.properties.fundamentals has exact 24/24 parity with fetchSecXbrlFundamentals', async (t) => {
   const oa = await (await callApi('/openapi.json')).json();
-  assert.equal(oa.info.version, '4.12.0');
+  assert.equal(oa.info.version, '4.13.0');
   const schemaKeys = Object.keys(oa.components.schemas.SecResult.properties.fundamentals.properties).sort();
   assert.equal(schemaKeys.length, 24);
 

@@ -26,10 +26,13 @@ function parseUsDateUtc(raw) {
 }
 
 /** Parse official USITC hts.usitc.gov/reststop/releaseList JSON strictly (fail closed on ambiguity). */
-export function newestReststopEdition(jsonText, now = Date.now()) {
+export function newestReststopEdition(jsonInput, now = Date.now()) {
   if (!Number.isFinite(now)) return null;
   let list;
-  try { list = JSON.parse(String(jsonText || '')); } catch { return null; }
+  if (Array.isArray(jsonInput)) list = jsonInput;
+  else {
+    try { list = JSON.parse(String(jsonInput || '')); } catch { return null; }
+  }
   if (!Array.isArray(list) || !list.length) return null;
   const current = list.filter((x) => x && typeof x === 'object' && x.status === 'current');
   if (current.length !== 1) return null;

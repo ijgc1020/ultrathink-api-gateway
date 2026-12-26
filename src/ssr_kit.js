@@ -11,10 +11,10 @@ export const IC = {};
 onUiBundleHydrate((b) => Object.assign(IC, b.icons));
 
 const syncUi = getUiBundleIfLoaded();
-export const FAVICON_SVG = syncUi?.faviconSvg || '';
-export const FAVICON_URI = FAVICON_SVG ? `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}` : '';
-export const getFaviconSvg = () => getUiBundle().faviconSvg;
-export const getFaviconUri = () => `data:image/svg+xml,${encodeURIComponent(getUiBundle().faviconSvg)}`;
+export const FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#111317"/><path d="M16 5.5 24.5 9.2v6.4c0 5.3-3.5 9.6-8.5 11-5-1.4-8.5-5.7-8.5-11V9.2L16 5.5z" fill="none" stroke="#f5f4f0" stroke-width="2" stroke-linejoin="round"/><path d="M12.2 16.1 14.8 18.7 20 13.3" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+export const FAVICON_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
+export const getFaviconSvg = () => FAVICON_SVG;
+export const getFaviconUri = () => FAVICON_URI;
 export const SHARED_CSS = syncUi ? (syncUi.css.base + syncUi.css.fullOnly) : '';
 export const LITE_UTIL_JS = syncUi?.js?.liteUtil || '';
 export const CLIENT_UTIL_JS = syncUi?.js?.clientUtil || '';

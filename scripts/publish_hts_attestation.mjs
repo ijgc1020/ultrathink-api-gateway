@@ -10,10 +10,10 @@ const STRICT_JSON_MEDIA_RE = /^(?:application|text)\/(?:[a-z0-9.+-]+\+)?json$/i;
 const TTL_MS = 48 * 3600 * 1000;
 const MIN_HTS_JSON_BYTES = 1_000_000;
 
-const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.12.0';
-const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.12.0)';
+const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.13.0';
+const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.13.0)';
 
-async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 3, fetchImpl = fetch, timeoutMs = 20_000) {
+async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 3, fetchImpl = fetch, timeoutMs = 25_000, extraHeaders = null) {
   let lastErr = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -21,7 +21,7 @@ async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 
         headers: {
           'user-agent': userAgent,
           accept,
-          'accept-encoding': 'identity',
+          ...extraHeaders,
         },
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
@@ -34,7 +34,7 @@ async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 
       lastErr = new Error(`Upstream ${url} failed (${err?.name || 'Error'}: ${err?.message || err}, attempt ${attempt}/${maxAttempts})`);
     }
     if (attempt < maxAttempts) {
-      const delayMs = 1500 * attempt + Math.floor(Math.random() * 500);
+      const delayMs = 1500 * (1 << (attempt - 1)) + Math.floor(Math.random() * 600);
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }
@@ -49,7 +49,6 @@ async function fetchReststopWithRetries(fetchImpl, timeoutsMs) {
         headers: {
           'user-agent': DEFAULT_UA,
           accept: 'application/json',
-          'accept-encoding': 'identity',
         },
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
@@ -82,7 +81,6 @@ async function verifyArchiveJsonArtifact(url, fetchImpl, timeoutMs = 15_000) {
     headers: {
       'user-agent': ARCHIVE_UA,
       accept: 'application/json',
-      'accept-encoding': 'identity',
       range: 'bytes=0-2047',
     },
     redirect: 'manual',
@@ -149,19 +147,20 @@ async function verifyArchiveJsonArtifact(url, fetchImpl, timeoutMs = 15_000) {
 
 export async function resolveUsitcDualSource(
   fetchImpl = fetch,
-  now = Date.now(),
-  { reststopTimeoutsMs = [20_000, 25_000], archiveTimeoutMs = 20_000 } = {},
+  now = null,
+  { reststopTimeoutsMs = [20_000, 25_000], archiveTimeoutMs = 25_000 } = {},
 ) {
   const [restRes, archText] = await Promise.all([
     fetchReststopWithRetries(fetchImpl, reststopTimeoutsMs),
     fetchRequired(archiveURL, 'text/html', ARCHIVE_UA, 3, fetchImpl, archiveTimeoutMs),
   ]);
+  const checkNow = now ?? Date.now();
   const arch = newestEdition(archText);
   if (!arch || !arch.url) {
     throw new Error(`Archive parse failed: arch=${JSON.stringify(arch)}`);
   }
   if (restRes.authoritativeJson) {
-    const rest = newestReststopEdition(restRes.text, now);
+    const rest = newestReststopEdition(restRes.text, checkNow);
     if (!rest) {
       throw new Error('Authoritative reststop JSON failed newestReststopEdition validation; refusing archive fallback');
     }
@@ -189,8 +188,8 @@ async function main() {
     throw new Error('Missing ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN (requires id-token: write).');
   }
 
+  const resolved = await resolveUsitcDualSource(fetch);
   const now = Date.now();
-  const resolved = await resolveUsitcDualSource(fetch, now);
   if (resolved.fallbackReason) {
     console.warn(`WARN: USITC reststop unavailable (${resolved.fallbackReason}); verified archive JSON artifact directly.`);
   }
@@ -203,15 +202,16 @@ async function main() {
   const audience = `hts-attestation-v1:${digestHex}`;
 
   const sep = reqUrl.includes('?') ? '&' : '?';
-  const oidcRes = await fetch(`${reqUrl}${sep}audience=${encodeURIComponent(audience)}`, {
-    headers: { authorization: `Bearer ${reqToken}`, accept: 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!oidcRes.ok) {
-    await oidcRes.body?.cancel?.().catch?.(() => {});
-    throw new Error(`GitHub OIDC token request failed: HTTP ${oidcRes.status}`);
-  }
-  const oidcJson = await oidcRes.json();
+  const oidcText = await fetchRequired(
+    `${reqUrl}${sep}audience=${encodeURIComponent(audience)}`,
+    'application/json',
+    DEFAULT_UA,
+    3,
+    fetch,
+    15_000,
+    { authorization: `Bearer ${reqToken}` },
+  );
+  const oidcJson = JSON.parse(oidcText);
   const rawJwt = String(oidcJson?.value || '').trim();
   const parts = rawJwt.split('.');
   if (parts.length !== 3 || parts.some((p) => !p)) {

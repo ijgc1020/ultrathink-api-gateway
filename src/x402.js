@@ -12,8 +12,8 @@ import { isCacheablePayload, runEdgeCached } from './edge_cache.js';
 import { BASE_HEADERS, encodeUtf8, jsonResponse, logGatewayError, readBoundedText, resolveProEntitlement, sha256Hex } from './utils.js';
 export { sha256Hex };
 import { completeRecord } from './engines_global.js';
+import { readInternalAssetJson, readInternalAssetSync } from './asset_loader.js';
 import { buildMppChallengeHeader, extractMppCredentialHeader, releaseMppInFlight, settleMppCredential, verifyMppCredentialPreFlight } from './mpp.js';
-import { onUiBundleHydrate } from './ui_bundle.js';
 
 export const X402_VERSION = 2;
 export const BASE_NETWORK = 'eip155:8453';
@@ -45,22 +45,100 @@ const MAX_TIMEOUT_SECONDS = 300;
 const PAYMENT_HEADERS_ALLOW = 'Link, Mcp-Session-Id, X-Markdown-Tokens, ETag, PAYMENT-REQUIRED, X-PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, WWW-Authenticate, Payment-Receipt, Server-Timing, X-Ultrathink-Cache, X-Ultrathink-Version, X-Feedback-Code';
 
 export const X402_ENDPOINTS = [
-  { path: '/v1/x402/equity-dd', method: 'GET', id: 'x402EquityDd', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
-  { path: '/v1/x402/insider-trades', method: 'GET', id: 'x402InsiderTradesDropIn', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
-  { path: '/v1/x402/prediction-edge', method: 'GET', id: 'x402PredictionEdge', priceUsd: 0.015, amountAtomic: '15000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
-  { path: '/v1/x402/token-verdict', method: 'GET', id: 'x402TokenVerdict', priceUsd: 0.02, amountAtomic: '20000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
-  { path: '/v1/x402/company-compliance-dd', method: 'GET', id: 'x402CompanyComplianceDd', priceUsd: 0.05, amountAtomic: '50000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
-  { path: '/v1/x402/web-extract', method: 'GET', id: 'x402WebExtract', priceUsd: 0.015, amountAtomic: '15000', title: '', description: '', tags: [], inputExample: {}, inputSchema: {}, outputExample: {}, requiredOutputKeys: [] },
+  {
+    path: '/v1/x402/equity-dd', method: 'GET', id: 'x402EquityDd', priceUsd: 0.02, amountAtomic: '20000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      ticker: { type: 'string', description: 'US ticker symbol (e.g. NVDA, AAPL, AAPL-USD) or 10-digit SEC CIK.' },
+      limit: { type: 'integer', minimum: 1, maximum: 8, default: 5, description: 'Maximum recent SEC ownership filings (1-8). One filing can contain multiple transactions.' },
+      transaction_type: { type: 'string', description: 'Optional filter: open_market_buy, open_market_sale, option_exercise, award, gift.' },
+      form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC form type filter.' },
+    },
+  },
+  {
+    path: '/v1/x402/insider-trades', method: 'GET', id: 'x402InsiderTradesDropIn', priceUsd: 0.02, amountAtomic: '20000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      ticker: { type: 'string', description: 'US ticker symbol (e.g. AAPL, NVDA, AAPL-USD) or CIK.' },
+      limit: { type: 'integer', minimum: 1, maximum: 10, default: 5, description: 'Maximum recent SEC ownership filings (1-10). One filing can contain multiple transactions.' },
+      transaction_type: { type: 'string', description: 'Optional transaction type filter.' },
+      form_type: { type: 'string', enum: ['4', '4/A', '5', '5/A'], description: 'Optional SEC form filter.' },
+    },
+  },
+  {
+    path: '/v1/x402/prediction-edge', method: 'GET', id: 'x402PredictionEdge', priceUsd: 0.015, amountAtomic: '15000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      query: { type: 'string', description: 'Keyword to find the highest-volume active Polymarket market (e.g. bitcoin, fed, trump).' },
+      slug: { type: 'string', description: 'Exact Polymarket market slug (overrides query).' },
+      market_id: { type: 'string', description: 'Exact Polymarket Gamma market ID (overrides query).' },
+    },
+  },
+  {
+    path: '/v1/x402/token-verdict', method: 'GET', id: 'x402TokenVerdict', priceUsd: 0.02, amountAtomic: '20000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      address: { type: 'string', description: 'Token contract address (Solana base58 mint or EVM 0x40-hex address).' },
+      chain: { type: 'string', enum: ['solana', 'base', 'ethereum', 'arbitrum', 'polygon', 'bsc'], description: 'Target chain (auto-detected from address format if omitted).' },
+    },
+  },
+  {
+    path: '/v1/x402/company-compliance-dd', method: 'GET', id: 'x402CompanyComplianceDd', priceUsd: 0.05, amountAtomic: '50000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      q: { type: 'string', description: 'Company name, SIREN or LEI. For PL supply a 10-digit NIP, CZ an 8-digit ICO, BR a 14-digit CNPJ.' },
+      country: { type: 'string', enum: ['FR', 'PL', 'CZ', 'NO', 'BR', 'GLOBAL'], description: 'Registry searches default to FR. GLOBAL queries GLEIF LEI. Use vat_country for VIES.' },
+      url: { type: 'string', description: 'Optional public HTTPS company website for live BFSG/DSGVO/UCP/A2A compliance audit.' },
+      vat_country: { type: 'string', description: 'Optional 2-letter EU country code for live EU VIES VAT validation.' },
+      vat_number: { type: 'string', description: 'Use an issuer-prefixed EU VAT number or supply vat_country separately.' },
+    },
+  },
+  {
+    path: '/v1/x402/web-extract', method: 'GET', id: 'x402WebExtract', priceUsd: 0.015, amountAtomic: '15000',
+    title: '', description: '', tags: [], inputExample: {}, outputExample: {}, requiredOutputKeys: [],
+    inputSchema: {
+      url: { type: 'string', description: 'Public HTTPS URL to fetch and convert to clean Markdown.' },
+      max_chars: { type: 'integer', minimum: 500, maximum: 50000, default: 12000, description: 'Maximum Markdown character length (500-50000).' },
+    },
+  },
 ];
 
 export const X402_ROUTE_MAP = new Map(X402_ENDPOINTS.map((e) => [e.path, e]));
 
-onUiBundleHydrate((b) => {
-  for (const row of b.x402) {
+let x402CatalogData = null;
+const x402HydrateHooks = [];
+
+export function applyX402Catalog(rows) {
+  for (const row of rows) {
     const target = X402_ROUTE_MAP.get(row.path);
     if (target) Object.assign(target, row);
   }
-});
+  x402CatalogData = rows;
+  for (const fn of x402HydrateHooks) fn(rows);
+}
+
+const isValidX402Catalog = (d) =>
+  Array.isArray(d) && d.length === X402_ENDPOINTS.length && d.every((r) => r && typeof r.path === 'string' && Array.isArray(r.requiredOutputKeys));
+
+const syncX402Raw = readInternalAssetSync('x402.json');
+if (syncX402Raw) {
+  try {
+    const parsed = JSON.parse(syncX402Raw);
+    if (isValidX402Catalog(parsed)) applyX402Catalog(parsed);
+  } catch { /* wait for lazy env.ASSETS load */ }
+}
+
+export function onX402CatalogHydrate(fn) {
+  x402HydrateHooks.push(fn);
+  if (x402CatalogData) fn(x402CatalogData);
+}
+
+export async function ensureX402Catalog(assets) {
+  if (x402CatalogData) return x402CatalogData;
+  const parsed = await readInternalAssetJson('x402.json', assets, isValidX402Catalog);
+  applyX402Catalog(parsed);
+  return x402CatalogData;
+}
 
 export function getPayToConfig(env) {
   return {
@@ -635,7 +713,7 @@ export async function handleX402Request(request, env, origin, spec, executor, op
       }, result.status || 400, { 'cache-control': 'no-store' });
     }
 
-    if ((matched || mppVerified) && !isCacheablePayload(result)) {
+    if ((matched || mppVerified) && (!isCacheablePayload(result) || result.stale)) {
       const code = spec.id === 'x402TokenVerdict' && result.source_status ? 'TOKEN_COVERAGE_INCOMPLETE' : 'INCOMPLETE_COVERAGE';
       logGatewayError({ path: spec.path, status: 503, code, source: spec.id, error: 'Incomplete source coverage. Settlement skipped.' });
       return jsonResponse({ provider: 'ultrathink-labs', engine: spec.id, code, charged: false, settled: false,

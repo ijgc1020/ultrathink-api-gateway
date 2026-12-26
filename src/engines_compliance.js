@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, findTagEnd, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear } from './utils.js';
+import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, findTagEnd, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear, stripTemplateKeepingScripts } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -725,19 +725,16 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   const sharedHit = shared?.origin === origin ? shared : null;
   const run = typeof shared?.gate === 'function' ? shared.gate : createConcurrencyGate(4);
   const aux = (path, maxBytes = 16384) => run(() => safeFetchText(origin + path, { timeoutMs: SITE_TIMEOUT_MS, maxBytes, requireFull200: path.endsWith('.txt'), signal }));
-  const [page, rob, llms, imp, dat, bar, dmarc, spf] = await Promise.all([
-    local?.page || run(() => safeFetchText(u, { maxBytes: 512_000, signal })),
+  const [page, rob, llms, dmarc, spf] = await Promise.all([
+    local?.page || run(() => safeFetchText(u, { timeoutMs: 4500, maxBytes: 512_000, signal })),
     local?.files[0] || sharedHit?.robots || aux('/robots.txt', 524288),
     local?.files[1] || sharedHit?.llms || aux('/llms.txt', 524288),
-    local?.legal?.imprint || aux('/impressum'),
-    local?.legal?.privacy || aux('/datenschutz'),
-    local?.legal?.accessibility || aux('/barrierefreiheit'),
     run(() => emailPolicy('_dmarc.' + domain, /^v=DMARC1(?:;|\s|$)/i, signal)),
     run(() => emailPolicy(domain, /^v=spf1(?:\s|$)/i, signal)),
   ]);
-  const ssrfHit = [page, rob, llms, imp, dat, bar].find((r) => r?.blocked_ssrf);
-  if (ssrfHit) {
-    return { url: u, domain, blocked_ssrf: true, error: ssrfHit.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [ssrfHit.error || 'Redirect blocked by SSRF guard'] };
+  const ssrfHit1 = [page, rob, llms].find((r) => r?.blocked_ssrf);
+  if (ssrfHit1) {
+    return { url: u, domain, blocked_ssrf: true, error: ssrfHit1.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [ssrfHit1.error || 'Redirect blocked by SSRF guard'] };
   }
   const partialResponse = r => r.headers?.has('content-range') || r.headers?.get('cf-mitigated')==='challenge';
   const received = r => r.ok && r.status===200 && !partialResponse(r);
@@ -745,8 +742,25 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
     return { url: u, domain, http_status: page.status, error: 'Page unavailable for analysis.', partial: true,
       compliance_score: null, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [] };
   }
-  // Scripts, comments and templates may contain HTML snippets that are not page controls.
-  const html = stripTagBlockLinear(stripCommentLinear(page.text), ['script', 'style', 'template']);
+  // Keep <script>/<style>/<link> intact when scanning remote Google Fonts & pre-consent trackers,
+  // while stripping HTML comments and inactive (including nested) <template> blocks without breaking on <template> inside JS/CSS strings.
+  const noComments = stripCommentLinear(page.text);
+  const activeMarkup = stripTemplateKeepingScripts(noComments);
+  // Scripts, styles, comments and templates may contain HTML snippets that are not page controls.
+  const html = stripTagBlockLinear(activeMarkup, ['script', 'style']);
+  const hasImpLink = /href=["'][^"']*impressum/i.test(html);
+  const hasDatLink = /href=["'][^"']*(datenschutz|privacy)/i.test(html);
+  const hasBarLink = /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
+  const skippedLegal = { ok: false, status: 404, text: '' };
+  const [imp, dat, bar] = await Promise.all([
+    local?.legal?.imprint || (hasImpLink ? skippedLegal : aux('/impressum')),
+    local?.legal?.privacy || (hasDatLink ? skippedLegal : aux('/datenschutz')),
+    local?.legal?.accessibility || (hasBarLink ? skippedLegal : aux('/barrierefreiheit')),
+  ]);
+  const ssrfHit2 = [imp, dat, bar].find((r) => r?.blocked_ssrf);
+  if (ssrfHit2) {
+    return { url: u, domain, blocked_ssrf: true, error: ssrfHit2.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [ssrfHit2.error || 'Redirect blocked by SSRF guard'] };
+  }
   const hasHtmlLang = /<html[^>]+lang=["'][a-z]{2}/i.test(html);
   const hasMainLandmark = /<main[\s>]|role=["']main["']/i.test(html);
   const hasH1 = /<h1[\s>]/i.test(html);
@@ -757,11 +771,11 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   const inputsMissingLabel = inputs.filter(t => !/\b(aria-label|aria-labelledby|title)\s*=\s*["'][^"']+/i.test(t)
     && !labels.has(t.match(/\bid\s*=\s*["']([^"']+)["']/i)?.[1])).length;
   const hasSkipLink = /skip[- ]?to[- ]?(main|content)|zum\s+hauptinhalt/i.test(html);
-  const hasGoogleFontsRemote = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html);
-  const preConsentTrackers = TRACKERS.filter(([, re]) => re.test(html)).map(([name]) => name);
-  const hasImpressum = (received(imp) && !!imp.text?.trim()) || /href=["'][^"']*impressum/i.test(html);
-  const hasDatenschutz = (received(dat) && !!dat.text?.trim()) || /href=["'][^"']*(datenschutz|privacy)/i.test(html);
-  const hasAccessibilityStmt = (received(bar) && !!bar.text?.trim()) || /href=["'][^"']*(barrierefreiheit|accessibility)/i.test(html);
+  const hasGoogleFontsRemote = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(activeMarkup);
+  const preConsentTrackers = TRACKERS.filter(([, re]) => re.test(activeMarkup)).map(([name]) => name);
+  const hasImpressum = hasImpLink || (received(imp) && !!imp.text?.trim());
+  const hasDatenschutz = hasDatLink || (received(dat) && !!dat.text?.trim());
+  const hasAccessibilityStmt = hasBarLink || (received(bar) && !!bar.text?.trim());
   // A challenge page or a truncated file cannot establish a negative.
   const plain = r => received(r) && plainFile(r);
   const hasLlmsTxt = plain(llms) && isValidLlmsTxt(llms);
@@ -793,7 +807,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   ];
   for (const [bad, pen, msg] of rules) if (bad) { score -= pen; findings.push(msg); }
 
-  return {
+  const out = {
     url: u, domain, source: local ? 'worker-render' : 'http', partial: unavailable.length > 0, unavailable, http_status: page.status, compliance_score: Math.max(0, Math.min(100, score)),
     bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgs.length, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: observed('accessibility',hasAccessibilityStmt) },
     dsgvo_privacy: { remote_google_fonts_detected: hasGoogleFontsRemote, html_trackers_detected: preConsentTrackers, has_impressum: observed('imprint',hasImpressum), has_privacy_policy: observed('privacy',hasDatenschutz) },
@@ -801,4 +815,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
     ai_search_geo: { has_llms_txt: observed('llms.txt',hasLlmsTxt), blocked_ai_bots: observed('robots.txt',blockedAiBots) },
     findings,
   };
+  const upstreamNoStore = !local && [page, rob, llms, imp, dat, bar].some((r) => /\b(no-store|private)\b/i.test(r?.headers?.get?.('cache-control') || ''));
+  if (upstreamNoStore) Object.defineProperty(out, '__privateUpstream', { value: true, enumerable: false });
+  return out;
 }

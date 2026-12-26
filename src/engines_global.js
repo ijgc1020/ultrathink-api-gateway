@@ -651,22 +651,26 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
         const qParam = query ? `&RecallDescription=${encodeURIComponent(query)}` : '';
         const r = await fetchJson(`https://www.saferproducts.gov/RestWebServices/Recall?format=json&RecallDateStart=${sinceIso}&RecallDateEnd=${untilIso}${qParam}`, { cfCacheTtl: 600 });
         // CPSC may return an error as an array element even with HTTP 200.
-        if (!completeJson(r) || !Array.isArray(r.data) || r.data.some(rec => !completeRecord(rec) ||
-          !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
-          !Number.isFinite(Date.parse(rec.RecallDate)) || !(rec.Title || rec.Products?.[0]?.Name) ||
-          /error retrieving recalls/i.test(String(rec.Title || rec.Description || '')))) {
-          throw new Error('US feed unavailable');
-        }
+        if (!completeJson(r) || !Array.isArray(r.data)) throw new Error('US feed unavailable');
         const firstDay = Date.parse(sinceIso), afterLastDay = Date.parse(untilIso) + 86_400_000;
-        return r.data.filter(rec => {
-          const day = Date.parse(rec.RecallDate);
-          return day >= firstDay && day < afterLastDay;
-        }).sort((a,b) => Date.parse(b.RecallDate) - Date.parse(a.RecallDate))
-          .slice(0, 25).map((rec) => ({
-            source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
-            brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
-            category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',
-          }));
+        const inWindow = [];
+        for (let i = 0; i < r.data.length; i++) {
+          const rec = r.data[i];
+          const ts = Date.parse(rec?.RecallDate);
+          if (!completeRecord(rec) ||
+            !/^[1-9]\d*$/.test(String(rec.RecallID || rec.RecallNumber || '')) ||
+            !Number.isFinite(ts) || !(rec.Title || rec.Products?.[0]?.Name) ||
+            /error retrieving recalls/i.test(String(rec.Title || rec.Description || ''))) {
+            throw new Error('US feed unavailable');
+          }
+          if (ts >= firstDay && ts < afterLastDay) inWindow.push({ rec, ts });
+        }
+        inWindow.sort((a, b) => b.ts - a.ts);
+        return inWindow.slice(0, 25).map(({ rec }) => ({
+          source: 'US_CPSC', reference: String(rec.RecallNumber || rec.RecallID || ''), published_date: rec.RecallDate || '',
+          brand: rec.Manufacturers?.[0]?.Name || '', product: rec.Title || rec.Products?.[0]?.Name || '', gtin: '',
+          category: rec.Products?.[0]?.Type || '', risks: rec.Hazards?.[0]?.Name || '', official_url: rec.URL || '',
+        }));
       }, !qKey && !barcode);
       return rows.slice(0, Math.min(15, safeLimit));
     })());
@@ -697,9 +701,10 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
   const results = await Promise.allSettled(tasks);
   const checked = feeds.filter((_, i) => results[i].status === 'fulfilled');
   const unavailable = feeds.filter((_, i) => results[i].status === 'rejected');
-  const data = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
-    .sort((a,b) => (Date.parse(b.published_date) || 0) - (Date.parse(a.published_date) || 0))
-    .slice(0, safeLimit);
+  const merged = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+    .map(row => ({ row, ts: Date.parse(row.published_date) || 0 }));
+  merged.sort((a, b) => b.ts - a.ts);
+  const data = merged.slice(0, safeLimit).map(x => x.row);
   const out = Object.assign(data, { coverage: { checked, unavailable } });
   if (anyStale) {
     out.stale = true;

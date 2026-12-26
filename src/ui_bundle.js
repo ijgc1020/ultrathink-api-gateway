@@ -33,7 +33,7 @@ export async function ensureUiBundle(assets) {
   const parsed = await readInternalAssetJson(
     'ui_bundle.json',
     assets,
-    (d) => Boolean(d && typeof d === 'object' && d.css && d.js && d.icons && d.prose && d.tpl && Array.isArray(d.x402)),
+    (d) => Boolean(d && typeof d === 'object' && d.css && d.js && d.icons && d.prose && d.tpl),
   );
   uiBundle = parsed;
   for (const fn of hydrateHooks) fn(uiBundle);

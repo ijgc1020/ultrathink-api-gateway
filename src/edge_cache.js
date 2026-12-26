@@ -58,12 +58,20 @@ function safeClone(val) {
   try {
     return structuredClone(val);
   } catch {
-    return JSON.parse(JSON.stringify(val));
+    try {
+      const json = JSON.stringify(val);
+      return typeof json === 'string' ? JSON.parse(json) : val;
+    } catch {
+      return val;
+    }
   }
 }
 
 function estimateBytes(val) {
-  try { return JSON.stringify(val).length * 2; } catch { return 4096; }
+  try {
+    const json = JSON.stringify(val);
+    return typeof json === 'string' ? json.length * 2 : 4096;
+  } catch { return 4096; }
 }
 
 function l1Delete(k) {
@@ -74,9 +82,9 @@ function l1Delete(k) {
   adjustIsolateCacheBytes(-(existing.bytes || 0));
 }
 
-function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '', nextRetryAt = 0) {
+function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '', nextRetryAt = 0, opts = null) {
   if (L1_CACHE.has(hashedKey)) l1Delete(hashedKey);
-  const entryBytes = estimateBytes(data);
+  const entryBytes = opts?.precomputedBytes ?? estimateBytes(data);
   if (entryBytes > L1_MAX_SINGLE_BYTES) return;
   const now = Date.now();
   if (L1_CACHE.size >= L1_MAX_ENTRIES || l1TrackedBytes + entryBytes > L1_MAX_BYTES) {
@@ -90,6 +98,7 @@ function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '',
     l1Delete(oldest);
   }
   if (l1TrackedBytes + entryBytes > L1_MAX_BYTES) return;
+  const shouldClone = opts?.clone !== false;
   L1_CACHE.set(hashedKey, {
     key: rawKey,
     bytes: entryBytes,
@@ -97,7 +106,7 @@ function l1Set(hashedKey, rawKey, data, ttlMs, staleUntilMs = 0, fetchedAt = '',
     staleUntil: staleUntilMs,
     nextRetryAt,
     fetchedAt: fetchedAt || new Date(now).toISOString(),
-    data: safeClone(data),
+    data: shouldClone ? safeClone(data) : data,
   });
   l1TrackedBytes += entryBytes;
   adjustIsolateCacheBytes(entryBytes);
@@ -190,10 +199,10 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   // Each request runs its own I/O context (never share live fetch Promises across
   // Cloudflare Workers requests, which violates handle_cross_request_promise_resolution).
   // Warm value sharing happens safely through L1_CACHE (plain cloned values) + L2 caches.default.
-  return loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale, retryCooldownBase);
+  return loadFresh(hashedKey, cacheKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale, retryCooldownBase, wantClone);
 }
 
-async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale = null, retryCooldownBase = 30_000) {
+async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t0, acceptRegional, l1Stale = null, retryCooldownBase = 30_000, wantClone = true) {
   const edgeCache = regionalCache();
   let cacheReq = null;
   let keyDigest = null;
@@ -206,7 +215,8 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
       if (completePublicHit(hit) && hit.headers.get('x-ut-cache-key') === keyDigest) {
         const expires = Number(hit.headers.get('x-ut-expires'));
         const staleUntil = Number(hit.headers.get('x-ut-stale-until') || 0);
-        const parsed = await hit.json();
+        const rawText = await hit.text();
+        const parsed = JSON.parse(rawText);
         const now = Date.now();
         const remaining = expires - now;
         const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.scan?.checked_at || new Date(now).toISOString();
@@ -214,7 +224,10 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
           const l1StaleUntil = staleSec > 0
             ? (Number.isFinite(staleUntil) && staleUntil > 0 ? staleUntil : expires + staleSec * 1000)
             : 0;
-          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt);
+          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt, 0, {
+            precomputedBytes: rawText.length * 2,
+            clone: wantClone,
+          });
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
         }
         if (staleSec > 0 && !staleCandidate && Number.isFinite(staleUntil) && staleUntil > now
@@ -242,11 +255,11 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
           cur.nextRetryAt = nowFail + cooldownMs;
         } else {
           const staleUntilMs = staleCandidate.staleUntil || (nowFail + staleSec * 1000);
-          l1Set(hashedKey, rawKey, staleCandidate.data, 0, staleUntilMs, staleCandidate.fetchedAt, nowFail + cooldownMs);
+          l1Set(hashedKey, rawKey, staleCandidate.data, 0, staleUntilMs, staleCandidate.fetchedAt, nowFail + cooldownMs, { clone: wantClone });
         }
       }
       return {
-        data: { ...safeClone(staleCandidate.data), stale: true, fetched_at: staleCandidate.fetchedAt },
+        data: { ...(wantClone ? safeClone(staleCandidate.data) : staleCandidate.data), stale: true, fetched_at: staleCandidate.fetchedAt },
         cacheStatus: 'STALE-IF-ERROR',
         stale: true,
         fetchedAt: staleCandidate.fetchedAt,
@@ -262,31 +275,49 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
     const effectiveTtl = data?.stale ? Math.min(safeTtl, 30) : safeTtl;
     const fetchedAt = data?.fetched || data?.scan?.checked_at || new Date(now).toISOString();
     const l1StaleUntil = staleSec > 0 ? now + (effectiveTtl + staleSec) * 1000 : 0;
-    l1Set(hashedKey, rawKey, data, Math.min(effectiveTtl, 60) * 1000, l1StaleUntil, fetchedAt, 0);
-    if (edgeCache && cacheReq) {
-      try {
-        const digest = keyDigest || await sha256Hex(rawKey);
-        const l2MaxAge = effectiveTtl + staleSec;
-        const resp = new Response(JSON.stringify(data), {
-          status: 200,
-          headers: {
-            'content-type': 'application/json; charset=utf-8',
-            'x-ut-cache-key': digest,
-            'x-ut-expires': String(now + effectiveTtl * 1000),
-            ...(staleSec > 0 ? { 'x-ut-stale-until': String(now + l2MaxAge * 1000), 'x-ut-fetched-at': fetchedAt } : {}),
-            'cache-control': `public, max-age=${l2MaxAge}, s-maxage=${l2MaxAge}`,
-          },
-        });
-        const putPromise = edgeCache.put(cacheReq, resp).catch((err) => warnEdgeCache('write', err));
-        if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(putPromise);
-        else await putPromise;
-      } catch (err) {
-        warnEdgeCache('write', err);
+    let serialized;
+    let precomputedBytes = 4096;
+    try {
+      serialized = JSON.stringify(data);
+      if (typeof serialized === 'string') precomputedBytes = serialized.length * 2;
+    } catch { /* non-JSON payload */ }
+    if (typeof serialized === 'string') {
+      l1Set(hashedKey, rawKey, data, Math.min(effectiveTtl, 60) * 1000, l1StaleUntil, fetchedAt, 0, {
+        precomputedBytes,
+        clone: wantClone,
+      });
+      if (edgeCache && cacheReq) {
+        try {
+          const digest = keyDigest || await sha256Hex(rawKey);
+          const l2MaxAge = data?.stale ? effectiveTtl : effectiveTtl + staleSec;
+          const resp = new Response(serialized, {
+            status: 200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'x-ut-cache-key': digest,
+              'x-ut-expires': String(now + effectiveTtl * 1000),
+              ...(staleSec > 0 && !data?.stale ? { 'x-ut-stale-until': String(now + l2MaxAge * 1000), 'x-ut-fetched-at': fetchedAt } : {}),
+              'cache-control': `public, max-age=${l2MaxAge}, s-maxage=${l2MaxAge}`,
+            },
+          });
+          const putPromise = edgeCache.put(cacheReq, resp).catch((err) => warnEdgeCache('write', err));
+          if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(putPromise);
+          else await putPromise;
+        } catch (err) {
+          warnEdgeCache('write', err);
+        }
       }
     }
   }
 
   return { data, cacheStatus: 'MISS', computeMs };
+}
+
+export function deleteL1EdgeKey(rawKey) {
+  if (!rawKey) return;
+  const hashedKey = hashCacheKey(rawKey);
+  const existing = L1_CACHE.get(hashedKey);
+  if (existing && existing.key === rawKey) l1Delete(hashedKey);
 }
 
 export function clearL1EdgeCache() {

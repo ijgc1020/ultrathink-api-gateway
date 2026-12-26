@@ -47,6 +47,7 @@ const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
 // Decode exactly once. CDATA is literal and never passed through this decoder.
 function xmlText(value) {
+  if (!value.includes('&')) return value;
   return value.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-fA-F]+));|&/g, (_, name, dec, hex) => {
     if (name) return entities[name];
     const cp = dec ? Number(dec) : parseInt(hex, 16);
@@ -54,6 +55,56 @@ function xmlText(value) {
         cp === 0xfffe || cp === 0xffff || (cp < 32 && ![9, 10, 13].includes(cp))) malformed();
     return String.fromCodePoint(cp);
   });
+}
+
+// Zero-alloc XML entity syntax validator for discarded elements (e.g. <description>).
+function validateXmlEntities(value) {
+  let pos = 0;
+  while ((pos = value.indexOf('&', pos)) !== -1) {
+    const semi = value.indexOf(';', pos + 1);
+    if (semi === -1) malformed();
+    const c1 = value.charCodeAt(pos + 1);
+    if (c1 === 35) { // '#'
+      const c2 = value.charCodeAt(pos + 2);
+      let cp = 0;
+      if (c2 === 120) { // 'x'
+        if (semi <= pos + 3) malformed();
+        for (let i = pos + 3; i < semi; i++) {
+          const ch = value.charCodeAt(i);
+          const d = ch >= 48 && ch <= 57 ? ch - 48
+            : ch >= 65 && ch <= 70 ? ch - 55
+            : ch >= 97 && ch <= 102 ? ch - 87 : -1;
+          if (d < 0) malformed();
+          cp = cp * 16 + d;
+          if (cp > 0x10ffff) malformed();
+        }
+      } else {
+        if (semi <= pos + 2) malformed();
+        for (let i = pos + 2; i < semi; i++) {
+          const ch = value.charCodeAt(i);
+          if (ch < 48 || ch > 57) malformed();
+          cp = cp * 10 + (ch - 48);
+          if (cp > 0x10ffff) malformed();
+        }
+      }
+      if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp === 0xfffe || cp === 0xffff ||
+          (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13)) malformed();
+    } else {
+      const len = semi - pos - 1;
+      let ok = false;
+      if (len === 2) {
+        const c2 = value.charCodeAt(pos + 2);
+        ok = (c1 === 108 || c1 === 103) && c2 === 116; // lt, gt
+      } else if (len === 3) {
+        ok = c1 === 97 && value.charCodeAt(pos + 2) === 109 && value.charCodeAt(pos + 3) === 112; // amp
+      } else if (len === 4) {
+        ok = (c1 === 113 && value.charCodeAt(pos + 2) === 117 && value.charCodeAt(pos + 3) === 111 && value.charCodeAt(pos + 4) === 116) // quot
+          || (c1 === 97 && value.charCodeAt(pos + 2) === 112 && value.charCodeAt(pos + 3) === 111 && value.charCodeAt(pos + 4) === 115); // apos
+      }
+      if (!ok) malformed();
+    }
+    pos = semi + 1;
+  }
 }
 
 export function articleUrl(value) {
@@ -77,7 +128,7 @@ function article(item) {
 export function validNewsWindow(hit, query, ttl, maxAgeSec = null) {
   const age = Date.now() - Date.parse(hit.fetched);
   const maxMs = maxAgeSec != null ? maxAgeSec * 1000 : Math.min(ttl, 180) * 1000;
-  if (!(age>=0 && age<maxMs) || hit.sourceIssues || !Array.isArray(hit.rows) ||
+  if (!(age >= -60_000 && age < maxMs) || hit.sourceIssues || !Array.isArray(hit.rows) ||
       !hit.rows.length || hit.rows.length>50) return false;
   const seen = new Set();
   for (const row of hit.rows) {
@@ -145,33 +196,44 @@ function readFeed(xml, limit, podcast = null, capped = false) {
     if (raw.startsWith('<!--') || raw.startsWith('<?')) continue;
     const parent = stack.at(-1);
     if (!name) {
-      const cdata = raw.startsWith('<![CDATA[');
-      const text = cdata ? raw.slice(9, -3) : xmlText(raw);
-      if (parent?.field || parent?.state) parent.text += text;
-      else if ((!parent || ['rss','channel','item'].includes(parent.name)) && text.trim()) malformed();
+      if (parent?.field || parent?.state) {
+        parent.text += raw.startsWith('<![CDATA[') ? raw.slice(9, -3) : xmlText(raw);
+      } else if (!parent || parent.name === 'rss' || parent.name === 'channel' || parent.name === 'item') {
+        const text = raw.startsWith('<![CDATA[') ? raw.slice(9, -3) : xmlText(raw);
+        if (text.trim()) malformed();
+      } else if (!raw.startsWith('<![CDATA[') && raw.includes('&')) {
+        validateXmlEntities(raw);
+      }
       continue;
     }
     if (parent?.field || parent?.state || stack.length >= 32) malformed();
-    const attrs = Object.create(null);
-    attr.lastIndex = cursor;
-    for (let a; (a = attr.exec(xml));) {
-      if (a[1] in attrs) malformed();
-      attrs[a[1]] = xmlText(a[2] ?? a[3]);
-      cursor = attr.lastIndex;
+    let attrs = null;
+    let selfClosing = false;
+    if (xml.charCodeAt(cursor) === 62) {
+      cursor++;
+    } else {
+      attrs = Object.create(null);
+      attr.lastIndex = cursor;
+      for (let a; (a = attr.exec(xml));) {
+        if (a[1] in attrs) malformed();
+        attrs[a[1]] = xmlText(a[2] ?? a[3]);
+        cursor = attr.lastIndex;
+      }
+      end.lastIndex = cursor;
+      const finish = end.exec(xml);
+      if (!finish) malformed();
+      selfClosing = Boolean(finish[1]);
+      cursor = end.lastIndex;
     }
-    end.lastIndex = cursor;
-    const finish = end.exec(xml);
-    if (!finish) malformed();
-    cursor = end.lastIndex;
     if (!parent) {
       if (root || !(name==='rss' || (podcast && name==='feed'))) malformed();
       if (name==='feed') channel=true;
       root = true;
     } else if (podcast && parent.name==='rss' && name==='script' && !channel && !hasPresentation &&
-        attrs.xmlns==='http://www.w3.org/1999/xhtml' && /^https:\/\/[^\s]+$/.test(attrs.src || '')) {
+        attrs?.xmlns==='http://www.w3.org/1999/xhtml' && /^https:\/\/[^\s]+$/.test(attrs.src || '')) {
       // Some podcast hosts insert an empty XHTML element for web readers.
       // Consume just that element. Never request its source or interpret markup.
-      if (!finish[1]) {
+      if (!selfClosing) {
         const emptyClose = /\s*<\/script\s*>/y;
         emptyClose.lastIndex = cursor;
         if (!emptyClose.test(xml)) malformed();
@@ -184,11 +246,13 @@ function readFeed(xml, limit, podcast = null, capped = false) {
       if (channel || parent?.name !== 'rss') malformed();
       channel = true;
     }
-    if (/^(?:[\w.-]+:)?(?:errors?|fault|partial|incomplete|truncated)$/i.test(name)) malformed();
+    const commonTag = name === 'item' || name === 'title' || name === 'link' || name === 'pubDate' ||
+      name === 'description' || name === 'guid' || name === 'source' || name === 'channel' || name === 'rss';
+    if (!commonTag && /^(?:[\w.-]+:)?(?:errors?|fault|partial|incomplete|truncated)$/i.test(name)) malformed();
     const header = parent?.name==='channel' || (parent?.name==='feed' && stack.length===1);
     if (!podcast) {
-      if (/^(?:[\w.-]+:)?(?:entry|feed)$/i.test(name)) malformed();
-      if (name==='rss' || name==='channel' || name==='item') {
+      if (!commonTag && /^(?:[\w.-]+:)?(?:entry|feed)$/i.test(name)) malformed();
+      if (attrs && (name==='rss' || name==='channel' || name==='item')) {
         for (const key in attrs) if (stateField.test(key)) checkState(key,attrs[key]);
       }
     }
@@ -202,10 +266,10 @@ function readFeed(xml, limit, podcast = null, capped = false) {
       if ((header && name==='title') || ((header || owner) && name==='itunes:email')) field = podcast;
     }
     if (field && name in field) malformed();
-    if (field && name === 'source' && attrs.url !== undefined) item.sourceUrl = attrs.url.trim();
-    const state = !podcast && (header || parent?.name==='item') && stateField.test(name);
+    if (field && name === 'source' && attrs?.url !== undefined) item.sourceUrl = attrs.url.trim();
+    const state = !podcast && !commonTag && (header || parent?.name==='item') && stateField.test(name);
     stack.push({ name, field, state, text: '' });
-    if (finish[1]) close(name);
+    if (selfClosing) close(name);
   }
   if (!root || !channel || stack.length) malformed();
   return rows;

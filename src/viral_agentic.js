@@ -138,9 +138,10 @@ export async function compareTwoDomainsUcp(rawA, rawB, opts = null) {
   }
 
   const gate = createConcurrencyGate(4);
+  const probeSignal = opts?.signal ?? null;
   const [resA, resB] = await Promise.all([
-    auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq }),
-    auditUcpAndAgenticCommerce(`https://${domB}`, { gate, noCache: noCacheReq }),
+    auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq }, probeSignal),
+    auditUcpAndAgenticCommerce(`https://${domB}`, { gate, noCache: noCacheReq }, probeSignal),
   ]);
   if (resA.blocked_ssrf || resB.blocked_ssrf) return { error: 'Private, loopback, or forbidden domain blocked by SSRF guard.', status: 400 };
   if (incompleteUcp(resA) || incompleteUcp(resB)) {
@@ -155,7 +156,9 @@ export async function compareTwoDomainsUcp(rawA, rawB, opts = null) {
     summary: winner === 'tie' ? `${domA} and ${domB} tied at ${scoreA}/100 on Google UCP & AI-Search Readiness.` : `${winner} leads by +${margin} points (${Math.max(scoreA, scoreB)}/100 vs ${Math.min(scoreA, scoreB)}/100) on 2026 Google UCP & AI-Search Readiness.`,
     domain_a: resA, domain_b: resB,
   };
-  if (!noCacheReq && !resA.__privateUpstream && !resB.__privateUpstream) {
+  const upstreamPrivate = Boolean(resA.__privateUpstream || resB.__privateUpstream);
+  if (upstreamPrivate) Object.defineProperty(data, '__privateUpstream', { value: true, enumerable: false });
+  if (!noCacheReq && !upstreamPrivate) {
     memoSet(COMPARE_MEMO, key, { data: structuredClone(data), exp: Date.now() + 600_000 }, 128);
   }
   return data;

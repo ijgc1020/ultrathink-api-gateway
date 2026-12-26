@@ -282,6 +282,101 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
   if (lastEmit < len) parts.push(s.slice(lastEmit));
   return parts.join('');
 }
+/** Single-pass linear <template> stripper that skips <script>/<style> verbatim and tracks nested <template> depth. */
+export function stripTemplateKeepingScripts(html) {
+  const s = String(html || '');
+  if (!/<template[\s>/]/i.test(s)) return s;
+  const low = foldAsciiLower(s);
+  const len = s.length;
+  const skipRawBlock = (tagName, startIdx) => {
+    const closeNeedle = `</${tagName}`;
+    let pos = startIdx;
+    while (pos < len) {
+      const cIdx = low.indexOf(closeNeedle, pos);
+      if (cIdx === -1) return len;
+      if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) {
+        pos = cIdx + closeNeedle.length;
+        continue;
+      }
+      const cEnd = findTagEnd(s, cIdx);
+      return cEnd === -1 ? len : cEnd + 1;
+    }
+    return len;
+  };
+  const parts = [];
+  let lastEmit = 0;
+  let i = 0;
+  while (i < len) {
+    const lt = s.indexOf('<', i);
+    if (lt === -1) break;
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) { i = lt + 1; continue; }
+    let p = lt + 1;
+    while (p < gt && low.charCodeAt(p) <= 32) p++;
+    let endName = p;
+    while (endName < gt) {
+      const c = low.charCodeAt(endName);
+      if (c <= 32 || c === 47) break;
+      endName++;
+    }
+    const tagName = low.slice(p, endName);
+    if ((tagName === 'script' || tagName === 'style') && isTagBoundaryChar(low[endName])) {
+      i = s.charCodeAt(gt - 1) === 47 ? gt + 1 : skipRawBlock(tagName, gt + 1);
+      continue;
+    }
+    if (tagName === 'template' && isTagBoundaryChar(low[endName])) {
+      if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
+      parts.push(' ');
+      if (s.charCodeAt(gt - 1) === 47) {
+        i = gt + 1;
+        lastEmit = i;
+        continue;
+      }
+      let depth = 1;
+      let search = gt + 1;
+      while (depth > 0 && search < len) {
+        const tLt = s.indexOf('<', search);
+        if (tLt === -1) { search = len; break; }
+        const tGt = findTagEnd(s, tLt);
+        if (tGt === -1) { search = tLt + 1; continue; }
+        let tp = tLt + 1;
+        while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
+        const isClose = tp < tGt && low.charCodeAt(tp) === 47;
+        if (isClose) {
+          tp++;
+          while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
+        }
+        let tEnd = tp;
+        while (tEnd < tGt) {
+          const c = low.charCodeAt(tEnd);
+          if (c <= 32 || c === 47) break;
+          tEnd++;
+        }
+        const tName = low.slice(tp, tEnd);
+        if (!isClose && (tName === 'script' || tName === 'style') && isTagBoundaryChar(low[tEnd])) {
+          search = s.charCodeAt(tGt - 1) === 47 ? tGt + 1 : skipRawBlock(tName, tGt + 1);
+          continue;
+        }
+        if (tName === 'template' && isTagBoundaryChar(low[tEnd])) {
+          if (isClose) depth--;
+          else if (s.charCodeAt(tGt - 1) !== 47) depth++;
+        }
+        search = tGt + 1;
+      }
+      if (depth > 0) {
+        lastEmit = len;
+        break;
+      }
+      i = search;
+      lastEmit = i;
+      continue;
+    }
+    i = gt + 1;
+  }
+  if (lastEmit === 0) return s;
+  if (lastEmit < len) parts.push(s.slice(lastEmit));
+  return parts.join('');
+}
 export const safeDecodeUri = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 export const memoSet = (map, k, v, max = 256) => { if (!map.has(k) && map.size >= max) map.delete(map.keys().next().value); map.set(k, v); return v; };
 
@@ -487,7 +582,7 @@ export const jsonResponse = (data, status = 200, extraHeaders = {}) =>
 export const textResponse = (body, contentType, status = 200, extraHeaders = {}) =>
   new Response(body, { status, headers: { 'content-type': `${contentType}; charset=utf-8`, ...BASE_HEADERS, ...(contentType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}), ...(contentType === 'text/html' ? HTML_SEC_HEADERS : {}), ...extraHeaders } });
 
-async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null, decode = null) {
+async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null, prefix = null, decode = null, allowDecompressedGrow = false) {
   if (!body || typeof body.getReader !== 'function') return '';
   const reader = body.getReader(), chunks = [];
   let total = 0;
@@ -512,7 +607,7 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
       }
     }
   } finally { reader.releaseLock?.(); }
-  if (expectedBytes !== null && expectedBytes !== total) return null;
+  if (expectedBytes !== null && (allowDecompressedGrow ? !(total >= expectedBytes) : expectedBytes !== total)) return null;
   const merged = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
@@ -521,20 +616,31 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
 
 /** Stream-read an incoming HTTP request body with exact UTF-8 byte ceiling (blocks chunked OOM). */
 export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false, decode = null) {
-  const cl = Number(request.headers.get('content-length') || 0);
-  if (Number.isFinite(cl) && cl > maxBytes) {
+  const hasCl = request.headers.has('content-length');
+  const rawCl = hasCl ? String(request.headers.get('content-length') || '').trim() : '';
+  const validCl = /^\d+$/.test(rawCl);
+  const cl = validCl ? Number(rawCl) : NaN;
+  if (validCl && Number.isSafeInteger(cl) && cl > maxBytes) {
     request.body?.cancel?.().catch?.(() => {});
     return null;
   }
   // Encoded wire lengths are not comparable with a decompressed stream.
   const hasContentEncoding = Boolean(request.headers.get('content-encoding'));
-  const expected = checkLength && request.headers.has('content-length') && !hasContentEncoding ? cl : null;
+  const allowDecompressedGrow = checkLength === 'min';
+  let expected = null;
+  if (checkLength && hasCl && !hasContentEncoding) {
+    if (!validCl || !Number.isSafeInteger(cl)) {
+      request.body?.cancel?.().catch?.(() => {});
+      return null;
+    }
+    expected = cl;
+  }
   if (!request.body || typeof request.body.getReader !== 'function') {
     const txt = await request.text();
     const size = ENC.encode(txt).byteLength;
-    return size > maxBytes || (expected !== null && size !== expected) ? null : txt;
+    return size > maxBytes || (expected !== null && (allowDecompressedGrow ? !(size >= expected) : size !== expected)) ? null : txt;
   }
-  return readStream(request.body, maxBytes, true, expected, null, decode);
+  return readStream(request.body, maxBytes, true, expected, null, decode, allowDecompressedGrow);
 }
 
 const TRANSIENT_HTTP_STATUSES = new Set([0, 429, 502, 503, 504]);
@@ -591,7 +697,10 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
     const prefix = {};
-    const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, requireFull200, decode)
+    // When cfCacheTtl > 0, Cloudflare Workers may strip Content-Encoding while leaving the compressed
+    // wire Content-Length on a decompressed stream (total >= cl). Still reject truncated bodies (total < cl).
+    const checkLength = requireFull200 ? (cfCacheTtl > 0 ? 'min' : true) : false;
+    const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, checkLength, decode)
       : resp.body ? await readStream(resp.body, maxBytes, false, null, prefix) : await resp.text();
     if (text === null) {
       resp.body?.cancel?.().catch?.(() => {});

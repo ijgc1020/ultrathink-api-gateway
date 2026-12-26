@@ -228,7 +228,7 @@ test('Fuzz + Security: x402 parseAndMatchPaymentHeader & fromBase64Utf8 reject m
 
 test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-catalog, agent-skills & MCP 2025-11-25 structuredContent', async () => {
   const health = await (await call('/health')).json();
-  assert.equal(health.version, '4.12.0');
+  assert.equal(health.version, '4.13.0');
   assert.equal(health.mcp_strict_server_card_url, 'https://api.eurocompliancestudio.com/mcp/server-card');
   assert.equal(health.api_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/api-catalog');
   assert.equal(health.ai_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/ai-catalog.json');
@@ -238,7 +238,7 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.equal(cardRes.status, 200);
   assert.match(cardRes.headers.get('content-type') || '', /application\/mcp-server-card\+json/);
   const card = await cardRes.json();
-  assert.equal(card.serverInfo.version, '4.12.0');
+  assert.equal(card.serverInfo.version, '4.13.0');
   assert.equal(card.protocolVersion, '2025-11-25');
 
   const apiCatRes = await call('/.well-known/api-catalog');
@@ -248,11 +248,11 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.ok(Array.isArray(apiCat.linkset) && apiCat.linkset.length >= 1);
 
   const aiCat = await (await call('/.well-known/ai-catalog.json')).json();
-  assert.equal(aiCat.version, '4.12.0');
+  assert.equal(aiCat.version, '4.13.0');
   assert.ok(aiCat.mcp_server_card?.endsWith('/mcp/server-card'));
 
   const skillsIdx = await (await call('/.well-known/agent-skills/index.json')).json();
-  assert.equal(skillsIdx.version, '4.12.0');
+  assert.equal(skillsIdx.version, '4.13.0');
   assert.equal(skillsIdx.skills.length, 5);
 
   // MCP 2025-11-25 structuredContent on deterministic tool call

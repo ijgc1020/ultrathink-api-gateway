@@ -406,10 +406,12 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
     timeoutMs, maxBytes, requireFull200: true, headers: accept ? { accept } : {}, signal,
   }));
   // Chain legacy /.well-known/agent.json directly off agent-card.json so slow UCP/robots probes never stall A2A discovery.
+  // Skip sequential legacy fallback when agent-card.json timed out (0) or was blocked (403/429).
   const a2aChain = file('/.well-known/agent-card.json', 65_536, 3800, 'application/json').then(async (a2aResp) => {
     const modernA2a = !a2aResp.blocked_ssrf && observe(a2aResp, false, agentCard) === true;
-    const legacyA2a = (modernA2a || a2aResp.blocked_ssrf)
-      ? { ok: false, status: 0, text: '' }
+    const skipLegacy = modernA2a || a2aResp.blocked_ssrf || a2aResp.status === 0 || a2aResp.status === 403 || a2aResp.status === 429;
+    const legacyA2a = skipLegacy
+      ? { ok: false, status: a2aResp.status || 0, text: '' }
       : await file('/.well-known/agent.json', 65_536, 3800, 'application/json');
     return { a2aResp, modernA2a, legacyA2a };
   });

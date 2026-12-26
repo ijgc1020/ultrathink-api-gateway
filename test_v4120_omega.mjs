@@ -923,7 +923,7 @@ test('v4.12.0 P0-4: edge_cache nextRetryAt cooldown serves <5ms STALE-IF-ERROR, 
   clearTokenBackoff();
 });
 
-test('v4.12.0 P1-1: engineGoogleNews sends accept-encoding: identity strictly to news.google.com; engineShopify skips homepage on product failure', async (t) => {
+test('v4.12.0 P1-1 (updated v4.13.0): engineGoogleNews targets news.google.com/rss/search without identity encoding; engineShopify skips homepage on product failure', async (t) => {
   clearL1EdgeCache();
   const seen = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -942,7 +942,8 @@ test('v4.12.0 P1-1: engineGoogleNews sends accept-encoding: identity strictly to
   assert.equal(news.length, 1);
   assert.ok(seen.every((s) => s.url.includes('news.google.com/rss/search') && !s.url.includes('bing.com')));
   const newsHdrs = seen[0].headers;
-  assert.equal(newsHdrs['accept-encoding'] || newsHdrs['Accept-Encoding'], 'identity');
+  assert.equal(newsHdrs['accept-encoding'] || newsHdrs['Accept-Encoding'], undefined);
+  assert.match(newsHdrs['user-agent'] || '', /UltrathinkEdge\/4\.13/);
 
   seen.length = 0;
   const shop = await engineShopify({ stores: ['broken-store.example.com'], limit: 20, shared: true });

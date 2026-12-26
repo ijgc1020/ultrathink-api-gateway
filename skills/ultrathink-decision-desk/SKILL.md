@@ -4,7 +4,7 @@ description: Choose an Ultrathink REST demo or MCP tool for SEC filings, market 
 license: MIT
 metadata:
   author: Ultrathink Labs
-  version: "4.12.0"
+  version: "4.13.0"
   homepage: https://api.eurocompliancestudio.com/benchmarks
 ---
 

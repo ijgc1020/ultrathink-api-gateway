@@ -3,7 +3,7 @@
   "name": "io.github.ijgc1020/ultrathink-api-gateway",
   "title": "Ultrathink Agent Decision Desk & EuroCompliance MCP (41 Tools)",
   "description": "41 MCP tools + 6 scoped verticals (/mcp/desk,/sec,/markets,/crypto,/eu,/web): SEC, Crypto, EU.",
-  "version": "4.12.0",
+  "version": "4.13.0",
   "websiteUrl": "https://eurocompliancestudio.com",
   "repository": {
     "url": "https://github.com/ijgc1020/ultrathink-api-gateway",

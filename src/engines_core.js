@@ -218,8 +218,11 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 5500, totalTimeoutMs: 9500, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
-      headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8', 'accept-encoding': 'identity' },
+      maxBytes: 1_500_000, timeoutMs: 5500, totalTimeoutMs: 9500, retries: 1, retryStatuses: [0, 502, 504], redirect: 'manual', requireFull200: true,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (compatible; UltrathinkEdge/4.13; +https://eurocompliancestudio.com/integrations#help)',
+        accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8',
+      },
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });
     const type = r.headers?.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -709,10 +712,11 @@ export async function scanPurchases(limit, signal) {
 }
 
 /** 10. Biotech Phase-3 industry clinical trial completion catalysts. */
+const BIOTECH_FIELDS = 'NCTId,BriefTitle,LeadSponsorName,OverallStatus,PrimaryCompletionDate,Condition';
 export async function engineBiotech({ condition = '', limit = 15 }) {
   const safeLimit = clampInt(limit, 15, 1, 50);
   const condQ = condition ? `&query.cond=${encodeURIComponent(condition)}` : '';
-  const r = await fetchJson(`https://clinicaltrials.gov/api/v2/studies?filter.overallStatus=ACTIVE_NOT_RECRUITING,RECRUITING&query.term=AREA[Phase]PHASE3+AND+AREA[LeadSponsorClass]INDUSTRY${condQ}&pageSize=${safeLimit}`, { cfCacheTtl: 300 });
+  const r = await fetchJson(`https://clinicaltrials.gov/api/v2/studies?filter.overallStatus=ACTIVE_NOT_RECRUITING,RECRUITING&query.term=AREA[Phase]PHASE3+AND+AREA[LeadSponsorClass]INDUSTRY${condQ}&pageSize=${safeLimit}&fields=${BIOTECH_FIELDS}`, { cfCacheTtl: 300 });
   const studies = r.data?.studies;
   if (!completeJson(r) || !validPage(studies, r.data.totalCount) || (!studies.length && r.data.nextPageToken) ||
       studies.some(study => {

@@ -2522,6 +2522,10 @@ const X402_BAZAAR = [
   },
 ];
 
+export function generateX402CatalogData() {
+  return X402_BAZAAR.map(({ inputSchema: _omit, ...rest }) => rest);
+}
+
 export function generateUiBundle() {
   const liteUtil = minJs(`${CORE_HELPERS_JS}\n${makeCmdJs(CMD_CORE)}`);
   const clientUtil = minJs(`${CORE_HELPERS_JS}\n${EXTRA_HELPERS_JS}\n${makeCmdJs(CMD_STATIC)}`);
@@ -2529,7 +2533,6 @@ export function generateUiBundle() {
     throw new Error("Chesterton's Fence violated: clientUtil missing function esc(");
   }
   return {
-    faviconSvg: FAVICON_SVG,
     icons: ICONS,
     cmdCoreCount: CMD_CORE.length,
     cmdStaticCount: CMD_STATIC.length,
@@ -2569,6 +2572,5 @@ export function generateUiBundle() {
     },
     prose: PROSE,
     tpl: TPL,
-    x402: X402_BAZAAR,
   };
 }

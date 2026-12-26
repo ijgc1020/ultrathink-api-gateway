@@ -109,6 +109,7 @@ function sampleAllowed(input, options, fields, max) {
   const rest = input instanceof URLSearchParams;
   const seen = new Set();
   for (const [key,value] of rest ? input : Object.entries(input)) {
+    if (rest && /^(?:utm_|fbclid$)/i.test(key)) continue;
     if (!fields.includes(key) || seen.has(key)) return false;
     seen.add(key);
     if (key==='limit') {
@@ -131,8 +132,9 @@ export async function readNews(input, options) {
   }
   const fields = [rest ? 'q' : 'queries', ...newsFields];
   // An unrecognized search must never turn into a successful sample.
-  // Keep explicit REST searches with unrelated tracking fields private.
+  // Keep explicit REST searches with unrelated tracking fields private, while ignoring harmless utm_*/fbclid.
   for (const key of rest ? input.keys() : Object.keys(input)) {
+    if (rest && /^(?:utm_|fbclid$)/i.test(key)) continue;
     const extra = !fields.includes(key);
     if (extra && (!rest || example || /^(q|query|queries|keywords|search)$/i.test(key))) {
       throw Object.assign(new Error(rest ? 'Use q for news searches. Omit it only for the NVIDIA example.'
@@ -152,7 +154,11 @@ export async function readNews(input, options) {
     country:input.get('country') ?? undefined, lang:input.get('lang') ?? undefined,
     limit:clampInt(rawLimit,15,1,50),
   } : input;
-  const {queries='NVIDIA',when='7d',country='US',lang='en'} = args;
+  const rawQueries = args.queries ?? 'NVIDIA';
+  const queriesLow = typeof rawQueries === 'string' ? rawQueries.trim().toLowerCase() : '';
+  const queries = queriesLow === 'nvidia' ? 'NVIDIA' : queriesLow === 'commerce' ? 'commerce' : rawQueries;
+  const normArgs = queries === rawQueries ? args : { ...args, queries };
+  const {when='7d',country='US',lang='en'} = normArgs;
   const shared = sampleAllowed(input,options,fields,50) &&
     (queries==='NVIDIA' || queries==='commerce') && when==='7d' && country==='US' && lang==='en';
   try {
@@ -161,13 +167,13 @@ export async function readNews(input, options) {
       // The upstream RSS URL is independent of limit. Validate the whole
       // response once and slice an isolated view for each REST/MCP caller.
       const window = await publicRead(['news-v2',queries],options,
-        ()=>engineGoogleNews({...args,limit:50,shared:true}),null,
+        ()=>engineGoogleNews({...normArgs,limit:50,shared:true}),null,
         (hit,isStale)=>validNewsWindow(hit,queries,options.cacheSeconds,isStale ? Math.min(options.cacheSeconds,180) + FREE_FEED_STALE_IF_ERROR_SEC : null));
       data = window.slice(0,clampInt(rawLimit,15,1,50));
       if (window.feed) data.feed = window.feed;
       if (window.stale) { data.stale = true; data.fetchedAt = window.fetchedAt; }
     } else {
-      data = await engineGoogleNews(args);
+      data = await engineGoogleNews(normArgs);
     }
     if (example) data.exampleQuery='NVIDIA';
     return data;

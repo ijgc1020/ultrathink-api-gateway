@@ -10,7 +10,8 @@ import { generateOpenApiTemplate } from './openapi_source.mjs';
 import { GAP_TOOLS_RAW, PSEO_RAW } from './catalog_sources.mjs';
 import { generateMcpMeta } from './mcp_meta_source.mjs';
 import { generateWooPluginPhp, INTEGRATIONS_PAGE_DATA, LEGAL_PAGES_DATA } from './static_pages_source.mjs';
-import { generateUiBundle } from './ui_bundle_source.mjs';
+import { generateUiBundle, generateX402CatalogData } from './ui_bundle_source.mjs';
+import { applyX402Catalog } from '../src/x402.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = join(ROOT, 'assets', '_internal');
@@ -18,6 +19,8 @@ const CHECK = process.argv.includes('--check');
 
 const actorsRaw = JSON.parse(readFileSync(join(ROOT, 'data', 'actors.json'), 'utf8'));
 const ucpRaw = JSON.parse(readFileSync(join(ROOT, 'data', 'ucp.json'), 'utf8'));
+const x402Data = generateX402CatalogData();
+applyX402Catalog(x402Data);
 
 const outputs = new Map([
   ['actors.json', JSON.stringify(actorsRaw)],
@@ -30,6 +33,7 @@ const outputs = new Map([
   ['integrations.json', JSON.stringify(INTEGRATIONS_PAGE_DATA)],
   ['woo_plugin.php', generateWooPluginPhp()],
   ['ui_bundle.json', JSON.stringify(generateUiBundle())],
+  ['x402.json', JSON.stringify(x402Data)],
 ]);
 
 if (!CHECK) mkdirSync(OUT_DIR, { recursive: true });

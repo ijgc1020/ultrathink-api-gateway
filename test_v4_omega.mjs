@@ -201,7 +201,7 @@ test('v4.0 P0-2: engineTokenVerdict stale-if-error covers dex-v1 & rc-v1 ONLY wh
   clearTokenBackoff();
 });
 
-test('v4.0 P0-3: engineGoogleNews raises timeout budget to >= 5500ms while preserving accept-encoding: identity', async (t) => {
+test('v4.0 P0-3 (reconciled v4.13.0): engineGoogleNews raises timeout budget to >= 5500ms while enabling gzip via checkLength="min"', async (t) => {
   const origSetTimeout = globalThis.setTimeout;
   const seenDelays = [];
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
@@ -218,7 +218,7 @@ test('v4.0 P0-3: engineGoogleNews raises timeout budget to >= 5500ms while prese
   });
   const rows = await engineGoogleNews({ query: 'NVIDIA', when: '7d', limit: 2 });
   assert.equal(rows.length, 1);
-  assert.equal(seenHeaders['accept-encoding'], 'identity');
+  assert.equal(seenHeaders['accept-encoding'], undefined);
   assert.ok(seenDelays.some((ms) => ms >= 5500), `Expected engineGoogleNews per-attempt timeout >= 5500ms, got ${JSON.stringify(seenDelays)}`);
 });
 

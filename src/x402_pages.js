@@ -7,9 +7,9 @@ import { SEC_TRIAL_URL, trialHtml } from './trial.js';
  * - /skill.md (Plug-and-play SKILL.md for Claude/Codex/Cursor/OpenClaw agents)
  */
 
-import { BASE_NETWORK, BASE_USDC_ASSET, buildPaymentRequiredObject, getFacilitatorList, getPayToConfig, SOLANA_NETWORK, SOLANA_USDC_ASSET, X402_ENDPOINTS, X402_VERSION } from './x402.js';
+import { BASE_NETWORK, BASE_USDC_ASSET, buildPaymentRequiredObject, getFacilitatorList, getPayToConfig, onX402CatalogHydrate, SOLANA_NETWORK, SOLANA_USDC_ASSET, X402_ENDPOINTS, X402_VERSION } from './x402.js';
 import { SCOPED_MCP_ENDPOINTS } from './engines_ucp.js';
-import { getUiBundle, onUiBundleHydrate } from './ui_bundle.js';
+import { getUiBundle } from './ui_bundle.js';
 import { getDirectProCheckoutUrl } from './utils.js';
 
 // Keep the HTML trial reachable when agents carry an Accept header for Markdown or JSON.
@@ -40,9 +40,9 @@ export const BENCHMARK_ROWS = [
   return { vertical, ours:spec.path, ourPriceUsd:spec.priceUsd, ourChains:'Base + Solana USDC',
     miss_ms, hit_median_ms, coverage:spec.description };
 });
-onUiBundleHydrate((b) => {
+onX402CatalogHydrate((rows) => {
   for (const row of BENCHMARK_ROWS) {
-    const spec = b.x402.find((r) => r.path === row.ours);
+    const spec = rows.find((r) => r.path === row.ours);
     if (spec) row.coverage = spec.description;
   }
 });
