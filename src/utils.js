@@ -378,7 +378,8 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
       if (tags.has(tagName) && isTagBoundaryChar(low[endName])) {
         if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
         parts.push(' ');
-        if (s.charCodeAt(gt - 1) === 47) {
+        // HTML5 raw-text / template elements cannot self-close with `/>`.
+        if (s.charCodeAt(gt - 1) === 47 && tagName !== 'script' && tagName !== 'style' && tagName !== 'template' && tagName !== 'noscript' && tagName !== 'iframe') {
           i = gt + 1;
           lastEmit = i;
           continue;
@@ -705,8 +706,8 @@ function isForbiddenHost(hostname) {
   const h = raw.replace(/\.$/, '');
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
-    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' || h === 'rbndr.us' ||
-    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st|rbndr\.us)$/.test(h)
+    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'metadata.azure.com' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' || h === 'rbndr.us' ||
+    /\.(localhost|local|internal|intranet|corp|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st|rbndr\.us)$/.test(h)
   ) return true;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return isPrivateIpv4(h);
   const lastLabel = h.slice(h.lastIndexOf('.') + 1);
@@ -798,13 +799,46 @@ export async function readBoundedText(request, maxBytes = 1_048_576, checkLength
 const TRANSIENT_HTTP_STATUSES = new Set([0, 429, 502, 503, 504]);
 const MAX_RETRY_AFTER_MS = 2000;
 
-export function parseRetryAfterMs(headers) {
+const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+const IMF_FIXDATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const RFC850_DATE_RE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const ASCTIME_DATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?: (\d)|(\d{2})) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
+function parseStrictUtcCalendar(year, monthIdx, day, hh, mm, ss) {
+  if (hh > 23 || mm > 59 || ss > 59 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, monthIdx, day, hh, mm, ss);
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== monthIdx || d.getUTCDate() !== day) return null;
+  return ms;
+}
+
+export function parseRetryAfterMs(headers, nowMs = Date.now()) {
   const raw = headers?.get?.('retry-after');
-  if (!raw) return null;
-  const trimmed = String(raw).trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  const dt = Date.parse(trimmed);
-  return Number.isFinite(dt) ? Math.max(0, dt - Date.now()) : null;
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const ms = Number(trimmed) * 1000;
+    return Number.isFinite(ms) ? ms : Number.MAX_SAFE_INTEGER;
+  }
+  if (!Number.isFinite(nowMs)) return null;
+  let at = null;
+  let m;
+  if ((m = IMF_FIXDATE_RE.exec(trimmed))) {
+    at = parseStrictUtcCalendar(Number(m[3]), HTTP_MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  } else if ((m = RFC850_DATE_RE.exec(trimmed))) {
+    // RFC 9110 §5.6.7: 2-digit year within sliding 50-year window around current UTC year.
+    const nowYear = new Date(nowMs).getUTCFullYear();
+    const century = Math.floor(nowYear / 100) * 100;
+    let year = century + Number(m[3]);
+    if (year > nowYear + 50) year -= 100;
+    else if (year <= nowYear - 50) year += 100;
+    at = parseStrictUtcCalendar(year, HTTP_MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+  } else if ((m = ASCTIME_DATE_RE.exec(trimmed))) {
+    at = parseStrictUtcCalendar(Number(m[7]), HTTP_MONTHS[m[1]], Number(m[2] ?? m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+  }
+  return at === null ? null : Math.max(0, at - nowMs);
 }
 
 function computeRetryDelayMs(headers, attempt, remainingBudgetMs) {

@@ -64,9 +64,30 @@ const SELF_SITE_HOST_RE = /^(?:www\.)?eurocompliancestudio\.com$/i;
 const SELF_UI_TOOLS = new Set(['seo_geo_audit', 'eu_site_compliance', 'generate_bfsg_statement', 'company_compliance_dd', 'safe_web_extract']);
 const SELF_UI_URL_ONLY_TOOLS = new Set(['generate_bfsg_statement', 'safe_web_extract']);
 const MCP_META_CALL_TOOLS = new Set(['calculate_import_duty', 'eu_latam_kyb_registry']);
-function targetsOwnSite(value) {
+function hostTargetsOwnSite(raw, allowCsv = false) {
+  if (typeof raw !== 'string') return false;
+  const parts = allowCsv ? raw.split(',') : [raw];
+  for (const part of parts) {
+    const s = part.trim();
+    if (!s) continue;
+    try {
+      const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+      if (SELF_SITE_HOST_RE.test(u.hostname)) return true;
+    } catch {}
+  }
+  return false;
+}
+function targetsOwnSite(value, allowCsv = false) {
   if (!value) return false;
-  return /eurocompliancestudio\.com/i.test(typeof value === 'string' ? value : JSON.stringify(value));
+  if (typeof value === 'string') return hostTargetsOwnSite(value, allowCsv);
+  if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const csv = allowCsv || k === 'urls';
+      if (hostTargetsOwnSite(v, csv)) return true;
+      if (Array.isArray(v) && v.some((item) => hostTargetsOwnSite(item, false))) return true;
+    }
+  }
+  return false;
 }
 const SITE_PAGES = new Set(['/actors', '/integrations', '/privacy', '/terms', '/contact', '/impressum', '/accessibility', '/barrierefreiheit', '/ucp-leaderboard', '/benchmarks', '/sitemap.xml', '/feed.xml', '/compare']);
 const SITE_ORIGIN = 'https://eurocompliancestudio.com';
@@ -679,7 +700,7 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
       if (MCP_META_CALL_TOOLS.has(params.name)) await ensureMcpMeta(env?.ASSETS);
       const hasStr = (v) => typeof v === 'string' && v.trim().length > 0;
       const needsDefaultSelfUi = SELF_UI_URL_ONLY_TOOLS.has(params.name) && !hasStr(args?.url);
-      if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args) || needsDefaultSelfUi)) {
+      if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args, params.name === 'seo_geo_audit') || needsDefaultSelfUi)) {
         await ensureUiAssets(env?.ASSETS);
       }
       const options = requestOptions(request,env,ctx);
@@ -1145,7 +1166,7 @@ export default {
         // Pin the immutable weekly file before consulting the response cache.
         // An unavailable signal is part of this dated record, not a live error.
         if (
-          (path === '/v1/seo-geo-audit' && targetsOwnSite(sp.get('urls') || sp.get('url'))) ||
+          (path === '/v1/seo-geo-audit' && targetsOwnSite(sp.get('urls') || sp.get('url'), true)) ||
           (path === '/v1/eu-site-compliance' && targetsOwnSite(sp.get('url') || sp.get('domain'))) ||
           (path === '/v1/bfsg-statement' && (!sp.get('url')?.trim() || targetsOwnSite(sp.get('url'))))
         ) {

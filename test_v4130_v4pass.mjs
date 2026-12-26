@@ -296,8 +296,11 @@ test('v4.13.0 Fix 4: HTS newestReststopEdition accepts pre-parsed array, L2 cach
   clearHtsScheduleCache();
 
   // Static invariant checks on scripts/publish_hts_attestation.mjs
+  // fetchRequired & fetchReststopWithRetries keep gzip enabled; verifyArchiveJsonArtifact uses identity for Range: bytes=0-2047.
   const attestorSrc = readFileSync(new URL('./scripts/publish_hts_attestation.mjs', import.meta.url), 'utf8');
-  assert.ok(!attestorSrc.includes("'accept-encoding': 'identity'"), 'publish_hts_attestation.mjs must remove accept-encoding: identity');
+  const beforeVerify = attestorSrc.slice(0, attestorSrc.indexOf('async function verifyArchiveJsonArtifact'));
+  assert.ok(!beforeVerify.includes("'accept-encoding': 'identity'"), 'fetchRequired & fetchReststopWithRetries must keep gzip enabled');
+  assert.ok(attestorSrc.slice(attestorSrc.indexOf('async function verifyArchiveJsonArtifact')).includes("'accept-encoding': 'identity'"), 'verifyArchiveJsonArtifact must send identity with Range');
   assert.match(attestorSrc, /EuroComplianceStudio-HTS-Attestor\/4\.13\.0/);
   assert.match(attestorSrc, /ARCHIVE_UA\s*=\s*'Mozilla\/5\.0/);
   assert.match(attestorSrc, /25_000/);

@@ -221,7 +221,7 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
         const remaining = expires - now;
         const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.scan?.checked_at || new Date(now).toISOString();
         if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, false))) {
-          const l1StaleUntil = staleSec > 0
+          const l1StaleUntil = staleSec > 0 && !parsed?.stale
             ? (Number.isFinite(staleUntil) && staleUntil > 0 ? staleUntil : expires + staleSec * 1000)
             : 0;
           l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt, 0, {
@@ -231,7 +231,7 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
           return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
         }
         if (staleSec > 0 && !staleCandidate && Number.isFinite(staleUntil) && staleUntil > now
-            && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, true))) {
+            && isCacheablePayload(parsed) && !parsed?.stale && (!acceptRegional || acceptRegional(parsed, true))) {
           staleCandidate = { data: parsed, fetchedAt, staleUntil, fromL1: false };
         }
       } else {

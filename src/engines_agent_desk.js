@@ -1343,23 +1343,17 @@ function isValidKalshiIndex(d) {
 }
 
 async function fetchKalshiMarkets(shared = false, ctx = null) {
-  let count = 0;
-  let byTitle = null;
   if (shared) {
     const cached = await runEdgeCached('kalshi-index-v1', 45, async () => {
       const idx = await fetchKalshiCompactIndex();
       return idx ? { count: idx.count, entries: idx.entries } : { partial: true };
     }, ctx, isValidKalshiIndex, { clone: false });
     if (!isValidKalshiIndex(cached?.data)) return null;
-    count = cached.data.count;
-    byTitle = new Map(cached.data.entries);
-  } else {
-    const idx = await fetchKalshiCompactIndex();
-    if (!idx) return null;
-    count = idx.count;
-    byTitle = idx.byTitle;
+    return { expires: Date.now() + KALSHI_CACHE_TTL_MS, count: cached.data.count, byTitle: new Map(cached.data.entries) };
   }
-  const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, count, byTitle };
+  const idx = await fetchKalshiCompactIndex();
+  if (!idx) return null;
+  const entry = { expires: Date.now() + KALSHI_CACHE_TTL_MS, count: idx.count, byTitle: idx.byTitle };
   kalshiCache = entry;
   return entry;
 }
@@ -1370,12 +1364,12 @@ async function matchKalshiMarket(question, polyYesMid, endMs, shared = false, ct
     yes_ask_size: null, yes_bid_size: null, prob_diff_bps: null, spread_vs_polymarket_bps: null, similarity_score: 0,
   };
   const now = Date.now();
-  let cache = kalshiCache;
-  if (now >= cache.expires || !cache.count) {
+  let cache = shared ? await fetchKalshiMarkets(true, ctx) : kalshiCache;
+  if (!shared && (now >= cache.expires || !cache.count)) {
     // IoContext-safe: each request owns its own fetch I/O context.
-    cache = await fetchKalshiMarkets(shared, ctx);
-    if (!cache) return { ...empty, status: 'unavailable' };
+    cache = await fetchKalshiMarkets(false, ctx);
   }
+  if (!cache) return { ...empty, status: 'unavailable' };
   const title = normalizedTitle(question);
   if (!title || !Number.isFinite(endMs) || endMs <= now) return empty;
   const bucket = cache.byTitle.get(title);
@@ -2330,9 +2324,16 @@ function decodeHtmlEntities(str) {
 const SKIP_BLOCK_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
 const BLOCK_NEWLINE_TAGS = new Set(['p', 'div', 'section', 'article', 'br', 'tr', '/h1', '/h2', '/h3']);
 const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-const HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*[+-]?(?:0(?:\.0+)?|\.0+)%?(?:\s*[;!]|$)|font-size\s*:\s*[+-]?(?:0(?:\.0+)?|\.0+)(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|text-indent\s*:\s*-\d{4,})/i;
+const HIDDEN_STYLE_RE = /(?<![a-z0-9_-])(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*[+-]?(?:0(?:\.0+)?|\.0+)%?(?:\s*[;!]|$)|font-size\s*:\s*[+-]?(?:0(?:\.0+)?|\.0+)(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|clip\s*:\s*rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)|transform\s*:\s*scale(?:3d|x|y)?\(\s*0(?:\.0+)?(?:\s*[,)])|color\s*:\s*transparent\b|(?:text-indent|left|top)\s*:\s*-\d{4,}|(?:max-height|height)\s*:\s*0(?:px|em|rem|pt|%)?\s*;[^]{0,160}(?<![a-z0-9_-])overflow\s*:\s*hidden|overflow\s*:\s*hidden\s*;[^]{0,160}(?<![a-z0-9_-])(?:max-height|height)\s*:\s*0(?:px|em|rem|pt|%)?(?:\s*[;!]|$))/i;
 const HIDDEN_BOOL_ATTR_RE = /(?:^|\s)hidden(?:\s*=|\s|\/|$)/i;
-const HIDDEN_PAYLOAD_RE = /(?:ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above)|system\s+prompt|override\s+instructions|developer\s+instructions|disregard\s+(?:(?:all|the)\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)|new\s+system\s+instructions)/i;
+const HIDDEN_PAYLOAD_RE = /(?:ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above)|system\s+prompt|override\s+(?:(?:the|your|all)\s+)?(?:(?:system|safety|developer)\s+)?(?:instructions|prompt|rules)|developer\s+instructions|disregard\s+(?:(?:all|the)\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)|new\s+system\s+instructions)/i;
+const decodeCssEscapes = (str) => (str.includes('\\')
+  ? str.replace(/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\f\r ])?|([^\r\n\f]))/g, (_, hex, ch) => {
+    if (ch !== undefined) return ch;
+    const cp = parseInt(hex, 16);
+    return cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : '';
+  })
+  : str);
 
 export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
   const s = String(html || '');
@@ -2395,7 +2396,7 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
     }
     const tagName = low.slice(p, endName);
     if (SKIP_BLOCK_TAGS.has(tagName)) {
-      if (s.charCodeAt(gt - 1) === 47) { i = gt + 1; continue; }
+      if (s.charCodeAt(gt - 1) === 47 && tagName === 'svg') { i = gt + 1; continue; }
       const closeNeedle = `</${tagName}`;
       let searchClose = gt + 1;
       let closedAt = -1;
@@ -2509,7 +2510,6 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
     if (!tagName) { pos = gt + 1; continue; }
 
     if (!isClose && (tagName === 'script' || tagName === 'style' || tagName === 'template')) {
-      if (s.charCodeAt(gt - 1) === 47) { pos = gt + 1; continue; }
       const closeNeedle = `</${tagName}`;
       let searchClose = gt + 1;
       let closedAt = -1;
@@ -2569,7 +2569,8 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
       if (hasStyle || hasHidden) {
         const attrRaw = s.slice(endName, gt);
         const styleVal = hasStyle ? extractAttrLinear(attrRaw, 'style') : '';
-        const normStyle = styleVal ? decodeHtmlEntities(styleVal).replace(/\/\*[\s\S]*?\*\//g, '') : '';
+        // Strip CSS comments before decoding CSS escapes (CSS Syntax L3: escapes never form comment delimiters).
+        const normStyle = styleVal ? decodeCssEscapes(decodeHtmlEntities(styleVal).replace(/\/\*[\s\S]*?\*\//g, '')) : '';
         let isHidden = Boolean(normStyle && HIDDEN_STYLE_RE.test(normStyle));
         if (!isHidden && hasHidden) {
           const attrLow = low.slice(endName, gt);

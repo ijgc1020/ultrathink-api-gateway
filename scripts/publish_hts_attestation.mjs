@@ -81,6 +81,7 @@ async function verifyArchiveJsonArtifact(url, fetchImpl, timeoutMs = 15_000) {
     headers: {
       'user-agent': ARCHIVE_UA,
       accept: 'application/json',
+      'accept-encoding': 'identity',
       range: 'bytes=0-2047',
     },
     redirect: 'manual',
