@@ -107,7 +107,9 @@ async function verifyOidcAttestationDetailed(attText, jwksText, now = Date.now()
   }
   if (hasRepeatedJsonKeys(rawAtt) || hasRepeatedJsonKeys(rawJwks)) return { ok: false, reason: 'dup_keys' };
   if (!att || typeof att !== 'object' || Array.isArray(att) || att.v !== 1) return { ok: false, reason: 'bad_schema' };
-  if (!Array.isArray(att.sources) || !att.sources.includes('usitc_reststop') || !att.sources.includes('usitc_archive')) return { ok: false, reason: 'bad_sources' };
+  const hasArch = Array.isArray(att.sources) && att.sources.includes('usitc_archive');
+  const hasDualEvidence = hasArch && (att.sources.includes('usitc_reststop') || att.sources.includes('usitc_archive_json_verified'));
+  if (!hasDualEvidence) return { ok: false, reason: 'bad_sources' };
   if (typeof att.edition !== 'string' || !EDITION_RE.test(att.edition)) return { ok: false, reason: 'bad_edition' };
   if (typeof att.published !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(att.published)) return { ok: false, reason: 'bad_published' };
   if (typeof att.url !== 'string' || !/^https:\/\/www\.usitc\.gov\/sites\/default\/files\/tata\/hts\/[a-z0-9_]+\.json$/i.test(att.url)) return { ok: false, reason: 'bad_url' };
@@ -272,9 +274,9 @@ async function schedule() {
     }
     // Fail closed if official reststop API returned a valid non-empty JSON array that our validator rejected
     // (never let a lagging HTML archive page override an authoritative API rejection).
-    if (!latest && !restAuthoritativeJson && rest.status !== 503 && rest.status !== 0 && new Date(doneAt).getUTCFullYear() >= editionYear) {
+    if (!latest && !restAuthoritativeJson && new Date(doneAt).getUTCFullYear() >= editionYear) {
       const arch = await fetchText(archiveURL, {
-        maxBytes: 512000, timeoutMs: 4200, requireComplete: true,
+        maxBytes: 512000, timeoutMs: rest.status === 0 ? 3200 : 4200, requireComplete: true,
         headers: {
           'user-agent': 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Check/1.0)',
           accept: 'text/html',

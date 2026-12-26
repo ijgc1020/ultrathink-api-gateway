@@ -15,8 +15,8 @@ const csvEscape = (val) => {
   const c0 = raw.charCodeAt(0);
   if (c0 === 61 || c0 === 43 || c0 === 64 || c0 === 45) {
     s = "'" + raw;
-  } else if (c0 <= 32 || c0 > 127) {
-    if (/^[\s\p{Cf}]*[=+\-@]/u.test(raw.normalize('NFKC'))) s = "'" + raw;
+  } else if (c0 <= 32 || c0 >= 127) {
+    if (/^[\s\p{Cf}\p{Cc}]*[=+\-@]/u.test(raw.normalize('NFKC'))) s = "'" + raw;
   }
   let needsQuote = false;
   let hasQuote = false;
@@ -126,9 +126,12 @@ export function buildWooCommerceUcpBundle({ storeUrl = 'https://your-woo-store.c
 
 /** Audit & Sanitize a Shopify products_export.csv for 10-digit HTS truncation & stripped leading zeros. */
 export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
+  if (typeof rawCsv !== 'string') {
+    return { valid: false, rows_checked: 0, issues: [], error: 'Supply CSV text as a string.' };
+  }
   // Single-pass slice-based CSV parser keeping newlines inside quoted product descriptions in the same record.
-  const rawStr = String(rawCsv || '');
-  const text = rawStr.charCodeAt(0) === 0xFEFF ? rawStr.slice(1) : rawStr;
+  const text = rawCsv.charCodeAt(0) === 0xFEFF ? rawCsv.slice(1) : rawCsv;
+  const crOnly = !text.includes('\n') && text.includes('\r');
   const len = text.length;
   const rows = [];
   let i = 0;
@@ -163,7 +166,7 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
         // Consume any stray characters before delimiter/newline (rare malformed CSV, including lone \r)
         if (i < len) {
           const ch = text.charCodeAt(i);
-          const isLineBreak = ch === 10 || (ch === 13 && (i + 1 >= len || text.charCodeAt(i + 1) === 10));
+          const isLineBreak = ch === 10 || (ch === 13 && (crOnly || i + 1 >= len || text.charCodeAt(i + 1) === 10));
           if (ch !== 44 && !isLineBreak) {
             let inQ = false;
             while (i < len) {
@@ -172,7 +175,7 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
                 if (inQ && i + 1 < len && text.charCodeAt(i + 1) === 34) { cur += '"'; i += 2; continue; }
                 inQ = !inQ;
                 i++;
-              } else if (!inQ && (c === 44 || c === 10)) break;
+              } else if (!inQ && (c === 44 || c === 10 || (crOnly && c === 13))) break;
               else { cur += text[i]; i++; }
             }
             if (inQ) { unclosed = true; break; }
@@ -181,34 +184,16 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
         }
         row.push(cur);
       } else {
+        // RFC 4180 unquoted field: mid-field quotes (e.g. `10" Widget`) are literal characters, never quote toggles.
         const start = i;
-        let hasQuote = false;
         while (i < len) {
           const c = text.charCodeAt(i);
-          if (c === 44 || c === 10) break;
-          if (c === 34) { hasQuote = true; break; }
+          if (c === 44 || c === 10 || (crOnly && c === 13)) break;
           i++;
         }
-        if (!hasQuote) {
-          const isRowEnd = i >= len || text.charCodeAt(i) !== 44;
-          const end = isRowEnd && i > start && text.charCodeAt(i - 1) === 13 ? i - 1 : i;
-          row.push(text.slice(start, end));
-        } else {
-          let cur = text.slice(start, i);
-          let inQ = false;
-          while (i < len) {
-            const c = text.charCodeAt(i);
-            if (c === 34) {
-              if (inQ && i + 1 < len && text.charCodeAt(i + 1) === 34) { cur += '"'; i += 2; continue; }
-              inQ = !inQ;
-              i++;
-            } else if (!inQ && (c === 44 || c === 10)) break;
-            else { cur += text[i]; i++; }
-          }
-          if (inQ) { unclosed = true; break; }
-          if ((i >= len || text.charCodeAt(i) !== 44) && cur.endsWith('\r')) cur = cur.slice(0, -1);
-          row.push(cur);
-        }
+        const isRowEnd = i >= len || text.charCodeAt(i) !== 44;
+        const end = isRowEnd && !crOnly && i > start && text.charCodeAt(i - 1) === 13 ? i - 1 : i;
+        row.push(text.slice(start, end));
       }
       if (i < len && text.charCodeAt(i) === 44) { i++; continue; }
       if (i < len && text.charCodeAt(i) === 13) {

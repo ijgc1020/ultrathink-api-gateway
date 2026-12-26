@@ -395,11 +395,45 @@ function ringSignedAreaRad(ring) {
   return (-sum * EARTH_RADIUS_M * EARTH_RADIUS_M) / 2;
 }
 
-const orient = (p, q, r) => { const v = (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1]); return Math.abs(v) < 1e-12 ? 0 : v > 0 ? 1 : 2; };
-const onSegment = (p, q, r) => q[0] <= Math.max(p[0], r[0]) + 1e-12 && q[0] >= Math.min(p[0], r[0]) - 1e-12 && q[1] <= Math.max(p[1], r[1]) + 1e-12 && q[1] >= Math.min(p[1], r[1]) - 1e-12;
+const _f64Buf = new Float64Array(1);
+const _u64Buf = new BigUint64Array(_f64Buf.buffer);
+function f64ToDyadic(x) {
+  if (x === 0) return [0n, 0];
+  _f64Buf[0] = x;
+  const bits = _u64Buf[0];
+  const sign = bits >> 63n ? -1n : 1n;
+  const exp = Number((bits >> 52n) & 0x7ffn);
+  const frac = bits & 0xfffffffffffffn;
+  return exp === 0 ? [sign * frac, -1074] : [sign * (0x10000000000000n | frac), exp - 1075];
+}
+function exactOrientSign(p, q, r) {
+  const [p0m, p0e] = f64ToDyadic(p[0]), [p1m, p1e] = f64ToDyadic(p[1]);
+  const [q0m, q0e] = f64ToDyadic(q[0]), [q1m, q1e] = f64ToDyadic(q[1]);
+  const [r0m, r0e] = f64ToDyadic(r[0]), [r1m, r1e] = f64ToDyadic(r[1]);
+  const minE = Math.min(p0e, p1e, q0e, q1e, r0e, r1e);
+  const p0 = p0m << BigInt(p0e - minE), p1 = p1m << BigInt(p1e - minE);
+  const q0 = q0m << BigInt(q0e - minE), q1 = q1m << BigInt(q1e - minE);
+  const r0 = r0m << BigInt(r0e - minE), r1 = r1m << BigInt(r1e - minE);
+  const v = (q1 - p1) * (r0 - q0) - (q0 - p0) * (r1 - q1);
+  return v === 0n ? 0 : v > 0n ? 1 : 2;
+}
+// Adaptive exact orient2d: 2ns float64 filter outside error band, exact IEEE-754 BigInt dyadic sign inside.
+const orient = (p, q, r) => {
+  const a = (q[1] - p[1]) * (r[0] - q[0]);
+  const b = (q[0] - p[0]) * (r[1] - q[1]);
+  const v = a - b;
+  const errBound = (Math.abs(a) + Math.abs(b)) * 1e-13;
+  if (Math.abs(v) > errBound) return v > 0 ? 1 : 2;
+  return exactOrientSign(p, q, r);
+};
+const onSegment = (p, q, r) =>
+  q[0] <= Math.max(p[0], r[0]) && q[0] >= Math.min(p[0], r[0]) &&
+  q[1] <= Math.max(p[1], r[1]) && q[1] >= Math.min(p[1], r[1]);
 function segmentsIntersect(a, b, c, d) {
   const o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
-  return (o1 !== o2 && o3 !== o4) || (o1 === 0 && onSegment(a, c, b)) || (o2 === 0 && onSegment(a, d, b)) || (o3 === 0 && onSegment(c, a, d)) || (o4 === 0 && onSegment(c, b, d));
+  return (o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0 && o1 !== o2 && o3 !== o4)
+    || (o1 === 0 && onSegment(a, c, b)) || (o2 === 0 && onSegment(a, d, b))
+    || (o3 === 0 && onSegment(c, a, d)) || (o4 === 0 && onSegment(c, b, d));
 }
 
 /** AABB X-axis sweep-line self-intersection check (avoids O(n^2) CPU DoS on 10k-vertex polygons). */
@@ -416,8 +450,8 @@ function hasSelfIntersection(ring) {
     const e1 = edges[u];
     for (let v = u + 1; v < n; v++) {
       const e2 = edges[v];
-      if (e2.minX > e1.maxX + 1e-12) break;
-      if (e2.minY > e1.maxY + 1e-12 || e1.minY > e2.maxY + 1e-12) continue;
+      if (e2.minX > e1.maxX) break;
+      if (e2.minY > e1.maxY || e1.minY > e2.maxY) continue;
       const diff = Math.abs(e1.i - e2.i);
       if (diff <= 1 || diff === n - 1) continue;
       if (segmentsIntersect(e1.a, e1.b, e2.a, e2.b)) return true;
@@ -520,9 +554,9 @@ function ringsIntersect(a, b) {
   edges.sort((u, v) => u.minX - v.minX);
   for (let u = 0; u < k; u++) {
     const e1 = edges[u];
-    const maxX1 = e1.maxX + 1e-12;
-    const minY1 = e1.minY - 1e-12;
-    const maxY1 = e1.maxY + 1e-12;
+    const maxX1 = e1.maxX;
+    const minY1 = e1.minY;
+    const maxY1 = e1.maxY;
     const g1 = e1.g;
     for (let v = u + 1; v < k; v++) {
       const e2 = edges[v];

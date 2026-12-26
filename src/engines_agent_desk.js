@@ -1773,7 +1773,9 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     : Promise.resolve({ ok: false, data: null });
 
   const unwrapCached = (entry) => (entry?.data?.__raw ? entry.data.__raw : entry?.data);
-  let goplusStale = false;
+  const staleSources = [];
+  const providerCacheOpts = allowProviderStale ? { staleIfErrorSec: 86400, staleRetryCooldownMs: 0, clone: false } : { clone: false };
+  const isTransientStatus = (status) => status === 429 || status >= 500 || status === 0;
   const fetchGoPlusShared = async () => {
     const GP_DEGRADED = Symbol('gp_degraded');
     try {
@@ -1806,41 +1808,73 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
           goplusBackoffByChain.delete(chainCfg.canonical);
           return { ok: true, status: 200, data: res.data };
         }
-        if (allowProviderStale && (res?.status === 429 || res?.status >= 500 || res?.status === 0 || gpCode === 4029)) {
+        if (allowProviderStale && (isTransientStatus(res?.status) || gpCode === 4029)) {
           const err = new Error('GoPlus transient limit');
           err[GP_DEGRADED] = res;
           throw err;
         }
         return { partial: true, __raw: res };
-      }, ctx, null, allowProviderStale ? { staleIfErrorSec: 86400, staleRetryCooldownMs: 0, clone: false } : { clone: false });
-      if (entry?.stale || entry?.cacheStatus === 'STALE-IF-ERROR') goplusStale = true;
+      }, ctx, null, providerCacheOpts);
+      if (entry?.stale || entry?.cacheStatus === 'STALE-IF-ERROR') staleSources.push('goplus');
       return unwrapCached(entry);
     } catch (err) {
       if (err && Object.prototype.hasOwnProperty.call(err, GP_DEGRADED)) return err[GP_DEGRADED];
       throw err;
     }
   };
+  const fetchDexShared = async () => {
+    const DEX_DEGRADED = Symbol('dex_degraded');
+    try {
+      const entry = await runEdgeCached(`dex-v1:${chainCfg.dexChain}:${lookupAddr}`, 90, async () => {
+        const res = await fetchDex();
+        if (allowProviderStale && isTransientStatus(res?.status)) {
+          const err = new Error('DexScreener transient error');
+          err[DEX_DEGRADED] = res;
+          throw err;
+        }
+        if (!completeJson(res) || !Array.isArray(res.data?.pairs)) return { partial: true, __raw: res };
+        try {
+          // Validate row integrity before caching so corrupted HTTP 200 payloads can never poison L1/L2.
+          dexPairs(res, chainCfg.dexChain, matches, {});
+          return { ok: true, status: 200, data: res.data };
+        } catch {
+          return { partial: true, __raw: res };
+        }
+      }, ctx, null, providerCacheOpts);
+      if (entry?.stale || entry?.cacheStatus === 'STALE-IF-ERROR') staleSources.push('dexscreener');
+      return unwrapCached(entry);
+    } catch (err) {
+      if (err && Object.prototype.hasOwnProperty.call(err, DEX_DEGRADED)) return err[DEX_DEGRADED];
+      throw err;
+    }
+  };
+  const fetchRugShared = async () => {
+    if (!isSol) return { ok: false, data: null };
+    const RC_DEGRADED = Symbol('rc_degraded');
+    try {
+      const entry = await runEdgeCached(`rc-v1:${lookupAddr}`, 180, async () => {
+        const res = await fetchRug();
+        if (rugCheckStatus(res, matches, true).status === 'ok') {
+          return { ok: true, status: 200, data: res.data };
+        }
+        if (allowProviderStale && isTransientStatus(res?.status)) {
+          const err = new Error('RugCheck transient error');
+          err[RC_DEGRADED] = res;
+          throw err;
+        }
+        return { partial: true, __raw: res };
+      }, ctx, null, providerCacheOpts);
+      if (entry?.stale || entry?.cacheStatus === 'STALE-IF-ERROR') staleSources.push('rugcheck');
+      return unwrapCached(entry);
+    } catch (err) {
+      if (err && Object.prototype.hasOwnProperty.call(err, RC_DEGRADED)) return err[RC_DEGRADED];
+      throw err;
+    }
+  };
   const [gpRes, dexRes, rcRes] = shared ? await Promise.all([
     fetchGoPlusShared(),
-    runEdgeCached(`dex-v1:${chainCfg.dexChain}:${lookupAddr}`, 90, async () => {
-      const res = await fetchDex();
-      if (!completeJson(res) || !Array.isArray(res.data?.pairs)) return { partial: true, __raw: res };
-      try {
-        // Validate row integrity before caching so corrupted HTTP 200 payloads can never poison L1/L2.
-        dexPairs(res, chainCfg.dexChain, matches, {});
-        return { ok: true, status: 200, data: res.data };
-      } catch {
-        return { partial: true, __raw: res };
-      }
-    }, ctx, null, { clone: false }).then(unwrapCached),
-    isSol
-      ? runEdgeCached(`rc-v1:${lookupAddr}`, 180, async () => {
-          const res = await fetchRug();
-          return rugCheckStatus(res, matches, true).status === 'ok'
-            ? { ok: true, status: 200, data: res.data }
-            : { partial: true, __raw: res };
-        }, ctx, null, { clone: false }).then(unwrapCached)
-      : Promise.resolve({ ok: false, data: null }),
+    fetchDexShared(),
+    fetchRugShared(),
   ]) : await Promise.all([
     // Only the validated verdict is cacheable. HTTP 200 can also be a quota or partial response.
     fetchGoPlus(),
@@ -1964,7 +1998,7 @@ export async function engineTokenVerdict({ chain = '', address = '', shared = fa
     engine: 'x402-token-verdict',
     verdict,
     partial,
-    ...(goplusStale ? { stale: true, stale_sources: ['goplus'] } : {}),
+    ...(staleSources.length ? { stale: true, stale_sources: staleSources } : {}),
     source_status: sourceStatus,
     safety_score: safetyScore,
     risk_breakdown: riskBreakdown,

@@ -218,7 +218,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 3600, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
+      maxBytes: 1_500_000, timeoutMs: 5500, totalTimeoutMs: 9500, retries: 1, retryStatuses: [0], redirect: 'manual', requireFull200: true,
       headers: { accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8', 'accept-encoding': 'identity' },
       ...(shared === true ? { cfCacheTtl: 180 } : {}),
     });

@@ -98,5 +98,16 @@ jobs:
             const duty = await dutyRes.json();
             if (duty.data?.[0]?.estimate_available !== true) fail("Duty estimate unavailable: " + JSON.stringify(duty.data?.[0]?.estimate_status));
             console.log("OK HTS schedule confirmed (" + (hts.schedule.verified_via || "datagov") + ") & duty estimate available");
+
+            // 8. Free sandbox Solana token-verdict + Google News RSS live health checks
+            const tokRes = await timedFetch(ORIGIN + "/v1/demo/token-verdict?chain=solana&address=So11111111111111111111111111111111111111112");
+            if (tokRes.status !== 200) fail("Demo token-verdict HTTP " + tokRes.status);
+            const tok = await tokRes.json();
+            if (!["CLEAR", "WARN", "AVOID"].includes(tok.verdict)) fail("Demo token-verdict malformed: " + JSON.stringify(tok.verdict));
+            const newsRes = await timedFetch(ORIGIN + "/v1/google-news?q=NVIDIA&when=7d&limit=2");
+            if (newsRes.status !== 200) fail("Google News HTTP " + newsRes.status);
+            const news = await newsRes.json();
+            if (!Array.isArray(news.data) || news.data.length < 1) fail("Google News empty data");
+            console.log("OK demo token-verdict (" + tok.verdict + ") & google-news (" + news.data.length + " rows)");
           })().catch(e => fail(String(e)));
           '

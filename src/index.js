@@ -480,6 +480,9 @@ async function handleMcp(request, env, origin, ctx, pathVertical = '') {
     if (parsed.length === 0 || parsed.length > 20) {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: batch must contain 1 to 20 JSON-RPC 2.0 objects' } }, 400, { ...verHdr, 'cache-control': 'no-store' });
     }
+    if (hasRepeatedJsonKeys(raw)) {
+      return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: duplicate JSON object keys are not permitted' } }, 400, { ...verHdr, 'cache-control': 'no-store' });
+    }
     const toolCallCount = parsed.filter((it) => it && typeof it === 'object' && it.method === 'tools/call').length;
     if (toolCallCount > 4) {
       const ent = await resolveProEntitlement(request, env, ctx);
@@ -517,7 +520,7 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: expected JSON-RPC 2.0 object with string method' } }, 200, { ...verHdr, 'cache-control': 'no-store' });
   }
   const { id, method, params } = body;
-  if (method.startsWith('notifications/') || (id === undefined && method === 'initialized')) return accepted();
+  if (method.startsWith('notifications/') || !Object.hasOwn(body, 'id') || id === undefined) return accepted();
   const rpcId = id ?? null;
   if (method === 'ping') return jsonResponse({ jsonrpc: '2.0', id: rpcId, result: {} }, 200, verHdr);
   if (method === 'initialize') {
