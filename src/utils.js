@@ -73,24 +73,38 @@ export const decodeUtf8 = (bytes) => DEC.decode(bytes);
 let cachedKeySrc = null;
 let cachedKeySet = new Set();
 
+export function safeStr(v) {
+  if (typeof v === 'string') return v;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  try {
+    return String(v);
+  } catch {
+    return '';
+  }
+}
+
 export const escHtml = (v) =>
-  String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  safeStr(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export const escXml = (v) =>
-  String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  safeStr(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
-export const safeJsonLd = (obj) =>
-  JSON.stringify(obj).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+export const safeJsonLd = (obj) => {
+  let raw;
+  try { raw = JSON.stringify(obj); } catch { raw = 'null'; }
+  return (raw ?? 'null').replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+};
 
 export const round = (n, dec = 2) => { const f = 10 ** dec; return Math.round((Number(n) || 0) * f) / f; };
 export const clampInt = (v, fb, min = 1, max = 100) => { if (v === null || v === undefined || v === '') return fb; const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fb; };
 export const parseOptionalNumber = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 export const parseCsv = (v, fb = '') => String(v || fb).split(',').map((s) => s.trim()).filter(Boolean);
 export const toStringArray = (v, fb = []) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : typeof v === 'string' && v.trim() ? parseCsv(v, '') : fb);
-export const sanitizeOdsql = (v) => String(v ?? '').replace(/["\\\r\n\t;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-export const sanitizeToken = (v, fb = '', maxLen = 16) => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, maxLen) || fb;
+export const sanitizeOdsql = (v) => safeStr(v).replace(/["\\\r\n\t;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+export const sanitizeToken = (v, fb = '', maxLen = 16) => safeStr(v).replace(/[^A-Za-z0-9_-]/g, '').slice(0, maxLen) || fb;
 export const csvSafeCell = (v, maxLen = 64) => {
-  let c = String(v ?? '').replace(/\p{Cc}/gu, ' ').trim();
+  let c = safeStr(v).replace(/\p{Cc}/gu, ' ').trim();
   if (maxLen != null) c = c.slice(0, maxLen);
   if (/^[\s\p{Cf}]*[=+\-@]/u.test(c.normalize('NFKC'))) c = `'${c}`;
   return `"${c.replace(/"/g, '""')}"`;
@@ -145,12 +159,12 @@ export function isTagBoundaryChar(ch) {
 }
 /** Fast lowercasing (with Turkish İ -> i) guaranteed to preserve exact UTF-16 string length. */
 export function foldAsciiLower(str) {
-  const s = String(str ?? '');
+  const s = safeStr(str);
   return (s.includes('\u0130') ? s.replaceAll('\u0130', 'i') : s).toLowerCase();
 }
 /** Quote-aware tag closing '>' scanner (ignores '<' and '>' inside quoted attribute values, capped scan). */
 export function findTagEnd(html, startPos = 0, maxScan = 16_384) {
-  const s = String(html ?? '');
+  const s = safeStr(html);
   const len = s.length;
   let i = startPos < 0 ? 0 : startPos;
   if (i < len && s.charCodeAt(i) === 60) i++;
@@ -169,6 +183,122 @@ export function findTagEnd(html, startPos = 0, maxScan = 16_384) {
     }
   }
   return -1;
+}
+/** Single-pass O(n) quote-aware HTML/XML attribute value extractor (returns null if absent). */
+export function readTagAttr(tag, targetName, quotedOnly = false) {
+  const want = foldAsciiLower(targetName);
+  const s = safeStr(tag);
+  const len = s.length;
+  let i = 0;
+  if (i < len && s.charCodeAt(i) === 60) {
+    i++;
+    while (i < len && s.charCodeAt(i) > 32 && s.charCodeAt(i) !== 62 && s.charCodeAt(i) !== 47) i++;
+  }
+  while (i < len) {
+    while (i < len && (s.charCodeAt(i) <= 32 || s.charCodeAt(i) === 47)) i++;
+    if (i >= len || s.charCodeAt(i) === 62) break;
+    const nameStart = i;
+    while (i < len) {
+      const c = s.charCodeAt(i);
+      if (c <= 32 || c === 61 || c === 62 || c === 47) break;
+      i++;
+    }
+    if (i === nameStart) { i++; continue; }
+    const attrName = foldAsciiLower(s.slice(nameStart, i));
+    while (i < len && s.charCodeAt(i) <= 32) i++;
+    let val = null;
+    let wasQuoted = false;
+    if (i < len && s.charCodeAt(i) === 61) {
+      i++;
+      while (i < len && s.charCodeAt(i) <= 32) i++;
+      if (i < len) {
+        const q = s.charCodeAt(i);
+        if (q === 34 || q === 39) {
+          const vEnd = s.indexOf(q === 34 ? '"' : "'", i + 1);
+          if (vEnd === -1) break;
+          val = s.slice(i + 1, vEnd);
+          wasQuoted = true;
+          i = vEnd + 1;
+        } else {
+          const vStart = i;
+          while (i < len && s.charCodeAt(i) > 32 && s.charCodeAt(i) !== 62) i++;
+          val = s.slice(vStart, i);
+        }
+      }
+    }
+    if (attrName === want && val !== null && (!quotedOnly || wasQuoted)) return val;
+  }
+  return null;
+}
+/** Single-pass O(n) opening tag scanner. Callback returns false to stop early. */
+export function forEachOpenTag(html, tagName, cb, preLower = null) {
+  const s = safeStr(html);
+  const low = preLower ?? foldAsciiLower(s);
+  const needle = '<' + foldAsciiLower(tagName);
+  const nLen = needle.length;
+  const len = s.length;
+  let pos = 0;
+  while (pos < len) {
+    const lt = low.indexOf(needle, pos);
+    if (lt === -1) break;
+    if (!isTagBoundaryChar(low[lt + nLen])) { pos = lt + nLen; continue; }
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) {
+      if (s.indexOf('>', lt) === -1) break;
+      pos = lt + nLen;
+      continue;
+    }
+    if (cb(s.slice(lt, gt + 1), lt, gt) === false) break;
+    pos = gt + 1;
+  }
+}
+/** Linear O(n) extractor for all <tag ...>...</tag> bodies (returns early on unclosed EOF). */
+export function extractAllTagBodiesLinear(src, preLower, tagLower, max = Infinity) {
+  const s = safeStr(src);
+  const low = preLower ?? foldAsciiLower(s);
+  const openNeedle = '<' + tagLower;
+  const closeNeedle = '</' + tagLower;
+  const oLen = openNeedle.length;
+  const cLen = closeNeedle.length;
+  const len = s.length;
+  const out = [];
+  let pos = 0;
+  while (pos < len && out.length < max) {
+    const lt = low.indexOf(openNeedle, pos);
+    if (lt === -1) break;
+    if (!isTagBoundaryChar(low[lt + oLen])) { pos = lt + oLen; continue; }
+    const gt = findTagEnd(s, lt);
+    if (gt === -1) {
+      if (s.indexOf('>', lt) === -1) break;
+      pos = lt + oLen;
+      continue;
+    }
+    if (s.charCodeAt(gt - 1) === 47) { pos = gt + 1; continue; }
+    let cPos = gt + 1;
+    let closeLt = -1;
+    let closeGt = -1;
+    while (cPos < len) {
+      const idx = low.indexOf(closeNeedle, cPos);
+      if (idx === -1) break;
+      const after = low[idx + cLen];
+      if (after === '>' || after === ' ' || after === '\t' || after === '\n' || after === '\r') {
+        const endGt = s.indexOf('>', idx + cLen);
+        if (endGt === -1) break;
+        closeLt = idx;
+        closeGt = endGt;
+        break;
+      }
+      cPos = idx + cLen;
+    }
+    if (closeLt === -1) break;
+    out.push(s.slice(gt + 1, closeLt));
+    pos = closeGt + 1;
+  }
+  return out;
+}
+/** Linear O(n) extractor for the first <tag ...>...</tag> body (empty string if missing/unclosed). */
+export function extractFirstTagBodyLinear(src, preLower, tagLower) {
+  return extractAllTagBodiesLinear(src, preLower, tagLower, 1)[0] || '';
 }
 /** Emit 1-line structured JSON error log without ever logging headers, API keys, VAT IDs, or query params. */
 export function logGatewayError({ path = '', status = 500, code = '', source = '', upstream_status = null, error = '' } = {}) {
@@ -282,10 +412,10 @@ export function stripTagBlockLinear(html, tagNames = ['script', 'style', 'templa
   if (lastEmit < len) parts.push(s.slice(lastEmit));
   return parts.join('');
 }
-/** Single-pass linear <template> stripper that skips <script>/<style> verbatim and tracks nested <template> depth. */
-export function stripTemplateKeepingScripts(html) {
-  const s = String(html || '');
-  if (!/<template[\s>/]/i.test(s)) return s;
+/** Single-pass linear <template> stripper that skips <script>/<style> verbatim, tracks nested <template> depth, and optionally strips HTML comments only outside raw-text elements. */
+export function stripTemplateKeepingScripts(html, { stripComments = false } = {}) {
+  const s = safeStr(html);
+  if (!/<template[\s>/]/i.test(s) && !(stripComments && s.includes('<!--'))) return s;
   const low = foldAsciiLower(s);
   const len = s.length;
   const skipRawBlock = (tagName, startIdx) => {
@@ -309,6 +439,18 @@ export function stripTemplateKeepingScripts(html) {
   while (i < len) {
     const lt = s.indexOf('<', i);
     if (lt === -1) break;
+    if (stripComments && s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
+      if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
+      parts.push(' ');
+      const end = s.indexOf('-->', lt + 4);
+      if (end === -1) {
+        lastEmit = len;
+        break;
+      }
+      i = end + 3;
+      lastEmit = i;
+      continue;
+    }
     const gt = findTagEnd(s, lt);
     if (gt === -1) { i = lt + 1; continue; }
     let p = lt + 1;
@@ -320,23 +462,25 @@ export function stripTemplateKeepingScripts(html) {
       endName++;
     }
     const tagName = low.slice(p, endName);
+    // HTML5 raw-text elements (<script>, <style>) are never void/self-closing (unquoted attr ending in `/` is not self-closing).
     if ((tagName === 'script' || tagName === 'style') && isTagBoundaryChar(low[endName])) {
-      i = s.charCodeAt(gt - 1) === 47 ? gt + 1 : skipRawBlock(tagName, gt + 1);
+      i = skipRawBlock(tagName, gt + 1);
       continue;
     }
     if (tagName === 'template' && isTagBoundaryChar(low[endName])) {
       if (lt > lastEmit) parts.push(s.slice(lastEmit, lt));
       parts.push(' ');
-      if (s.charCodeAt(gt - 1) === 47) {
-        i = gt + 1;
-        lastEmit = i;
-        continue;
-      }
       let depth = 1;
       let search = gt + 1;
       while (depth > 0 && search < len) {
         const tLt = s.indexOf('<', search);
         if (tLt === -1) { search = len; break; }
+        if (s.charCodeAt(tLt + 1) === 33 && s.startsWith('<!--', tLt)) {
+          const end = s.indexOf('-->', tLt + 4);
+          if (end === -1) { search = len; break; }
+          search = end + 3;
+          continue;
+        }
         const tGt = findTagEnd(s, tLt);
         if (tGt === -1) { search = tLt + 1; continue; }
         let tp = tLt + 1;
@@ -354,12 +498,12 @@ export function stripTemplateKeepingScripts(html) {
         }
         const tName = low.slice(tp, tEnd);
         if (!isClose && (tName === 'script' || tName === 'style') && isTagBoundaryChar(low[tEnd])) {
-          search = s.charCodeAt(tGt - 1) === 47 ? tGt + 1 : skipRawBlock(tName, tGt + 1);
+          search = skipRawBlock(tName, tGt + 1);
           continue;
         }
         if (tName === 'template' && isTagBoundaryChar(low[tEnd])) {
           if (isClose) depth--;
-          else if (s.charCodeAt(tGt - 1) !== 47) depth++;
+          else depth++;
         }
         search = tGt + 1;
       }
@@ -469,17 +613,25 @@ function cleanRssField(raw) {
 }
 
 export function parseRssItems(xml, max = 50) {
+  const s = safeStr(xml);
+  if (!s) return [];
+  const low = foldAsciiLower(s);
+  const blocks = extractAllTagBodiesLinear(s, low, 'item', max);
   const out = [];
-  const re = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi;
-  let m;
-  while ((m = re.exec(xml || '')) !== null && out.length < max) {
-    const blk = m[1];
+  for (const blk of blocks) {
+    const blkLow = foldAsciiLower(blk);
+    let sourceUrl = '';
+    forEachOpenTag(blk, 'source', (tag) => {
+      const u = readTagAttr(tag, 'url', true);
+      if (u) { sourceUrl = decodeRssXmlEntities(u.trim()); return false; }
+    }, blkLow);
+    const pubDate = extractFirstTagBodyLinear(blk, blkLow, 'pubdate') || extractFirstTagBodyLinear(blk, blkLow, 'dc:date');
     out.push({
-      title: cleanRssField(blk.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i)?.[1] || ''),
-      link: cleanRssField(blk.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i)?.[1] || ''),
-      pubDate: cleanRssField(blk.match(/<(?:pubDate|dc:date)(?:\s[^>]*)?>([\s\S]*?)<\/(?:pubDate|dc:date)>/i)?.[1] || ''),
-      source: cleanRssField(blk.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || ''),
-      sourceUrl: decodeRssXmlEntities((blk.match(/<source[^>]+url=["']([^"']+)["']/i)?.[1] || '').trim()),
+      title: cleanRssField(extractFirstTagBodyLinear(blk, blkLow, 'title')),
+      link: cleanRssField(extractFirstTagBodyLinear(blk, blkLow, 'link')),
+      pubDate: cleanRssField(pubDate),
+      source: cleanRssField(extractFirstTagBodyLinear(blk, blkLow, 'source')),
+      sourceUrl,
     });
   }
   return out;
@@ -553,8 +705,8 @@ function isForbiddenHost(hostname) {
   const h = raw.replace(/\.$/, '');
   if (!h || !h.includes('.') || h.startsWith('[') || h.includes(':')) return true;
   if (
-    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' ||
-    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st)$/.test(h)
+    h === 'localhost' || h === 'metadata.goog' || h === 'metadata.google.internal' || h === 'localtest.me' || h === 'lvh.me' || h === 'vcap.me' || h === 'traefik.me' || h === 'localho.st' || h === 'rbndr.us' ||
+    /\.(localhost|local|internal|lan|arpa|metadata\.goog|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|vcap\.me|traefik\.me|localho\.st|rbndr\.us)$/.test(h)
   ) return true;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return isPrivateIpv4(h);
   const lastLabel = h.slice(h.lastIndexOf('.') + 1);
@@ -676,7 +828,7 @@ function sleepAbortable(ms, signal) {
   });
 }
 
-async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, decode = null, signal = null, skipBodyOnStatuses = null } = {}) {
+async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, redirect = 'follow', maxBytes = DEFAULT_MAX_UPSTREAM_BYTES, cfCacheTtl = 0, requireComplete = false, requireFull200 = false, allowDecompressedLength = false, decode = null, signal = null, skipBodyOnStatuses = null } = {}) {
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   if (signal?.aborted) ctrl.abort();
@@ -697,9 +849,9 @@ async function fetchTextOnce(url, { method = 'GET', headers = {}, body, timeoutM
       return { ok: false, status: resp.status, url: resp.url || url, text: '', headers: resp.headers };
     }
     const prefix = {};
-    // When cfCacheTtl > 0, Cloudflare Workers may strip Content-Encoding while leaving the compressed
-    // wire Content-Length on a decompressed stream (total >= cl). Still reject truncated bodies (total < cl).
-    const checkLength = requireFull200 ? (cfCacheTtl > 0 ? 'min' : true) : false;
+    // When cfCacheTtl > 0 or allowDecompressedLength is set, Cloudflare Workers may strip Content-Encoding
+    // while leaving the compressed wire Content-Length on a decompressed stream (total >= cl). Still reject truncated bodies (total < cl).
+    const checkLength = requireFull200 ? (cfCacheTtl > 0 || allowDecompressedLength ? 'min' : true) : false;
     const text = requireComplete || requireFull200 ? await readBoundedText(resp, maxBytes, checkLength, decode)
       : resp.body ? await readStream(resp.body, maxBytes, false, null, prefix) : await resp.text();
     if (text === null) {

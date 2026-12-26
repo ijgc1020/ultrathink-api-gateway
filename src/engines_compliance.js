@@ -1,6 +1,6 @@
 /** Deterministic EU/Global Statutory Compliance Engines v3.1 (Single-Pass XML, AABB Sweep EUDR, Full BFSG/DSGVO). */
 
-import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, findTagEnd, foldAsciiLower, isValidLlmsTxt, parseBlockedAiBots, plainFile, safeFetchText, stripCommentLinear, stripTagBlockLinear, stripTemplateKeepingScripts } from './utils.js';
+import { assertSafePublicHttpUrl, createConcurrencyGate, csvSafeCell, fetchJson, findTagEnd, foldAsciiLower, forEachOpenTag, isValidLlmsTxt, parseBlockedAiBots, plainFile, readTagAttr, safeFetchText, safeStr, stripTagBlockLinear, stripTemplateKeepingScripts } from './utils.js';
 
 const EARTH_RADIUS_M = 6_371_008.8;
 const SQ_M_PER_HA = 10_000;
@@ -53,11 +53,17 @@ function replaceCdata(xml, escape) {
 }
 const validXmlCode = n => n === 9 || n === 10 || n === 13 ||
   (n >= 32 && n <= 0xd7ff) || (n >= 0xe000 && n <= 0xfffd) || (n >= 0x10000 && n <= 0x10ffff);
-const decodeXmlEntities = (str) =>
-  String(str || '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const XML_NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const decodeXmlEntities = (str) => {
+  const s = safeStr(str);
+  if (!s.includes('&')) return s;
+  return s.replace(/&(?:(amp|lt|gt|quot|apos)|#[xX]([0-9a-fA-F]+)|#(\d+));/g, (m, name, hex, dec) => {
+    if (name) return XML_NAMED_ENTITIES[name];
+    const cp = hex ? parseInt(hex, 16) : Number(dec);
+    if (!Number.isInteger(cp) || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
+    return String.fromCodePoint(cp);
+  });
+};
 
 function isValidIbanMod97(iban) {
   if (!IBAN_RE.test(iban)) return false;
@@ -157,6 +163,70 @@ function findElementSlice(xml, lower, localName, attrFilter = '') {
   return null;
 }
 
+/** Linear O(n) XML element matcher for namespaced localName tags (returns openTag + body slices). */
+function findLocalElementsLinear(xml, lower, localLower, bodyRequired = true) {
+  const tLen = localLower.length;
+  const len = lower.length;
+  const isNameChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95 || c === 46;
+  const matchTag = (idx, isClose) => {
+    const minIdx = isClose ? 1 : 0;
+    if (idx <= minIdx) return -1;
+    const prev = lower[idx - 1];
+    const after = lower[idx + tLen];
+    const okAfter = after === '>' || after === ' ' || after === '\t' || after === '\n' || after === '\r' || (!isClose && after === '/');
+    if (!okAfter) return -1;
+    if (isClose ? prev === '/' : prev === '<') return isClose ? (lower[idx - 2] === '<' ? idx - 2 : -1) : idx - 1;
+    if (prev !== ':') return -1;
+    const stop = Math.max(minIdx, idx - 24);
+    for (let k = idx - 2; k >= stop; k--) {
+      if (isClose ? (lower[k] === '/' && lower[k - 1] === '<') : lower[k] === '<') return isClose ? k - 1 : k;
+      if (!isNameChar(lower.charCodeAt(k))) return -1;
+    }
+    return -1;
+  };
+  const out = [];
+  let pos = 0;
+  while (pos < len) {
+    const idx = lower.indexOf(localLower, pos);
+    if (idx < 0) break;
+    const lt = matchTag(idx, false);
+    if (lt < 0) { pos = idx + tLen; continue; }
+    const gt = findTagEnd(xml, lt);
+    if (gt < 0) {
+      if (xml.indexOf('>', lt) < 0) break;
+      pos = idx + tLen;
+      continue;
+    }
+    const openTag = xml.slice(lt, gt + 1);
+    if (!bodyRequired) {
+      out.push({ openTag, body: '' });
+      pos = gt + 1;
+      continue;
+    }
+    if (xml.charCodeAt(gt - 1) === 47) { pos = gt + 1; continue; }
+    let cPos = gt + 1;
+    let closeLt = -1;
+    let closeGt = -1;
+    while (cPos < len) {
+      const cIdx = lower.indexOf(localLower, cPos);
+      if (cIdx < 0) break;
+      const clt = matchTag(cIdx, true);
+      if (clt >= gt + 1) {
+        const cgt = xml.indexOf('>', cIdx + tLen);
+        if (cgt < 0) break;
+        closeLt = clt;
+        closeGt = cgt;
+        break;
+      }
+      cPos = cIdx + tLen;
+    }
+    if (closeLt < 0) break;
+    out.push({ openTag, body: xml.slice(gt + 1, closeLt) });
+    pos = closeGt + 1;
+  }
+  return out;
+}
+
 const slicePair = (xml, lower) => ({ xml, lower: lower ?? foldAsciiLower(xml) });
 function extractBlock(ctx, names, attrFilter = '') {
   if (!ctx?.xml) return { xml: '', lower: '' };
@@ -248,8 +318,23 @@ export function validateEinvoiceXml(xmlRaw) {
   const isUbl = root === 'invoice' || root === 'creditnote';
   const isCii = root === 'crossindustryinvoice';
   const syntax = isUbl ? 'UBL_2.1' : isCii ? 'CII_D16B' : 'UNKNOWN';
+  if (syntax === 'UNKNOWN') {
+    return {
+      valid: false,
+      profile_detected: 'UNKNOWN',
+      syntax: 'UNKNOWN',
+      error_count: 1,
+      warning_count: 0,
+      errors: ['EN16931-SYNTAX: Check XML structure. Expected one complete UBL Invoice, CreditNote or CII CrossIndustryInvoice.'],
+      warnings: [],
+      invoice: null,
+      epc_girocode_payload: '',
+      validation_scope: 'Selected XML, field and amount checks only. Full profile conformance requires independent validation.',
+      datev_extf_csv: '',
+      invoice_review_csv: '',
+    };
+  }
   const errors = [], warnings = [];
-  if (syntax === 'UNKNOWN') errors.push('EN16931-SYNTAX: Check XML structure. Expected one complete UBL Invoice, CreditNote or CII CrossIndustryInvoice.');
 
   const headerScope = isCii ? extractBlock(doc, ['ExchangedDocument']) : (() => {
     const cut = doc.lower.search(UBL_HEADER_CUT_RE);
@@ -277,24 +362,24 @@ export function validateEinvoiceXml(xmlRaw) {
   const taxHeader = isCii ? totals : extractBlock(doc, ['TaxTotal']);
   const taxAccountingCurrency = extractTag(isCii ? settlement : headerScope, ['TaxCurrencyCode']).toUpperCase();
   const netP = parseStrictAmount(extractTag(totals, ['TaxExclusiveAmount', 'TaxBasisTotalAmount']));
-  const ciiTaxMatches = isCii ? [...totals.xml.matchAll(/<(?:[\w.-]+:)?TaxTotalAmount\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?TaxTotalAmount>/gi)] : [];
+  const ciiTaxMatches = isCii ? findLocalElementsLinear(totals.xml, totals.lower, 'taxtotalamount', true) : [];
   if (ciiTaxMatches.length > 1) {
-    const codes = ciiTaxMatches.map(([, attrs]) => /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(attrs)?.[1]?.toUpperCase());
+    const codes = ciiTaxMatches.map(({ openTag }) => readTagAttr(openTag, 'currencyid', true)?.toUpperCase());
     if (codes.length !== 2 || !taxAccountingCurrency || currency === taxAccountingCurrency ||
       !codes.includes(currency) || !codes.includes(taxAccountingCurrency)) errors.push('TAX: Ambiguous tax amounts.');
   }
   if (isUbl) {
-    const amounts = [...taxHeader.xml.matchAll(/<(?:[\w.-]+:)?TaxAmount\b([^>]*)>/gi)];
-    const unit = /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(amounts[0]?.[1] || '')?.[1];
+    const amounts = findLocalElementsLinear(taxHeader.xml, taxHeader.lower, 'taxamount', false);
+    const unit = amounts.length ? readTagAttr(amounts[0].openTag, 'currencyid', true) : null;
     if (unit && unit !== currency) errors.push('TAX: Check the tax currency.');
     const primary = taxHeader.xml.split(/<(?:[\w.-]+:)?TaxSubtotal\b/i)[0];
     if ((primary.match(/<(?:[\w.-]+:)?TaxAmount\b/gi) || []).length > 1) errors.push('TAX: Duplicate tax amount.');
   }
   const ciiTaxRaw = ciiTaxMatches.length > 1
-    ? (ciiTaxMatches.find(([, attrs]) => {
-      const m = /\bcurrencyID\s*=\s*["']([^'"]*)["']/i.exec(attrs);
-      return !m || m[1].toUpperCase() === currency;
-    })?.[2] ?? '')
+    ? (ciiTaxMatches.find(({ openTag }) => {
+      const code = readTagAttr(openTag, 'currencyid', true);
+      return code === null || code.toUpperCase() === currency;
+    })?.body ?? '')
     : extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']);
   const taxP = parseStrictAmount(isCii ? ciiTaxRaw : extractTag(taxHeader, ['TaxAmount', 'TaxTotalAmount']));
   const grossP = parseStrictAmount(extractTag(totals, ['TaxInclusiveAmount', 'GrandTotalAmount']));
@@ -314,8 +399,35 @@ export function validateEinvoiceXml(xmlRaw) {
     if (moneyFields.has(field)) { errors.push('TOTALS: Duplicate monetary total.'); break; }
     moneyFields.add(field);
   }
-  const currencies = [...totals.xml.matchAll(/<(?:[\w.-]+:)?([\w-]+)\b[^>]*\bcurrencyID\s*=\s*["']([^'"]*)["']/gi)];
-  if (currencies.some(([, tag, code]) => code !== currency && !(isCii && tag.toLowerCase() === 'taxtotalamount' && taxAccountingCurrency && code.toUpperCase() === taxAccountingCurrency))) {
+  let currencyMismatch = false;
+  for (let p = 0; p < totals.xml.length;) {
+    const lt = totals.xml.indexOf('<', p);
+    if (lt === -1) break;
+    const gt = findTagEnd(totals.xml, lt);
+    if (gt === -1) {
+      if (totals.xml.indexOf('>', lt) === -1) break;
+      p = lt + 1;
+      continue;
+    }
+    const c1 = totals.xml.charCodeAt(lt + 1);
+    if (c1 !== 47 && c1 !== 33 && c1 !== 63) {
+      const openTag = totals.xml.slice(lt, gt + 1);
+      const code = readTagAttr(openTag, 'currencyid', true);
+      if (code !== null) {
+        let nameEnd = lt + 1;
+        while (nameEnd < gt && totals.xml.charCodeAt(nameEnd) > 32 && totals.xml.charCodeAt(nameEnd) !== 47) nameEnd++;
+        const rawTag = totals.xml.slice(lt + 1, nameEnd);
+        const colon = rawTag.lastIndexOf(':');
+        const localTag = (colon >= 0 ? rawTag.slice(colon + 1) : rawTag).toLowerCase();
+        if (code !== currency && !(isCii && localTag === 'taxtotalamount' && taxAccountingCurrency && code.toUpperCase() === taxAccountingCurrency)) {
+          currencyMismatch = true;
+          break;
+        }
+      }
+    }
+    p = gt + 1;
+  }
+  if (currencyMismatch) {
     errors.push('CURRENCY: Inconsistent currency in invoice totals. Review the amounts before exporting.');
   }
   if (!taxP.present) warnings.push('No tax total supplied. Calculations assume zero tax.');
@@ -743,9 +855,8 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
       compliance_score: null, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [] };
   }
   // Keep <script>/<style>/<link> intact when scanning remote Google Fonts & pre-consent trackers,
-  // while stripping HTML comments and inactive (including nested) <template> blocks without breaking on <template> inside JS/CSS strings.
-  const noComments = stripCommentLinear(page.text);
-  const activeMarkup = stripTemplateKeepingScripts(noComments);
+  // while stripping HTML comments and inactive (including nested) <template> blocks ONLY outside raw-text <script>/<style> elements.
+  const activeMarkup = stripTemplateKeepingScripts(page.text, { stripComments: true });
   // Scripts, styles, comments and templates may contain HTML snippets that are not page controls.
   const html = stripTagBlockLinear(activeMarkup, ['script', 'style']);
   const hasImpLink = /href=["'][^"']*impressum/i.test(html);
@@ -761,15 +872,32 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   if (ssrfHit2) {
     return { url: u, domain, blocked_ssrf: true, error: ssrfHit2.error, http_status: 400, compliance_score: 0, bfsg_accessibility: {}, dsgvo_privacy: {}, email_auth: {}, ai_search_geo: {}, findings: [ssrfHit2.error || 'Redirect blocked by SSRF guard'] };
   }
-  const hasHtmlLang = /<html[^>]+lang=["'][a-z]{2}/i.test(html);
+  const htmlLow = foldAsciiLower(html);
+  let hasHtmlLang = false;
+  forEachOpenTag(html, 'html', (tag) => {
+    const langVal = readTagAttr(tag, 'lang', true);
+    if (langVal && /^[a-z]{2}/i.test(langVal)) { hasHtmlLang = true; return false; }
+  }, htmlLow);
   const hasMainLandmark = /<main[\s>]|role=["']main["']/i.test(html);
   const hasH1 = /<h1[\s>]/i.test(html);
-  const imgs = html.match(/<img\b[^>]*>/gi) || [];
-  const imgsMissingAlt = imgs.filter((tag) => !/\balt\s*=\s*["'][^"']*["']/i.test(tag)).length;
-  const inputs = (html.match(/<input\b[^>]*>/gi) || []).filter((t) => !/type=["'](?:hidden|submit|button)["']/i.test(t));
-  const labels = new Set(Array.from(html.matchAll(/<label\b[^>]*\bfor\s*=\s*["']([^"']+)["']/gi), m => m[1]));
-  const inputsMissingLabel = inputs.filter(t => !/\b(aria-label|aria-labelledby|title)\s*=\s*["'][^"']+/i.test(t)
-    && !labels.has(t.match(/\bid\s*=\s*["']([^"']+)["']/i)?.[1])).length;
+  let imgsTotal = 0;
+  let imgsMissingAlt = 0;
+  forEachOpenTag(html, 'img', (tag) => {
+    imgsTotal++;
+    if (readTagAttr(tag, 'alt', true) === null) imgsMissingAlt++;
+  }, htmlLow);
+  const labels = new Set();
+  forEachOpenTag(html, 'label', (tag) => {
+    const forId = readTagAttr(tag, 'for', true);
+    if (forId) labels.add(forId);
+  }, htmlLow);
+  let inputsMissingLabel = 0;
+  forEachOpenTag(html, 'input', (tag) => {
+    const typeVal = readTagAttr(tag, 'type', true);
+    if (typeVal && /^(?:hidden|submit|button)$/i.test(typeVal)) return;
+    const hasAria = Boolean(readTagAttr(tag, 'aria-label', true) || readTagAttr(tag, 'aria-labelledby', true) || readTagAttr(tag, 'title', true));
+    if (!hasAria && !labels.has(readTagAttr(tag, 'id', true))) inputsMissingLabel++;
+  }, htmlLow);
   const hasSkipLink = /skip[- ]?to[- ]?(main|content)|zum\s+hauptinhalt/i.test(html);
   const hasGoogleFontsRemote = /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(activeMarkup);
   const preConsentTrackers = TRACKERS.filter(([, re]) => re.test(activeMarkup)).map(([name]) => name);
@@ -795,7 +923,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
   let score = 100;
   const rules = [
     [!hasHtmlLang, 12, 'BFSG/WCAG 3.1.1: Missing <html lang=".."> attribute.'],
-    [imgsMissingAlt > 0, Math.min(15, imgsMissingAlt * 3), `BFSG/WCAG 1.1.1: ${imgsMissingAlt}/${imgs.length} images missing alt attribute.`],
+    [imgsMissingAlt > 0, Math.min(15, imgsMissingAlt * 3), `BFSG/WCAG 1.1.1: ${imgsMissingAlt}/${imgsTotal} images missing alt attribute.`],
     [!hasAccessibilityStmt && !unavailable.includes('accessibility'), 10, 'BFSG/EAA: No Accessibility Statement (/barrierefreiheit or /accessibility) detected.'],
     [hasGoogleFontsRemote, 15, 'DSGVO (LG München Risk): Remote Google Fonts (fonts.googleapis.com) loaded directly in HTML.'],
     [preConsentTrackers.length > 0, 12, `§ 25 TDDDG Risk: External trackers referenced in initial HTML: ${preConsentTrackers.join(', ')}.`],
@@ -809,7 +937,7 @@ export async function auditEuSiteCompliance(rawUrl, renderOwnHomepage, shared = 
 
   const out = {
     url: u, domain, source: local ? 'worker-render' : 'http', partial: unavailable.length > 0, unavailable, http_status: page.status, compliance_score: Math.max(0, Math.min(100, score)),
-    bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgs.length, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: observed('accessibility',hasAccessibilityStmt) },
+    bfsg_accessibility: { has_html_lang: hasHtmlLang, has_main_landmark: hasMainLandmark, has_h1: hasH1, images_total: imgsTotal, images_missing_alt: imgsMissingAlt, inputs_missing_label: inputsMissingLabel, has_skip_link: hasSkipLink, has_accessibility_statement: observed('accessibility',hasAccessibilityStmt) },
     dsgvo_privacy: { remote_google_fonts_detected: hasGoogleFontsRemote, html_trackers_detected: preConsentTrackers, has_impressum: observed('imprint',hasImpressum), has_privacy_policy: observed('privacy',hasDatenschutz) },
     email_auth: { has_dmarc: dmarc.present, dmarc_record: dmarc.record ?? null, has_spf: spf.present, spf_record: spf.record ?? null, resolvers: { dmarc: dmarc.provider, spf: spf.provider } },
     ai_search_geo: { has_llms_txt: observed('llms.txt',hasLlmsTxt), blocked_ai_bots: observed('robots.txt',blockedAiBots) },

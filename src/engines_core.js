@@ -4,8 +4,8 @@ import { decodeAtom, filingWindow } from './sec_window.js';
 /** Core pure-HTTP intelligence engines (10 endpoints — parallel mapConcurrent, SSRF-hardened, streaming-capped). */
 
 import {
-  clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, fetchJson, fetchText,
-  hasAsciiControl, hasText, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, safeFetchJson, safeFetchText, toStringArray, validPage as validPageBase,
+  clampInt, completeJson, completeRecord, createConcurrencyGate, encodeUtf8, extractEmailsSafe, extractFirstTagBodyLinear, fetchJson, fetchText,
+  foldAsciiLower, forEachOpenTag, hasAsciiControl, hasText, isValidLlmsTxt, mapConcurrent, parseBlockedAiBots, parseRetryAfterMs, readTagAttr, safeFetchJson, safeFetchText, toStringArray, validPage as validPageBase,
 } from './utils.js';
 import { runEdgeCached } from './edge_cache.js';
 import { articleUrl, readNewsItems, readPodcastContact, sourceIssue } from './news.js';
@@ -141,10 +141,28 @@ export async function engineSeoGeo({ urls = ['https://apify.com'], checkAux = tr
     try { origin = new URL(page.url).origin; }
     catch { return { url: String(raw), http_status: 400, error: 'Invalid URL', seo_score: 0, ai_geo_score: 0, issues: ['Invalid URL'] }; }
     const html = page.text || '';
-    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim();
-    const metaDesc = (html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] || '').trim();
-    const canonical = (html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']*)["']/i)?.[1] || '').trim();
-    const hasViewport = /<meta[^>]+name=["']viewport["']/i.test(html);
+    const htmlLow = foldAsciiLower(html);
+    const title = extractFirstTagBodyLinear(html, htmlLow, 'title').replace(/\s+/g, ' ').trim();
+    let metaDesc = '';
+    let foundMetaDesc = false;
+    let hasViewport = false;
+    forEachOpenTag(html, 'meta', (tag) => {
+      const name = readTagAttr(tag, 'name', true)?.toLowerCase();
+      if (!foundMetaDesc && name === 'description') {
+        const content = readTagAttr(tag, 'content', true);
+        if (content !== null) { metaDesc = content.trim(); foundMetaDesc = true; }
+      } else if (!hasViewport && name === 'viewport') {
+        hasViewport = true;
+      }
+      if (foundMetaDesc && hasViewport) return false;
+    }, htmlLow);
+    let canonical = '';
+    forEachOpenTag(html, 'link', (tag) => {
+      if (readTagAttr(tag, 'rel', true)?.toLowerCase() === 'canonical') {
+        const href = readTagAttr(tag, 'href', true);
+        if (href !== null) { canonical = href.trim(); return false; }
+      }
+    }, htmlLow);
     const h1Count = (html.match(/<h1[\s>]/gi) || []).length;
     const ogTags = (html.match(/property=["']og:/gi) || []).length;
     const jsonLdTypes = [...new Set([...html.matchAll(/"@type"\s*:\s*"([^"]+)"/g)].map((m) => m[1]))];
@@ -218,7 +236,7 @@ export async function engineGoogleNews({ queries = ['NVIDIA'], when = '7d', coun
     const q = wh === 'any' ? query : query + ' when:' + wh;
     const params = new URLSearchParams({ q, hl: lg + '-' + cc, gl: cc, ceid: cc + ':' + lg });
     const r = await fetchText('https://news.google.com/rss/search?' + params, {
-      maxBytes: 1_500_000, timeoutMs: 5500, totalTimeoutMs: 9500, retries: 1, retryStatuses: [0, 502, 504], redirect: 'manual', requireFull200: true,
+      maxBytes: 1_500_000, timeoutMs: 5500, totalTimeoutMs: 9500, retries: 1, retryStatuses: [0, 502, 504], redirect: 'manual', requireFull200: true, allowDecompressedLength: true,
       headers: {
         'user-agent': 'Mozilla/5.0 (compatible; UltrathinkEdge/4.13; +https://eurocompliancestudio.com/integrations#help)',
         accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8',
@@ -286,7 +304,24 @@ export async function engineEnrichDomain({ domains = ['apify.com'] }) {
 
 // Apple's view data is structured JSON. Ratings, escaped text and field order vary by storefront.
 export function appReviewRows(text, appId, country) {
-  const raw = text.match(/<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+  const src = String(text || '');
+  const low = foldAsciiLower(src);
+  let raw = '';
+  forEachOpenTag(src, 'script', (tag, _lt, gt) => {
+    if (readTagAttr(tag, 'id', true)?.toLowerCase() !== 'serialized-server-data') return;
+    let cPos = gt + 1;
+    while (cPos < src.length) {
+      const closeLt = low.indexOf('</script', cPos);
+      if (closeLt === -1) return false;
+      const after = low[closeLt + 8];
+      if (after === '>' || after === ' ' || after === '\t' || after === '\n' || after === '\r') {
+        raw = src.slice(gt + 1, closeLt);
+        return false;
+      }
+      cPos = closeLt + 8;
+    }
+    return false;
+  }, low);
   if (!raw) throw new FeedUnavailable('APP_STORE', 200);
   let data;
   try { data = JSON.parse(raw); } catch { throw new FeedUnavailable('APP_STORE', 200); }

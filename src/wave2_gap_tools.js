@@ -131,7 +131,21 @@ export function auditAndSanitizeShopifyHtsCsv(rawCsv) {
   }
   // Single-pass slice-based CSV parser keeping newlines inside quoted product descriptions in the same record.
   const text = rawCsv.charCodeAt(0) === 0xFEFF ? rawCsv.slice(1) : rawCsv;
-  const crOnly = !text.includes('\n') && text.includes('\r');
+  let hasUnquotedLf = false;
+  if (text.includes('\n')) {
+    let inQ = false;
+    for (let k = 0; k < text.length; k++) {
+      const c = text.charCodeAt(k);
+      if (c === 34) {
+        if (inQ && k + 1 < text.length && text.charCodeAt(k + 1) === 34) { k++; continue; }
+        inQ = !inQ;
+      } else if (c === 10 && !inQ) {
+        hasUnquotedLf = true;
+        break;
+      }
+    }
+  }
+  const crOnly = !hasUnquotedLf && text.includes('\r');
   const len = text.length;
   const rows = [];
   let i = 0;

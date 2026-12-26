@@ -855,3 +855,62 @@ test('v4.13.0 Inquisitor P2 #2, #4, #5: HTS Data.gov recovers after transient 50
     assert.throws(() => readNewsItems(baseRss(badDesc), 5), `Malformed entity in <description> must fail closed: ${badDesc}`);
   }
 });
+
+test('v4.13.0 Omega v4 WSL closure: non-shared Google News gzip CL, script-safe comment/template stripping, L1 stale fetchedAt parity & CR CSV with quoted LF', async (t) => {
+  // 1) [P1] Non-shared Google News query accepts decompressed RSS > wire Content-Length while still rejecting truncated bodies
+  const rss = '<?xml version="1.0"?><rss version="2.0"><channel><item><title>Apple launches M6 - Reuters</title><link>https://news.google.com/rss/articles/apple1</link><pubDate>Sat, 26 Dec 2026 12:00:00 GMT</pubDate><source url="https://reuters.com">Reuters</source></item></channel></rss>';
+  t.mock.method(globalThis, 'fetch', async () => new Response(rss, {
+    status: 200,
+    headers: { 'content-type': 'application/rss+xml', 'content-length': '120' },
+  }));
+  const rows = await engineGoogleNews({ queries: ['Apple'], when: '1d', limit: 3, shared: false });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, 'Apple launches M6 - Reuters');
+
+  // Truncated body (decompressed bytes < wire Content-Length) MUST still fail closed
+  t.mock.method(globalThis, 'fetch', async () => new Response(rss, {
+    status: 200,
+    headers: { 'content-type': 'application/rss+xml', 'content-length': String(rss.length + 500) },
+  }));
+  await assert.rejects(() => engineGoogleNews({ queries: ['Apple'], when: '1d', limit: 3, shared: false }));
+
+  // 2) [P1] Script-aware comment & non-void trailing-slash template stripping preserves real GTM + Google Fonts
+  const commentInScript = '<!doctype html><html lang="de"><head><script>const marker = "<!--";</script><script src="https://www.googletagmanager.com/gtag/js?id=G-1"></script><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"></head><body><main><h1>Hi</h1></main></body></html>';
+  t.mock.method(globalThis, 'fetch', async (raw) => {
+    const u = new URL(typeof raw === 'string' ? raw : raw.url);
+    if (u.hostname === 'cloudflare-dns.com' || u.hostname === 'dns.google') return Response.json({ Status: 0, Answer: [{ type: 16, data: '"v=DMARC1; p=reject"' }] });
+    if (u.pathname === '/') return new Response(commentInScript, { status: 200, headers: { 'content-type': 'text/html' } });
+    return new Response('', { status: 404 });
+  });
+  const euRes = await auditEuSiteCompliance('https://comment-script.example/');
+  assert.equal(euRes.dsgvo_privacy.remote_google_fonts_detected, true);
+  assert.ok(euRes.dsgvo_privacy.html_trackers_detected.includes('Google Analytics / GTM'));
+
+  const slashAttr = '<script src=https://example.com/>const s = "<template>";</script><p>visible</p><script src="https://www.googletagmanager.com/gtag/js"></script>';
+  const stripped = stripTemplateKeepingScripts(slashAttr, { stripComments: true });
+  assert.ok(stripped.includes('googletagmanager.com/gtag/js'), 'Unquoted trailing slash on <script> must not be treated as self-closing');
+
+  // 3) [P2] L1 runEdgeCached must NOT re-arm staleIfError or fabricate fetchedAt on already-stale payloads
+  clearL1EdgeCache();
+  let fakeNow = Date.UTC(2026, 11, 26, 20, 0, 0);
+  t.mock.method(Date, 'now', () => fakeNow);
+  const origTs = '2026-12-20T00:00:00.000Z';
+  const r1 = await runEdgeCached('v413:stale-l1-no-rearm', 2, async () => ({ ok: true, stale: true, fetched_at: origTs }), null, null, { staleIfErrorSec: 3600, staleRetryCooldownMs: 0 });
+  assert.equal(r1.cacheStatus, 'MISS');
+  fakeNow += 3_000;
+  await assert.rejects(
+    () => runEdgeCached('v413:stale-l1-no-rearm', 2, async () => { throw new Error('upstream down'); }, null, null, { staleIfErrorSec: 3600, staleRetryCooldownMs: 0 }),
+    /upstream down/,
+    'Already-stale payload in L1 must NOT re-arm staleIfError past effectiveTtl',
+  );
+  clearL1EdgeCache();
+
+  // 4) [P2] CR-delimited Shopify CSV with quoted \n inside description parses all rows cleanly
+  const { auditAndSanitizeShopifyHtsCsv } = await import('./src/wave2_gap_tools.js');
+  const crCsv = 'Title,Variant HS Code,Body\r"Widget A",0101210000,"Line 1\nLine 2"\r"Widget B",101210000,"Desc"\r';
+  const csvOut = auditAndSanitizeShopifyHtsCsv(crCsv);
+  assert.equal(csvOut.rows_checked, 2);
+  assert.equal(csvOut.valid_10_digit_count, 1);
+  assert.equal(csvOut.auto_fixed_zero_strips, 1);
+  assert.equal(csvOut.issues[0]?.code, 'SHOPIFY-CSV-ZERO-STRIP');
+});

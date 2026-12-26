@@ -273,8 +273,8 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
   if (isCacheablePayload(data)) {
     const now = Date.now();
     const effectiveTtl = data?.stale ? Math.min(safeTtl, 30) : safeTtl;
-    const fetchedAt = data?.fetched || data?.scan?.checked_at || new Date(now).toISOString();
-    const l1StaleUntil = staleSec > 0 ? now + (effectiveTtl + staleSec) * 1000 : 0;
+    const fetchedAt = data?.fetched || data?.fetched_at || data?.fetchedAt || data?.scan?.checked_at || new Date(now).toISOString();
+    const l1StaleUntil = staleSec > 0 && !data?.stale ? now + (effectiveTtl + staleSec) * 1000 : 0;
     let serialized;
     let precomputedBytes = 4096;
     try {
