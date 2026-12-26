@@ -98,6 +98,7 @@ async function verifyArchiveJsonArtifact(url, fetchImpl, timeoutMs = 15_000) {
     }
     const rawCr = res.headers?.get?.('content-range');
     let totalBytes = 0;
+    let chunkedVerify = false;
     if (res.status === 206) {
       const crMatch = /^bytes\s+0-\d+\/(\d+)$/i.exec(String(rawCr || '').trim());
       if (!crMatch) {
@@ -108,33 +109,50 @@ async function verifyArchiveJsonArtifact(url, fetchImpl, timeoutMs = 15_000) {
       if (rawCr !== null && rawCr !== undefined && String(rawCr).trim() !== '') {
         throw new Error('Archive JSON artifact HTTP 200 must not include content-range');
       }
-      const rawCl = String(res.headers?.get?.('content-length') || '').trim();
-      if (!/^\d+$/.test(rawCl)) {
-        throw new Error(`Archive JSON artifact HTTP 200 missing numeric content-length: ${rawCl || 'missing'}`);
+      const rawClHdr = res.headers?.get?.('content-length');
+      const rawCl = rawClHdr === null || rawClHdr === undefined ? '' : String(rawClHdr).trim();
+      if (rawCl === '') {
+        // Akamai/USITC serves rev JSON with HTTP 200 + Transfer-Encoding: chunked (no Content-Length).
+        // Stream-verify >= MIN_HTS_JSON_BYTES directly instead of trusting headers.
+        chunkedVerify = true;
+      } else {
+        if (!/^\d+$/.test(rawCl)) {
+          throw new Error(`Archive JSON artifact HTTP 200 invalid content-length: ${rawCl}`);
+        }
+        totalBytes = Number(rawCl);
       }
-      totalBytes = Number(rawCl);
     }
-    if (!Number.isSafeInteger(totalBytes) || totalBytes < MIN_HTS_JSON_BYTES) {
+    if (!chunkedVerify && (!Number.isSafeInteger(totalBytes) || totalBytes < MIN_HTS_JSON_BYTES)) {
       throw new Error(`Archive JSON artifact total size below minimum (${totalBytes} < ${MIN_HTS_JSON_BYTES})`);
     }
+    const targetReadBytes = chunkedVerify ? MIN_HTS_JSON_BYTES : 2048;
     let prefix = '';
     if (res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let readBytes = 0;
       try {
-        while (readBytes < 2048) {
+        while (readBytes < targetReadBytes) {
           const { value, done } = await reader.read();
           if (done) break;
-          prefix += dec.decode(value, { stream: true });
+          if (prefix.length < 2048) {
+            prefix += dec.decode(value.subarray(0, 2048 - prefix.length), { stream: true });
+          }
           readBytes += value.byteLength;
         }
+        if (prefix.length < 2048) prefix += dec.decode();
       } finally {
         await reader.cancel().catch(() => {});
         try { reader.releaseLock(); } catch { /* ignore */ }
       }
+      if (chunkedVerify) totalBytes = readBytes;
     } else {
-      prefix = (await res.text()).slice(0, 2048);
+      const txt = await res.text();
+      prefix = txt.slice(0, 2048);
+      if (chunkedVerify) totalBytes = Buffer.byteLength(txt, 'utf8');
+    }
+    if (!Number.isSafeInteger(totalBytes) || totalBytes < MIN_HTS_JSON_BYTES) {
+      throw new Error(`Archive JSON artifact total size below minimum (${totalBytes} < ${MIN_HTS_JSON_BYTES})`);
     }
     const trimmed = prefix.trimStart();
     if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {

@@ -131,7 +131,7 @@ test('v4 Arsenal T3 [MEDIUM]: engineGoogleNews opt-in allowDecompressedGrow work
   assert.equal(truncRes.error, 'Incomplete or oversized response');
 });
 
-test('v4 Arsenal T4 [MEDIUM]: publish_hts_attestation verifyArchiveJsonArtifact sends accept-encoding: identity with Range', async () => {
+test('v4 Arsenal T4 [MEDIUM]: publish_hts_attestation verifyArchiveJsonArtifact sends accept-encoding: identity, supports chunked HTTP 200 >= 1MB, and rejects small chunked/bad CL', async () => {
   const archiveHtml = `<div><h3>${htsMeta.edition} (December 7, 2026)</h3><a href="${htsMeta.url}">JSON</a></div>`;
   let rangeHeaders = null;
   await resolveUsitcDualSource(async (url, init) => {
@@ -148,6 +148,42 @@ test('v4 Arsenal T4 [MEDIUM]: publish_hts_attestation verifyArchiveJsonArtifact 
     return new Response('404', { status: 404 });
   }, Date.parse('2026-12-26T18:00:00Z'), { reststopTimeoutsMs: [50] });
   assert.equal(rangeHeaders['accept-encoding'], 'identity', 'verifyArchiveJsonArtifact must send accept-encoding: identity');
+
+  // Akamai/USITC live shape: HTTP 200 Transfer-Encoding: chunked (no Content-Length) with >= 1MB JSON passes
+  const chunkedOk = await resolveUsitcDualSource(async (url) => {
+    const s = String(url);
+    if (s.includes('releaseList')) throw new DOMException('timeout', 'TimeoutError');
+    if (s.includes('archive/list')) return new Response(archiveHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    if (s === htsMeta.url) {
+      const body = new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(new TextEncoder().encode('[{"htsno":"0101"},'));
+          const pad = new Uint8Array(262_144).fill(32);
+          for (let i = 0; i < 4; i++) ctrl.enqueue(pad);
+          ctrl.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('404', { status: 404 });
+  }, Date.parse('2026-12-26T18:00:00Z'), { reststopTimeoutsMs: [50] });
+  assert.deepEqual(chunkedOk.sources, ['usitc_archive', 'usitc_archive_json_verified']);
+
+  // Chunked HTTP 200 < 1MB MUST still fail closed
+  await assert.rejects(() => resolveUsitcDualSource(async (url) => {
+    const s = String(url);
+    if (s.includes('releaseList')) throw new DOMException('timeout', 'TimeoutError');
+    if (s.includes('archive/list')) return new Response(archiveHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    return new Response('[{"htsno":"0101"}]', { status: 200, headers: { 'content-type': 'application/json' } });
+  }, Date.parse('2026-12-26T18:00:00Z'), { reststopTimeoutsMs: [50] }), /below minimum/);
+
+  // Non-numeric Content-Length MUST still fail closed
+  await assert.rejects(() => resolveUsitcDualSource(async (url) => {
+    const s = String(url);
+    if (s.includes('releaseList')) throw new DOMException('timeout', 'TimeoutError');
+    if (s.includes('archive/list')) return new Response(archiveHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    return new Response('[{"htsno":"0101"}]', { status: 200, headers: { 'content-type': 'application/json', 'content-length': 'abc' } });
+  }, Date.parse('2026-12-26T18:00:00Z'), { reststopTimeoutsMs: [50] }), /invalid content-length/);
 });
 
 test('v4 Arsenal T5 [MEDIUM]: Gateway utils.parseRetryAfterMs rejects calendar rollovers, clamps huge ints > MAX_RETRY_AFTER_MS (aborting retries), and enforces RFC 9110 50y window', async (t) => {
