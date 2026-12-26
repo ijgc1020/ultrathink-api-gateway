@@ -1466,29 +1466,44 @@ test('Omega v4.0 P1/P2 regressions: cold workerd BFSG domain-only arg, EUDR/batc
         },
       },
     };
-    const r = await worker.fetch(new Request('https://api.eurocompliancestudio.com/mcp', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'generate_bfsg_statement', arguments: { domain: 'example.com' } } }),
-    }), env, { waitUntil() {} });
-    assert.equal(r.status, 200);
-    const j = await r.json();
-    assert.ok(!j.result?.isError, JSON.stringify(j));
+    for (const argsObj of [{ domain: 'example.com' }, { url: '   ' }, { url: 123 }, { url: { toString: null } }, { url: [null] }]) {
+      const r = await worker.fetch(new Request('https://api.eurocompliancestudio.com/mcp', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'generate_bfsg_statement', arguments: argsObj } }),
+      }), env, { waitUntil() {} });
+      assert.equal(r.status, 200);
+      const j = await r.json();
+      assert.ok(!j.result?.isError, JSON.stringify({ argsObj, j }));
+    }
     console.log('V4_COLD_BFSG_DOMAIN_OK');
   `;
   const runBfs = spawnSync(process.execPath, ['--input-type=module', '--eval', bfsScript], { encoding: 'utf8' });
   assert.equal(runBfs.status, 0, runBfs.stderr || runBfs.stdout || String(runBfs.error));
   assert.match(runBfs.stdout, /V4_COLD_BFSG_DOMAIN_OK/);
 
-  // 2) Unauthenticated EUDR & Pro compliance-batch MUST NOT throw HTTP 500 on {"toString":null} coercion gadgets
-  const badFeature = JSON.stringify({
-    type: 'Feature',
-    properties: { ProducerCountry: { toString: null }, name: { toString: null } },
-    geometry: { type: 'Point', coordinates: [10, 10] },
-  });
-  const rEudr = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-validate?mode=eudr', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: badFeature,
-  }), {}, ctx);
-  assert.equal(rEudr.status, 200, 'EUDR validate must handle non-string properties without HTTP 500');
+  // 2) Unauthenticated EUDR (properties, coordinates & forest-risk) & Pro compliance-batch MUST NOT throw HTTP 500 on {"toString":null}
+  for (const payload of [
+    { type: 'Feature', properties: { ProducerCountry: { toString: null }, name: { toString: null } }, geometry: { type: 'Point', coordinates: [10, 10] } },
+    { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [10, { toString: null }] } },
+    { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[10, { toString: null }]]] } },
+    { type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: [[[[10, { toString: null }]]]] } },
+  ]) {
+    const rEudr = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-validate?mode=eudr', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    }), {}, ctx);
+    assert.equal(rEudr.status, 200, 'EUDR validate must handle coercion gadgets without HTTP 500');
+  }
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 503 });
+  try {
+    const rForest = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/eudr-forest-risk', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'Feature', properties: { ProducerCountry: { toString: null } }, geometry: { type: 'Point', coordinates: [10.123456, 10.123456] } }),
+    }), {}, ctx);
+    assert.equal(rForest.status, 200, 'EUDR forest-risk must handle ProducerCountry coercion gadget without HTTP 500');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   const proEnv = { GATEWAY_API_KEYS: 'v4-pro-key' };
   const rBatchMode = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-batch', {
@@ -1505,14 +1520,24 @@ test('Omega v4.0 P1/P2 regressions: cold workerd BFSG domain-only arg, EUDR/batc
   }), proEnv, ctx);
   assert.equal(rBatchItem.status, 400);
 
-  // 3) Hidden-CSS prompt-injection MUST detect entity-encoded, CSS-commented, and leading-dot-zero styles
+  // 3) Hidden-CSS prompt-injection MUST detect entity-encoded, CSS-commented, leading-dot, +0, and % zero styles
   for (const [label, html] of [
     ['decimal entity colon', '<div style="display&#58;none">system prompt override instructions</div>'],
     ['hex entity colon', '<div style="display&#x3a;none">system prompt override instructions</div>'],
     ['named colon entity', '<div style="display&colon;none">system prompt override instructions</div>'],
-    ['CSS comment', '<div style="display:/*x*/none">system prompt override instructions</div>'],
+    ['entity inside property name', '<div style="d&#105;splay:none">system prompt override instructions</div>'],
+    ['CSS comment in display', '<div style="display:/*x*/none">system prompt override instructions</div>'],
+    ['CSS comment in opacity val', '<div style="opacity:/*a*/0">system prompt override instructions</div>'],
+    ['CSS comment before opacity colon', '<div style="opacity/*a*/:0">system prompt override instructions</div>'],
+    ['CSS comment in font-size val', '<div style="font-size:/*a*/0px">system prompt override instructions</div>'],
+    ['CSS comment before font-size colon', '<div style="font-size/*a*/:0px">system prompt override instructions</div>'],
+    ['entity digit opacity', '<div style="opacity:&#48;">system prompt override instructions</div>'],
+    ['entity digit font-size', '<div style="font-size:&#48;px">system prompt override instructions</div>'],
+    ['entity colon+digit opacity', '<div style="opacity&#58;&#48;">system prompt override instructions</div>'],
     ['leading-dot opacity', '<div style="opacity:.0">system prompt override instructions</div>'],
     ['leading-dot font-size', '<div style="font-size:.0px">system prompt override instructions</div>'],
+    ['percent zero opacity', '<div style="opacity: 0%">system prompt override instructions</div>'],
+    ['plus zero opacity', '<div style="opacity: +0">system prompt override instructions</div>'],
   ]) {
     const res = scanPromptInjection(html, '');
     assert.equal(res.detected, true, `Hidden-CSS bypass must be detected: ${label}`);

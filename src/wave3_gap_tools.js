@@ -106,7 +106,7 @@ export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee'
   const centroid = extractCentroid(feat.geometry);
   if (!centroid) return { ok: false, error: 'Could not extract valid WGS84 centroid.', repaired };
   const [lon, lat] = centroid;
-  const declaredCc = String(feat.properties?.ProducerCountry || '').toUpperCase();
+  const declaredCc = (typeof feat.properties?.ProducerCountry === 'string' ? feat.properties.ProducerCountry : '').trim().toUpperCase();
   const gate = typeof shared?.gate === 'function' ? shared.gate : createConcurrencyGate(4);
   const stacReq = (datetime) => gate(() => fetchJson('https://earth-search.aws.element84.com/v1/search', {
     method: 'POST', timeoutMs: 6500, retries: 0,
@@ -148,7 +148,9 @@ export async function screenEudrDeforestationRisk(rawInput, commodity = 'coffee'
     !repaired.valid_original && `GEOMETRY-REPAIRED: Fixed ${repaired.total_errors_found} geometry error(s) and ${repaired.pre_fixes_applied.length} schema fix(es).`,
   ].filter(Boolean);
 
-  const ddsXmlStub = `<?xml version="1.0" encoding="UTF-8"?>\n<eudr:DueDiligenceStatement xmlns:eudr="urn:eu:ec:traces:eudr:dds:v2">\n  <eudr:OperatorName>${escXml(operatorName)}</eudr:OperatorName>\n  <eudr:Commodity>${escXml(String(commodity || 'coffee').trim().slice(0, 60))}</eudr:Commodity>\n  <eudr:CountryOfProduction>${escXml(effectiveCc || 'XX')}</eudr:CountryOfProduction>\n  <eudr:EuCountryRiskTier>${escXml(euCountryTier || 'UNAVAILABLE')}</eudr:EuCountryRiskTier>\n  <eudr:CutoffDate>2020-12-31</eudr:CutoffDate>\n  <eudr:PlotCount>${repaired.feature_count}</eudr:PlotCount>\n  <eudr:TotalAreaHa>${repaired.total_area_ha}</eudr:TotalAreaHa>\n  <eudr:CentroidLonLat>${lon},${lat}</eudr:CentroidLonLat>\n  <eudr:BaselineSentinel2Scene2020>${escXml(scene2020?.id || 'UNAVAILABLE')}</eudr:BaselineSentinel2Scene2020>\n  <eudr:VerificationSentinel2Scene2026>${escXml(scene2026?.id || 'UNAVAILABLE')}</eudr:VerificationSentinel2Scene2026>\n</eudr:DueDiligenceStatement>`;
+  const safeOperator = (typeof operatorName === 'string' && operatorName.trim() ? operatorName : 'EU Operator GmbH').trim().slice(0, 120);
+  const safeCommodity = (typeof commodity === 'string' && commodity.trim() ? commodity : 'coffee').trim().slice(0, 60);
+  const ddsXmlStub = `<?xml version="1.0" encoding="UTF-8"?>\n<eudr:DueDiligenceStatement xmlns:eudr="urn:eu:ec:traces:eudr:dds:v2">\n  <eudr:OperatorName>${escXml(safeOperator)}</eudr:OperatorName>\n  <eudr:Commodity>${escXml(safeCommodity)}</eudr:Commodity>\n  <eudr:CountryOfProduction>${escXml(effectiveCc || 'XX')}</eudr:CountryOfProduction>\n  <eudr:EuCountryRiskTier>${escXml(euCountryTier || 'UNAVAILABLE')}</eudr:EuCountryRiskTier>\n  <eudr:CutoffDate>2020-12-31</eudr:CutoffDate>\n  <eudr:PlotCount>${repaired.feature_count}</eudr:PlotCount>\n  <eudr:TotalAreaHa>${repaired.total_area_ha}</eudr:TotalAreaHa>\n  <eudr:CentroidLonLat>${lon},${lat}</eudr:CentroidLonLat>\n  <eudr:BaselineSentinel2Scene2020>${escXml(scene2020?.id || 'UNAVAILABLE')}</eudr:BaselineSentinel2Scene2020>\n  <eudr:VerificationSentinel2Scene2026>${escXml(scene2026?.id || 'UNAVAILABLE')}</eudr:VerificationSentinel2Scene2026>\n</eudr:DueDiligenceStatement>`;
 
   return {
     ok: true, partial, unavailable, checked_at_utc: new Date().toISOString(), centroid_lon_lat: [lon, lat], elevation_meters: elevationM,

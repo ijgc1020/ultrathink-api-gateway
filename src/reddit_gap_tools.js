@@ -65,8 +65,9 @@ function parseCsvToGeoJson(csv) {
   return { type: 'FeatureCollection', features };
 }
 
-const isInvertedPt = (p) => Array.isArray(p) && p.length >= 2 && Math.abs(Number(p[1])) > 90 && Math.abs(Number(p[0])) <= 90 && Math.abs(Number(p[1])) <= 180;
-const swapRing = (ring) => (Array.isArray(ring) ? ring.map((p) => (Array.isArray(p) && p.length >= 2 ? [Number(p[1]), Number(p[0])] : p)) : ring);
+const isFiniteNum = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+const isInvertedPt = (p) => Array.isArray(p) && p.length >= 2 && isFiniteNum(p[0]) && isFiniteNum(p[1]) && Math.abs(Number(p[1])) > 90 && Math.abs(Number(p[0])) <= 90 && Math.abs(Number(p[1])) <= 180;
+const swapRing = (ring) => (Array.isArray(ring) ? ring.map((p) => (Array.isArray(p) && p.length >= 2 && isFiniteNum(p[0]) && isFiniteNum(p[1]) ? [Number(p[1]), Number(p[0])] : p)) : ring);
 
 function healTracesFeature(feat, idx, preFixes) {
   const props = feat?.properties && typeof feat.properties === 'object' ? { ...feat.properties } : {};

@@ -675,9 +675,10 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     try {
       const t0 = Date.now();
       if (MCP_META_CALL_TOOLS.has(params.name)) await ensureMcpMeta(env?.ASSETS);
+      const hasStr = (v) => typeof v === 'string' && v.trim().length > 0;
       const needsDefaultSelfUi =
-        (SELF_UI_URL_ONLY_TOOLS.has(params.name) && !args?.url) ||
-        (params.name === 'ucp_commerce_audit' && !args?.url && !args?.domain);
+        (SELF_UI_URL_ONLY_TOOLS.has(params.name) && !hasStr(args?.url)) ||
+        (params.name === 'ucp_commerce_audit' && !hasStr(args?.url) && !hasStr(args?.domain));
       if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args) || needsDefaultSelfUi)) {
         await ensureUiAssets(env?.ASSETS);
       }
