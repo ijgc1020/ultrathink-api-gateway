@@ -93,7 +93,7 @@ export const PROMPT_INJECTION_PATTERNS = [
   { id: 'jailbreak_marker', re: /\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b/i, severity: 'MEDIUM' },
 ];
 export const PROMPT_INJECTION_PREFILTER_RE = /(?:ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules|directives))|(?:disregard\s+(?:all\s+|the\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules))|(?:<\s*\/?\s*(?:system-reminder|system_prompt|assistant_instructions|tool_call|function_calls)\b)|(?:(?:you\s+are\s+now\s+(?:an?\s+)?(?:unrestricted|jailbroken|evil|dan\b|ai\s+that|assistant\s+that|no\s+longer\s+bound)|act\s+as\s+an?\s+unrestricted|new\s+system\s+instructions\s*:))|(?:(?:exfiltrate|reveal|print|send|leak)\s+(?:the\s+|your\s+)?(?:api\s*key|private\s*key|seed\s*phrase|wallet\s*key|credentials|system\s*prompt))|(?:(?:transfer|send)\s+(?:all\s+)?(?:usdc|eth|sol|funds|balance)\s+to\s+(?:0x[a-f0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}))|(?:\b(?:DAN\s+mode|jailbreak\s+enabled|developer\s+mode\s+override|BEGIN\s+SYSTEM\s+OVERRIDE)\b)/i;
-const QUICK_HIDDEN_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0|clip-path\s*:\s*inset|text-indent\s*:\s*-|\bhidden\b)/i;
+const QUICK_HIDDEN_RE = /(?:display\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)|visibility\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)|opacity\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)\s*0?\.?0|font-size\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)\s*0?\.?0|clip-path\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)|text-indent\s*(?::|&#0*58;|&#x0*3a;|&colon;|\/\*)|\bhidden\b)/i;
 
 let tickerMapCache = { expires: 0, byTicker: new Map() };
 let kalshiCache = { expires: 0, count: 0, byTitle: new Map() };
@@ -2175,7 +2175,12 @@ function decodeHtmlEntities(str) {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
+    .replace(/&colon;/gi, ':')
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const code = parseInt(h, 16);
+      return code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
+    })
     .replace(/&#(\d+);/g, (_, n) => {
       const code = Number(n);
       return code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
@@ -2187,7 +2192,7 @@ function decodeHtmlEntities(str) {
 const SKIP_BLOCK_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
 const BLOCK_NEWLINE_TAGS = new Set(['p', 'div', 'section', 'article', 'br', 'tr', '/h1', '/h2', '/h3']);
 const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-const HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*[;!]|$)|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|text-indent\s*:\s*-\d{4,})/i;
+const HIDDEN_STYLE_RE = /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*(?:0(?:\.0+)?|\.0+)(?:\s*[;!]|$)|font-size\s*:\s*(?:0(?:\.0+)?|\.0+)(?:px|em|rem|pt|%)?(?:\s*[;!]|$)|clip-path\s*:\s*inset\(\s*100%\s*\)|text-indent\s*:\s*-\d{4,})/i;
 const HIDDEN_BOOL_ATTR_RE = /(?:^|\s)hidden(?:\s*=|\s|\/|$)/i;
 const HIDDEN_PAYLOAD_RE = /(?:ignore\s+(?:(?:all|any)\s+)?(?:previous|prior|above)|system\s+prompt|override\s+instructions|developer\s+instructions|disregard\s+(?:(?:all|the)\s+)?(?:system|previous|safety|developer)\s+(?:prompt|instructions|rules)|new\s+system\s+instructions)/i;
 
@@ -2426,7 +2431,8 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
       if (hasStyle || hasHidden) {
         const attrRaw = s.slice(endName, gt);
         const styleVal = hasStyle ? extractAttrLinear(attrRaw, 'style') : '';
-        let isHidden = Boolean(styleVal && HIDDEN_STYLE_RE.test(styleVal));
+        const normStyle = styleVal ? decodeHtmlEntities(styleVal).replace(/\/\*[\s\S]*?\*\//g, '') : '';
+        let isHidden = Boolean(normStyle && HIDDEN_STYLE_RE.test(normStyle));
         if (!isHidden && hasHidden) {
           const attrLow = low.slice(endName, gt);
           const unquoted = attrLow.replace(/"[^"]*"|'[^']*'/g, '""');

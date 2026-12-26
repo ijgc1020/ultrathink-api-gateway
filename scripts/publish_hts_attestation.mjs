@@ -6,18 +6,35 @@ import { sha256Hex } from '../src/utils.js';
 const GITHUB_JWKS_URL = 'https://token.actions.githubusercontent.com/.well-known/jwks';
 const TTL_MS = 48 * 3600 * 1000;
 
-async function fetchRequired(url, accept) {
-  const res = await fetch(url, {
-    headers: {
-      'user-agent': 'EuroComplianceStudio-HTS-Attestor/4.12.0',
-      accept,
-      'accept-encoding': 'identity',
-    },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (res.status !== 200) throw new Error(`Upstream ${url} returned HTTP ${res.status}`);
-  return res.text();
+const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.12.0';
+const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.12.0)';
+
+async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 3) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'user-agent': userAgent,
+          accept,
+          'accept-encoding': 'identity',
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status === 200) return await res.text();
+      res.body?.cancel?.().catch?.(() => {});
+      lastErr = new Error(`Upstream ${url} returned HTTP ${res.status} (attempt ${attempt}/${maxAttempts})`);
+      if (res.status !== 408 && res.status !== 429 && res.status < 500) break;
+    } catch (err) {
+      lastErr = new Error(`Upstream ${url} failed (${err?.name || 'Error'}: ${err?.message || err}, attempt ${attempt}/${maxAttempts})`);
+    }
+    if (attempt < maxAttempts) {
+      const delayMs = 1500 * attempt + Math.floor(Math.random() * 500);
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr || new Error(`Upstream ${url} failed`);
 }
 
 async function main() {
@@ -30,8 +47,8 @@ async function main() {
 
   const now = Date.now();
   const [restText, archText] = await Promise.all([
-    fetchRequired(releaseListURL, 'application/json'),
-    fetchRequired(archiveURL, 'text/html'),
+    fetchRequired(releaseListURL, 'application/json', DEFAULT_UA),
+    fetchRequired(archiveURL, 'text/html', ARCHIVE_UA),
   ]);
 
   const rest = newestReststopEdition(restText, now);

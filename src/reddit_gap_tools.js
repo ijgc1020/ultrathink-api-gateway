@@ -75,13 +75,15 @@ function healTracesFeature(feat, idx, preFixes) {
     const num = parseFloat(props.Area);
     if (Number.isFinite(num)) { props.Area = num; preFixes.push(`Feature #${idx + 1}: Coerced string Area "${feat.properties.Area}" -> numeric ${num}`); }
   }
-  const rawCc = String(props.ProducerCountry || props.country || props.Country || '').trim().toUpperCase();
+  const safeStr = (v) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '');
+  const rawCc = (safeStr(props.ProducerCountry) || safeStr(props.country) || safeStr(props.Country)).trim().toUpperCase();
   if (rawCc.length === 3 && ISO3_TO_ISO2[rawCc]) {
     props.ProducerCountry = ISO3_TO_ISO2[rawCc];
     preFixes.push(`Feature #${idx + 1}: Converted 3-letter ISO country "${rawCc}" -> TRACES 2-letter "${ISO3_TO_ISO2[rawCc]}"`);
   } else if (rawCc.length === 2 && !props.ProducerCountry) props.ProducerCountry = rawCc;
-  if (!props.ProducerName && (props.name || props.FarmName)) props.ProducerName = String(props.name || props.FarmName);
-  if (!props.ProductionPlace && props.ProducerName) props.ProductionPlace = props.ProducerName;
+  const fallbackName = safeStr(props.name) || safeStr(props.FarmName);
+  if (!props.ProducerName && fallbackName) props.ProducerName = fallbackName;
+  if (!props.ProductionPlace && typeof props.ProducerName === 'string' && props.ProducerName) props.ProductionPlace = props.ProducerName;
 
   if (geom.type === 'Point' && isInvertedPt(geom.coordinates)) {
     preFixes.push('TRACES-SWAP-LATLON: Detected inverted [lat, lon] order and swapped to WGS84 [lon, lat]');
@@ -149,14 +151,16 @@ function mdToCleanHtml(md) {
 }
 
 export async function generateBfsgStatement({ url = 'https://eurocompliancestudio.com', company = 'Your Company GmbH', email = 'accessibility@example.com', lang = 'de' }, renderOwnHomepage) {
-  const safeLang = ['en', 'de', 'fr', 'es'].includes(String(lang || '').toLowerCase()) ? String(lang).toLowerCase() : 'de';
-  const scan = await auditEuSiteCompliance(url, renderOwnHomepage);
+  const safeUrlIn = typeof url === 'string' && url.trim() ? url : 'https://eurocompliancestudio.com';
+  const rawLang = typeof lang === 'string' ? lang.toLowerCase() : '';
+  const safeLang = ['en', 'de', 'fr', 'es'].includes(rawLang) ? rawLang : 'de';
+  const scan = await auditEuSiteCompliance(safeUrlIn, renderOwnHomepage);
   if (scan.error && !scan.blocked_ssrf) return { error: scan.error, partial: true, http_status: scan.http_status };
   if (scan.blocked_ssrf) return { blocked_ssrf: true, error: scan.error || 'Private or forbidden target URL.' };
   const today = new Date().toISOString().slice(0, 10);
-  const safeComp = String(company || 'Your Company').trim().slice(0, 120);
-  const safeEmail = String(email || 'accessibility@example.com').trim().slice(0, 120);
-  const safeUrl = scan.url || String(url);
+  const safeComp = (typeof company === 'string' && company.trim() ? company : 'Your Company').trim().slice(0, 120);
+  const safeEmail = (typeof email === 'string' && email.trim() ? email : 'accessibility@example.com').trim().slice(0, 120);
+  const safeUrl = scan.url || safeUrlIn;
   const b = scan.bfsg_accessibility || {};
   const gaps = [
     b.images_missing_alt > 0 && `${b.images_missing_alt} image(s) missing descriptive alt text (WCAG 1.1.1)`,

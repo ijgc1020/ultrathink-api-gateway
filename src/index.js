@@ -62,7 +62,7 @@ async function ensureUiAssets(assets) {
 }
 const SELF_SITE_HOST_RE = /^(?:www\.)?eurocompliancestudio\.com$/i;
 const SELF_UI_TOOLS = new Set(['seo_geo_audit', 'ucp_commerce_audit', 'ucp_compare', 'eu_site_compliance', 'generate_bfsg_statement', 'company_compliance_dd', 'safe_web_extract']);
-const SELF_UI_DEFAULT_TOOLS = new Set(['generate_bfsg_statement', 'safe_web_extract', 'ucp_commerce_audit']);
+const SELF_UI_URL_ONLY_TOOLS = new Set(['generate_bfsg_statement', 'safe_web_extract']);
 const MCP_META_CALL_TOOLS = new Set(['calculate_import_duty', 'eu_latam_kyb_registry']);
 function targetsOwnSite(value) {
   if (!value) return false;
@@ -675,7 +675,10 @@ async function handleMcpSingle(body, raw, request, env, origin, ctx, scope, mcpP
     try {
       const t0 = Date.now();
       if (MCP_META_CALL_TOOLS.has(params.name)) await ensureMcpMeta(env?.ASSETS);
-      if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args) || (SELF_UI_DEFAULT_TOOLS.has(params.name) && !args?.url && !args?.domain))) {
+      const needsDefaultSelfUi =
+        (SELF_UI_URL_ONLY_TOOLS.has(params.name) && !args?.url) ||
+        (params.name === 'ucp_commerce_audit' && !args?.url && !args?.domain);
+      if (SELF_UI_TOOLS.has(params.name) && (targetsOwnSite(args) || needsDefaultSelfUi)) {
         await ensureUiAssets(env?.ASSETS);
       }
       const options = requestOptions(request,env,ctx);
@@ -748,11 +751,12 @@ async function handleComplianceBatch(request, env, origin = SITE_ORIGIN, ctx = n
   }
   const { body, err } = await readJsonObject(request);
   if (err) return err;
-  const mode = String(body.mode || 'einvoice').toLowerCase();
+  const mode = typeof body.mode === 'string' ? body.mode.toLowerCase() : (body.mode === undefined ? 'einvoice' : '');
   const items = Array.isArray(body.items) ? body.items : [];
   if ((mode !== 'einvoice' && mode !== 'eudr') || !items.length || items.length > MAX_BATCH_ITEMS) return jsonResponse({ error: 'Supply mode ("einvoice"|"eudr") and non-empty items array (max 25).' }, 400);
   const t0 = Date.now();
   if (mode === 'einvoice') {
+    if (items.some((x) => typeof x !== 'string')) return jsonResponse({ error: 'Each einvoice batch item must be an XML string.' }, 400);
     const results = items.map((xml, idx) => ({ index: idx, ...validateEinvoiceXml(xml) }));
     const exports = results.filter(r => r.valid && r.invoice_review_csv);
     const headerLines = exports.length ? exports[0].invoice_review_csv.split('\n').slice(0, 1) : [];

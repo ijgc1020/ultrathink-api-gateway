@@ -236,7 +236,7 @@ function isCalendarDate(text) {
 
 /** 20A. Deterministic EN 16931 E-Invoice Validator (XRechnung 3.0.2 / ZUGFeRD / Factur-X / Peppol BIS 3.0). */
 export function validateEinvoiceXml(xmlRaw) {
-  const xml = replaceCdata(stripXmlComments(String(xmlRaw || '').trim()), true);
+  const xml = replaceCdata(stripXmlComments((typeof xmlRaw === 'string' ? xmlRaw : '').trim()), true);
   if (!xml || !xml.startsWith('<')) return { valid: false, syntax: 'UNKNOWN', errors: ['Input is not valid XML'], warnings: [], invoice: null };
   for (const [, ref] of xml.matchAll(/&#(x[\da-f]+|\d+);/gi)) {
     if (!validXmlCode(Number(/^x/i.test(ref) ? '0'+ref : ref))) {
@@ -606,8 +606,9 @@ export function validateAndRepairEudrGeoJson(input) {
       if (!isValidLonLat(pt)) errs.push('TRACES-CRS: Point coordinates must be finite numbers within WGS84 bounds [-180..180, -90..90].');
       else {
         if (countDecimals(pt[0]) < EUDR_MIN_DECIMALS || countDecimals(pt[1]) < EUDR_MIN_DECIMALS) warns.push('TRACES-PRECISION: Point serializes with <6 decimal digits.');
-        const declaredHa = parseFloat(String(props.Area ?? props.area_ha ?? 0));
-        const cattle = /^cattle$/i.test(String(props.commodity || props.Commodity || '').trim());
+        const safeStr = (v) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '');
+        const declaredHa = parseFloat(safeStr(props.Area ?? props.area_ha ?? 0));
+        const cattle = /^cattle$/i.test((safeStr(props.commodity) || safeStr(props.Commodity)).trim());
         if (!cattle && Number.isFinite(declaredHa) && declaredHa > EUDR_POLYGON_THRESHOLD_HA) errs.push(`TRACES-4HA: Declared area (${declaredHa} ha) exceeds 4 ha. Supply a polygon or confirm the cattle exception.`);
         repairedGeom = { type: 'Point', coordinates: [...pt] };
       }
@@ -630,12 +631,16 @@ export function validateAndRepairEudrGeoJson(input) {
       }
       repairedGeom = geom.type === 'Polygon' ? { type: 'Polygon', coordinates: fixedPolys[0] || [] } : { type: 'MultiPolygon', coordinates: fixedPolys };
     } else {
-      errs.push(`TRACES-GEOM: Unsupported geometry type "${String(geom.type || 'UNKNOWN')}" (must be Point, Polygon, or MultiPolygon).`);
+      const geomTypeLabel = typeof geom.type === 'string' && geom.type ? geom.type : 'UNKNOWN';
+      errs.push(`TRACES-GEOM: Unsupported geometry type "${geomTypeLabel}" (must be Point, Polygon, or MultiPolygon).`);
     }
     totalErrors += errs.length;
     totalAreaHa += areaHa;
     const areaRounded = Math.round(areaHa * 1000) / 1000;
-    diagnostics.push({ feature_index: idx, plot_name: String(props.ProducerName || props.name || `Plot #${idx + 1}`), geometry_type: String(geom.type || 'UNKNOWN'), computed_area_ha: areaRounded, traces_compliant_before_repair: errs.length === 0, errors: errs, warnings: warns, auto_fixes_applied: fixes });
+    const safePropStr = (v) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '');
+    const plotName = safePropStr(props.ProducerName) || safePropStr(props.name) || `Plot #${idx + 1}`;
+    const geomTypeOut = typeof geom.type === 'string' && geom.type ? geom.type : 'UNKNOWN';
+    diagnostics.push({ feature_index: idx, plot_name: plotName, geometry_type: geomTypeOut, computed_area_ha: areaRounded, traces_compliant_before_repair: errs.length === 0, errors: errs, warnings: warns, auto_fixes_applied: fixes });
     repairedFeatures.push({ type: 'Feature', ...(feat?.id != null ? { id: feat.id } : {}), properties: { ...props, computed_area_ha: areaRounded }, geometry: repairedGeom });
   }
   const unresolved = diagnostics.some(d => d.errors.some(e =>

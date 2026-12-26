@@ -823,8 +823,9 @@ export async function resolveProEntitlement(request, env, ctx = null) {
     }
   }
   const orgId = String(env?.POLAR_ORG_ID || '').trim();
+  const keyPrefix = String(env?.POLAR_KEY_PREFIX || '').trim();
   const candidate = (h.get('x-polar-license-key') || h.get('x-api-key') || bearer || '').trim();
-  if (!orgId || !candidate || !POLAR_KEY_RE.test(candidate)) {
+  if (!orgId || !candidate || !POLAR_KEY_RE.test(candidate) || (keyPrefix && !candidate.startsWith(keyPrefix))) {
     return { entitled: false, source: 'none' };
   }
 

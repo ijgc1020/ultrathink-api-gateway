@@ -58,7 +58,7 @@ jobs:
 
           try {
             const dgRes = await fetch('https://catalog.data.gov/api/v1/dataset/harmonized-tariff-schedule-of-the-united-states-2025', {
-              headers: { 'user-agent': 'Ultrathink-Canary/4.11.0', accept: 'application/json' },
+              headers: { 'user-agent': 'Ultrathink-Canary/4.12.0', accept: 'application/json' },
               signal: AbortSignal.timeout(10_000),
             });
             console.log('Data.gov API diagnostic HTTP:', dgRes.status);

@@ -1443,3 +1443,94 @@ test('v4.12.0 Inquisitor A2 Closure: O(n) whitespace ReDoS immunity, quote-aware
   assert.equal(await rAfter.text(), 'fresh-v3');
   clearEdgeMemo();
 });
+
+test('Omega v4.0 P1/P2 regressions: cold workerd BFSG domain-only arg, EUDR/batch coercion DoS, obfuscated hidden-CSS bypass, Polar prefix guard', async (t) => {
+  const ctx = { waitUntil() {} };
+
+  // 1) Cold workerd generate_bfsg_statement with {"domain":"example.com"} (omitted url) MUST hydrate UI/legal assets cleanly
+  const bfsScript = `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    const root = ${JSON.stringify(ROOT)};
+    const assetMap = Object.fromEntries(
+      ['actors.json', 'mcp_meta.json', 'legal.json', 'pseo.json', 'gap_tools.json', 'ui_bundle.json']
+        .map((n) => ['/_internal/' + n, readFileSync(root + '/assets/_internal/' + n, 'utf8')])
+    );
+    process.getBuiltinModule = undefined;
+    const { default: worker } = await import(${JSON.stringify(`${GW_URL}/src/index.js`)});
+    const env = {
+      ASSETS: {
+        fetch: async (req) => {
+          const p = new URL(typeof req === 'string' ? req : req.url).pathname;
+          return assetMap[p] ? new Response(assetMap[p], { headers: { 'content-type': 'application/json' } }) : new Response('missing', { status: 404 });
+        },
+      },
+    };
+    const r = await worker.fetch(new Request('https://api.eurocompliancestudio.com/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'generate_bfsg_statement', arguments: { domain: 'example.com' } } }),
+    }), env, { waitUntil() {} });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.ok(!j.result?.isError, JSON.stringify(j));
+    console.log('V4_COLD_BFSG_DOMAIN_OK');
+  `;
+  const runBfs = spawnSync(process.execPath, ['--input-type=module', '--eval', bfsScript], { encoding: 'utf8' });
+  assert.equal(runBfs.status, 0, runBfs.stderr || runBfs.stdout || String(runBfs.error));
+  assert.match(runBfs.stdout, /V4_COLD_BFSG_DOMAIN_OK/);
+
+  // 2) Unauthenticated EUDR & Pro compliance-batch MUST NOT throw HTTP 500 on {"toString":null} coercion gadgets
+  const badFeature = JSON.stringify({
+    type: 'Feature',
+    properties: { ProducerCountry: { toString: null }, name: { toString: null } },
+    geometry: { type: 'Point', coordinates: [10, 10] },
+  });
+  const rEudr = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-validate?mode=eudr', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: badFeature,
+  }), {}, ctx);
+  assert.equal(rEudr.status, 200, 'EUDR validate must handle non-string properties without HTTP 500');
+
+  const proEnv = { GATEWAY_API_KEYS: 'v4-pro-key' };
+  const rBatchMode = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-batch', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': 'v4-pro-key' },
+    body: JSON.stringify({ mode: { toString: null }, items: ['<x/>'] }),
+  }), proEnv, ctx);
+  assert.equal(rBatchMode.status, 400);
+
+  const rBatchItem = await worker.fetch(new Request('https://api.eurocompliancestudio.com/v1/compliance-batch', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': 'v4-pro-key' },
+    body: JSON.stringify({ mode: 'einvoice', items: [{ toString: null }] }),
+  }), proEnv, ctx);
+  assert.equal(rBatchItem.status, 400);
+
+  // 3) Hidden-CSS prompt-injection MUST detect entity-encoded, CSS-commented, and leading-dot-zero styles
+  for (const [label, html] of [
+    ['decimal entity colon', '<div style="display&#58;none">system prompt override instructions</div>'],
+    ['hex entity colon', '<div style="display&#x3a;none">system prompt override instructions</div>'],
+    ['named colon entity', '<div style="display&colon;none">system prompt override instructions</div>'],
+    ['CSS comment', '<div style="display:/*x*/none">system prompt override instructions</div>'],
+    ['leading-dot opacity', '<div style="opacity:.0">system prompt override instructions</div>'],
+    ['leading-dot font-size', '<div style="font-size:.0px">system prompt override instructions</div>'],
+  ]) {
+    const res = scanPromptInjection(html, '');
+    assert.equal(res.detected, true, `Hidden-CSS bypass must be detected: ${label}`);
+    assert.equal(res.risk, 'HIGH', `Expected HIGH risk for ${label}`);
+  }
+  assert.equal(scanPromptInjection('<div style="opacity:.5;font-size:14px">system prompt override instructions</div>', '').detected, false);
+
+  // 4) Optional POLAR_KEY_PREFIX rejects random bogus keys locally with ZERO upstream Polar fetches
+  clearPolarAuthCache();
+  let polarFetches = 0;
+  t.mock.method(globalThis, 'fetch', async () => { polarFetches++; return new Response('rate limit', { status: 429 }); });
+  const envPrefix = { POLAR_ORG_ID: 'org-v4', POLAR_KEY_PREFIX: 'UTPRO-' };
+  const bogusRes = await resolveProEntitlement(
+    new Request('https://api.eurocompliancestudio.com/v1/auth-check', { headers: { 'x-polar-license-key': 'bogus-random-key-123456' } }),
+    envPrefix,
+    ctx,
+  );
+  assert.equal(bogusRes.entitled, false);
+  assert.equal(bogusRes.unavailable, undefined);
+  assert.equal(polarFetches, 0, 'Bogus key failing POLAR_KEY_PREFIX must never call Polar API');
+});
