@@ -781,9 +781,13 @@ async function readStream(body, maxBytes, rejectOnOverflow, expectedBytes = null
 export async function readBoundedText(request, maxBytes = 1_048_576, checkLength = false, decode = null) {
   const hasCl = request.headers.has('content-length');
   const rawCl = hasCl ? String(request.headers.get('content-length') || '').trim() : '';
+  if (hasCl && rawCl.includes(',')) {
+    request.body?.cancel?.().catch?.(() => {});
+    return null;
+  }
   const validCl = /^\d+$/.test(rawCl);
   const cl = validCl ? Number(rawCl) : NaN;
-  if (validCl && Number.isSafeInteger(cl) && cl > maxBytes) {
+  if (validCl && (!Number.isSafeInteger(cl) || cl > maxBytes)) {
     request.body?.cancel?.().catch?.(() => {});
     return null;
   }
@@ -823,6 +827,13 @@ function parseStrictUtcCalendar(year, monthIdx, day, hh, mm, ss) {
   return ms;
 }
 
+function cmpUtcTuple(a, b) {
+  for (let i = 0; i < 6; i++) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
+}
+
 export function parseRetryAfterMs(headers, nowMs = Date.now()) {
   const raw = headers?.get?.('retry-after');
   if (!raw || typeof raw !== 'string') return null;
@@ -838,13 +849,17 @@ export function parseRetryAfterMs(headers, nowMs = Date.now()) {
   if ((m = IMF_FIXDATE_RE.exec(trimmed))) {
     at = parseStrictUtcCalendar(Number(m[3]), HTTP_MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
   } else if ((m = RFC850_DATE_RE.exec(trimmed))) {
-    // RFC 9110 §5.6.7: 2-digit year within sliding 50-year window around current UTC year.
-    const nowYear = new Date(nowMs).getUTCFullYear();
-    const century = Math.floor(nowYear / 100) * 100;
+    // RFC 9110 §5.6.7: 2-digit year within exact 6-tuple UTC 50-year sliding window.
+    const nowD = new Date(nowMs);
+    const nowY = nowD.getUTCFullYear();
+    const mo = HTTP_MONTHS[m[2]], dy = Number(m[1]), hh = Number(m[4]), mm = Number(m[5]), ss = Number(m[6]);
+    const century = Math.floor(nowY / 100) * 100;
     let year = century + Number(m[3]);
-    if (year > nowYear + 50) year -= 100;
-    else if (year <= nowYear - 50) year += 100;
-    at = parseStrictUtcCalendar(year, HTTP_MONTHS[m[2]], Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+    const plus50 = [nowY + 50, nowD.getUTCMonth(), nowD.getUTCDate(), nowD.getUTCHours(), nowD.getUTCMinutes(), nowD.getUTCSeconds()];
+    const minus50 = [nowY - 50, nowD.getUTCMonth(), nowD.getUTCDate(), nowD.getUTCHours(), nowD.getUTCMinutes(), nowD.getUTCSeconds()];
+    if (cmpUtcTuple([year, mo, dy, hh, mm, ss], plus50) > 0) year -= 100;
+    else if (cmpUtcTuple([year, mo, dy, hh, mm, ss], minus50) <= 0) year += 100;
+    at = parseStrictUtcCalendar(year, mo, dy, hh, mm, ss);
   } else if ((m = ASCTIME_DATE_RE.exec(trimmed))) {
     at = parseStrictUtcCalendar(Number(m[7]), HTTP_MONTHS[m[1]], Number(m[2] ?? m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
   }
@@ -1200,17 +1215,12 @@ export async function resolveProEntitlement(request, env, ctx = null) {
   };
 
   if (res.status === 429) {
-    const ra = res.headers?.get?.('retry-after');
-    let sec = 15;
-    if (ra != null && ra.trim() !== '') {
-      const asNum = Number(ra);
-      if (Number.isFinite(asNum) && asNum > 0) sec = asNum;
-      else {
-        const asDate = Date.parse(ra);
-        if (Number.isFinite(asDate)) sec = Math.ceil((asDate - Date.now()) / 1000);
-      }
-    }
-    polarRateLimitedUntil = Date.now() + Math.max(1, Math.min(30, Math.ceil(sec))) * 1000;
+    const now429 = Date.now();
+    const raMs = parseRetryAfterMs(res.headers, now429);
+    const delayMs = raMs !== null
+      ? Math.max(1000, Math.min(30_000, raMs))
+      : 15_000;
+    polarRateLimitedUntil = now429 + delayMs;
   }
 
   if (res.status === 200 && res.ok && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {

@@ -1,0 +1,123 @@
+namespace x402_mpp
+
+test "x402_mpp exhaustive safety and weak-fairness liveness reach Proof.Proved" {
+    let sp = verify.spec<X402MppModel, State, Action>(clean_model())
+    let found = sp.try_explore(.{ name: "x402_mpp_clean", deadlock: true })
+    let assert .Proved { stats: .Graph { states, edges, depth, folded, .. } } = found.verdict.clone()
+    assert states >= 20u64
+    assert edges >= states
+    assert depth >= 4u32
+    assert folded == 0u64
+    assert found.space.states_len() == states
+    assert found.space.generated_edges() == edges
+    assert found.space.is_exhausted()
+
+    let live: verify.Proof<Action> = sp.try_liveness(found.space.clone(), .{ name: "x402_mpp_clean" })
+    let assert .Proved { stats: .Graph { states: live_states, sccs: live_sccs, fair: live_fair, .. } } = live
+    assert live_states == states
+    assert live_fair == 0u64
+    assert live_sccs > 0u64
+
+    // Anti-vacuity ReachTracker audit over every state in the proved Space.
+    let rt: verify.ReachTracker = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "x402_settled")
+    rt.expect(.Sometimes, "mpp_push_settled_kv")
+    rt.expect(.Sometimes, "mpp_pull_settled_kv")
+    rt.expect(.Sometimes, "mpp_pull_reject_burned")
+    rt.expect(.Sometimes, "engine_err_reached")
+    rt.expect(.Sometimes, "stale_result_reached")
+    rt.expect(.Sometimes, "ambiguous_502_reached")
+    rt.expect(.Sometimes, "kv_down_503_reached")
+    rt.expect(.Always, "settle_attempts_le_1")
+    for i in 0u64..found.space.states_len() {
+        let .Some(s) = found.space.get_cloned(i) else { assert false; break }
+        rt.sometimes("x402_settled", (s.protocol is Protocol.X402) && (s.phase is Phase.Settled) && s.charged && s.body_delivered)
+        rt.sometimes("mpp_push_settled_kv", (s.protocol is Protocol.MppPush) && (s.phase is Phase.Settled) && s.kv_committed)
+        rt.sometimes("mpp_pull_settled_kv", (s.protocol is Protocol.MppPull) && (s.phase is Phase.Settled) && s.kv_committed)
+        rt.sometimes("mpp_pull_reject_burned", (s.protocol is Protocol.MppPull) && s.pull_client_rpc_rejected && s.challenge_burned)
+        rt.sometimes("engine_err_reached", (s.phase is Phase.EngineErr) && !s.charged && !s.in_flight_lock)
+        rt.sometimes("stale_result_reached", (s.phase is Phase.StaleResult) && !s.charged && !s.in_flight_lock)
+        rt.sometimes("ambiguous_502_reached", (s.phase is Phase.Ambiguous502) && !s.body_delivered && !s.in_flight_lock)
+        rt.sometimes("kv_down_503_reached", (s.phase is Phase.KvDown503) && !s.body_delivered && !s.in_flight_lock)
+        assert rt.always("settle_attempts_le_1", s.settle_attempts <= 1u8)
+    }
+    rt.assert_all()
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("PROOF_STAT x402_mpp safety=Proved states=${states} edges=${edges} depth=${depth} folded=${folded} liveness=Proved sccs=${live_sccs} fair=${live_fair}")
+    }
+}
+
+test "x402_mpp fail-first mutation gates catch all 4 broken mutants on exact FailureKind" {
+    let m1 = verify.spec<X402MppModel, State, Action>(mutant_charge_on_stale())
+    let f1 = m1.try_explore(.{ name: "MutantChargeOnStale", deadlock: true })
+    let c1 = verify.breaks(
+        "MutantChargeOnStale",
+        f1.verdict.clone(),
+        .{ op: .Some("never_charged_on_err_or_stale"), kind: .Some(verify.FailureKind.Custom("never_charged_on_err_or_stale")) },
+    )
+    let assert .Caught { id: id1, .. } = c1.clone()
+    assert id1.op == "never_charged_on_err_or_stale"
+
+    let m2 = verify.spec<X402MppModel, State, Action>(mutant_double_settle_failover())
+    let f2 = m2.try_explore(.{ name: "MutantDoubleSettleFailover", deadlock: true })
+    let c2 = verify.breaks(
+        "MutantDoubleSettleFailover",
+        f2.verdict.clone(),
+        .{ op: .Some("no_double_settle_failover"), kind: .Some(verify.FailureKind.Custom("no_double_settle_failover")) },
+    )
+    let assert .Caught { id: id2, .. } = c2.clone()
+    assert id2.op == "no_double_settle_failover"
+
+    let m3 = verify.spec<X402MppModel, State, Action>(mutant_leak_in_flight_lock())
+    let f3 = m3.try_explore(.{ name: "MutantLeakInFlightLock", deadlock: true })
+    let c3 = verify.breaks(
+        "MutantLeakInFlightLock",
+        f3.verdict.clone(),
+        .{ op: .Some("no_terminal_lock_leak"), kind: .Some(verify.FailureKind.Custom("no_terminal_lock_leak")) },
+    )
+    let assert .Caught { id: id3, .. } = c3.clone()
+    assert id3.op == "no_terminal_lock_leak"
+
+    let m4 = verify.spec<X402MppModel, State, Action>(mutant_skip_pull_burn())
+    let f4 = m4.try_explore(.{ name: "MutantSkipPullBurn", deadlock: true })
+    let c4 = verify.breaks(
+        "MutantSkipPullBurn",
+        f4.verdict.clone(),
+        .{ op: .Some("mpp_pull_reject_burns_challenge"), kind: .Some(verify.FailureKind.Custom("mpp_pull_reject_burns_challenge")) },
+    )
+    let assert .Caught { id: id4, .. } = c4.clone()
+    assert id4.op == "mpp_pull_reject_burns_challenge"
+
+    let count: u64 = match verify.all_break([c1.clone(), c2.clone(), c3.clone(), c4.clone()]) {
+        Result.Ok(n) => n,
+        Result.Err(_) => 0u64,
+    }
+    assert count == 4u64
+    verify.assert_all_break([c1, c2, c3, c4])
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("MUTANT_STAT x402_mpp all_break=${count}/4 caught=[MutantChargeOnStale,MutantDoubleSettleFailover,MutantLeakInFlightLock,MutantSkipPullBurn]")
+    }
+}
+
+test "x402_mpp negative controls reject clean model as mutant and wrong failure pins" {
+    let sp = verify.spec<X402MppModel, State, Action>(clean_model())
+    let good = sp.try_explore(.{ name: "x402_mpp_neg", deadlock: true })
+    let survived = verify.breaks("CleanNotAMutant", good.verdict, .{})
+    assert survived is .Survived { kind: verify.SurvivedKind.Proved, .. }
+
+    assert match verify.all_break([]) {
+        Result.Err(why) => why.contains("no mutants checked"),
+        Result.Ok(_) => false,
+    }
+
+    let m1 = verify.spec<X402MppModel, State, Action>(mutant_charge_on_stale())
+    let f1 = m1.try_explore(.{ name: "x402_mpp_wrong_pin", deadlock: true })
+    let wrong = verify.breaks(
+        "MutantChargeOnStale_wrong_pin",
+        f1.verdict,
+        .{ op: .Some("no_double_settle_failover"), kind: .Some(verify.FailureKind.Custom("no_double_settle_failover")) },
+    )
+    assert wrong is .WrongFailure { .. }
+}

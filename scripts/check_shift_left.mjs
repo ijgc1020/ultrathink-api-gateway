@@ -64,6 +64,8 @@ for (const rel of [
   'test_v4120_omega.mjs',
   'test_v4130_v4pass.mjs',
   'test_v4140_wsl_omega.mjs',
+  'test_v4150_blood.mjs',
+  'test_v4150_blood_gateway.mjs',
 ]) {
   check(existsSync(join(root, rel)), `Missing Shift-Left gate file: ${rel}`);
 }

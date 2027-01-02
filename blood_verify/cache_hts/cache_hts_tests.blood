@@ -1,0 +1,149 @@
+namespace cache_hts
+
+test "edge_cache exhaustive safety and liveness reach Proof.Proved" {
+    let sp = verify.spec<EdgeCacheModel, CacheState, CacheAction>(clean_cache_model())
+    let found = sp.try_explore(.{ name: "edge_cache_clean", deadlock: true })
+    let assert .Proved { stats: .Graph { states, edges, depth, folded, .. } } = found.verdict.clone()
+    assert states >= 50u64
+    assert edges >= states
+    assert depth >= 4u32
+    assert folded == 0u64
+    assert found.space.states_len() == states
+    assert found.space.generated_edges() == edges
+    assert found.space.is_exhausted()
+
+    let live: verify.Proof<CacheAction> = sp.try_liveness(found.space.clone(), .{ name: "edge_cache_clean" })
+    let assert .Proved { stats: .Graph { states: live_states, sccs: live_sccs, fair: live_fair, .. } } = live
+    assert live_states == states
+    assert live_fair == 0u64
+    assert live_sccs > 0u64
+
+    // Anti-vacuity ReachTracker audit over every explored EdgeCache state.
+    let rt: verify.ReachTracker = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "concurrent_fresh_during_inflight")
+    rt.expect(.Sometimes, "stale_payload_unarmed")
+    rt.expect(.Sometimes, "exact_12mib_ceiling")
+    rt.expect(.Always, "ram_ceiling_12mib")
+    for i in 0u64..found.space.states_len() {
+        let .Some(s) = found.space.get_cloned(i) else { assert false; break }
+        rt.sometimes("concurrent_fresh_during_inflight", s.inflight_stale_req && s.l1_fresh)
+        rt.sometimes("stale_payload_unarmed", s.l1_present && s.l1_payload_stale && !s.l1_stale_armed)
+        rt.sometimes("exact_12mib_ceiling", (s.l1_mib == 8u8) && (s.memo_mib == 4u8))
+        assert rt.always("ram_ceiling_12mib", (s.l1_mib + s.memo_mib) <= 12u8)
+    }
+    rt.assert_all()
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("PROOF_STAT edge_cache safety=Proved states=${states} edges=${edges} depth=${depth} folded=${folded} liveness=Proved sccs=${live_sccs} fair=${live_fair}")
+    }
+}
+
+test "hts_schedule exhaustive safety and liveness reach Proof.Proved" {
+    let sp = verify.spec<HtsScheduleModel, HtsState, HtsAction>(clean_hts_model())
+    let found = sp.try_explore(.{ name: "hts_schedule_clean", deadlock: true })
+    let assert .Proved { stats: .Graph { states, edges, depth, folded, .. } } = found.verdict.clone()
+    assert states >= 15u64
+    assert edges >= states
+    assert depth >= 4u32
+    assert folded == 0u64
+    assert found.space.states_len() == states
+    assert found.space.generated_edges() == edges
+    assert found.space.is_exhausted()
+
+    let live: verify.Proof<HtsAction> = sp.try_liveness(found.space.clone(), .{ name: "hts_schedule_clean" })
+    let assert .Proved { stats: .Graph { states: live_states, sccs: live_sccs, fair: live_fair, .. } } = live
+    assert live_states == states
+    assert live_fair == 0u64
+    assert live_sccs > 0u64
+
+    // Anti-vacuity ReachTracker audit over every explored HTS schedule state.
+    let rt: verify.ReachTracker = verify.ReachTracker.new()
+    rt.expect(.Sometimes, "same_year_confirmed")
+    rt.expect(.Sometimes, "post_rollover_non_confirmed")
+    rt.expect(.Sometimes, "reststop_reject_fail_closed")
+    rt.expect(.Always, "never_confirmed_after_rollover")
+    for i in 0u64..found.space.states_len() {
+        let .Some(s) = found.space.get_cloned(i) else { assert false; break }
+        rt.sometimes("same_year_confirmed", (s.phase is HtsPhase.Done) && (s.utc_year == 0u8) && (s.result_status is HtsStatus.Confirmed))
+        rt.sometimes("post_rollover_non_confirmed", (s.phase is HtsPhase.Done) && (s.utc_year == 1u8) && !(s.result_status is HtsStatus.Confirmed))
+        rt.sometimes("reststop_reject_fail_closed", (s.phase is HtsPhase.Done) && s.reststop_authoritative_reject && (s.result_status is HtsStatus.Unconfirmed))
+        assert rt.always("never_confirmed_after_rollover", !((s.phase is HtsPhase.Done) && (s.utc_year == 1u8) && (s.result_status is HtsStatus.Confirmed)))
+    }
+    rt.assert_all()
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("PROOF_STAT hts_schedule safety=Proved states=${states} edges=${edges} depth=${depth} folded=${folded} liveness=Proved sccs=${live_sccs} fair=${live_fair}")
+    }
+}
+
+test "cache_hts fail-first mutation gates catch all broken mutants on exact FailureKind" {
+    let mc1 = verify.spec<EdgeCacheModel, CacheState, CacheAction>(mutant_cooldown_poisons_fresh())
+    let fc1 = mc1.try_explore(.{ name: "MutantCooldownPoisonsFresh", deadlock: true })
+    let c1 = verify.breaks(
+        "MutantCooldownPoisonsFresh",
+        fc1.verdict.clone(),
+        .{ op: .Some("cooldown_never_poisons_fresh"), kind: .Some(verify.FailureKind.Custom("cooldown_never_poisons_fresh")) },
+    )
+    let assert .Caught { id: id1, .. } = c1.clone()
+    assert id1.op == "cooldown_never_poisons_fresh"
+
+    let mc2 = verify.spec<EdgeCacheModel, CacheState, CacheAction>(mutant_l2_rearms_stale())
+    let fc2 = mc2.try_explore(.{ name: "MutantL2RearmsStale", deadlock: true })
+    let c2 = verify.breaks(
+        "MutantL2RearmsStale",
+        fc2.verdict.clone(),
+        .{ op: .Some("stale_payload_never_arms_stale_until"), kind: .Some(verify.FailureKind.Custom("stale_payload_never_arms_stale_until")) },
+    )
+    let assert .Caught { id: id2, .. } = c2.clone()
+    assert id2.op == "stale_payload_never_arms_stale_until"
+
+    let mh1 = verify.spec<HtsScheduleModel, HtsState, HtsAction>(mutant_hts_crosses_new_year())
+    let fh1 = mh1.try_explore(.{ name: "MutantHtsCrossesNewYear", deadlock: true })
+    let c3 = verify.breaks(
+        "MutantHtsCrossesNewYear",
+        fh1.verdict.clone(),
+        .{ op: .Some("hts_no_confirmed_across_new_year"), kind: .Some(verify.FailureKind.Custom("hts_no_confirmed_across_new_year")) },
+    )
+    let assert .Caught { id: id3, .. } = c3.clone()
+    assert id3.op == "hts_no_confirmed_across_new_year"
+
+    let mh2 = verify.spec<HtsScheduleModel, HtsState, HtsAction>(mutant_hts_overrides_reststop_reject())
+    let fh2 = mh2.try_explore(.{ name: "MutantHtsOverridesReststopReject", deadlock: true })
+    let c4 = verify.breaks(
+        "MutantHtsOverridesReststopReject",
+        fh2.verdict.clone(),
+        .{ op: .Some("hts_no_confirmed_after_reststop_reject"), kind: .Some(verify.FailureKind.Custom("hts_no_confirmed_after_reststop_reject")) },
+    )
+    let assert .Caught { id: id4, .. } = c4.clone()
+    assert id4.op == "hts_no_confirmed_after_reststop_reject"
+
+    let count: u64 = match verify.all_break([c1.clone(), c2.clone(), c3.clone(), c4.clone()]) {
+        Result.Ok(n) => n,
+        Result.Err(_) => 0u64,
+    }
+    assert count == 4u64
+    verify.assert_all_break([c1, c2, c3, c4])
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("MUTANT_STAT cache_hts all_break=${count}/4 caught=[MutantCooldownPoisonsFresh,MutantL2RearmsStale,MutantHtsCrossesNewYear,MutantHtsOverridesReststopReject]")
+    }
+}
+
+test "cache_hts negative controls reject clean models and wrong pins" {
+    let sc = verify.spec<EdgeCacheModel, CacheState, CacheAction>(clean_cache_model())
+    let gc = sc.try_explore(.{ name: "cache_neg", deadlock: true })
+    assert verify.breaks("CleanCache", gc.verdict, .{}) is .Survived { kind: verify.SurvivedKind.Proved, .. }
+
+    let sh = verify.spec<HtsScheduleModel, HtsState, HtsAction>(clean_hts_model())
+    let gh = sh.try_explore(.{ name: "hts_neg", deadlock: true })
+    assert verify.breaks("CleanHts", gh.verdict, .{}) is .Survived { kind: verify.SurvivedKind.Proved, .. }
+
+    let mh1 = verify.spec<HtsScheduleModel, HtsState, HtsAction>(mutant_hts_crosses_new_year())
+    let fh1 = mh1.try_explore(.{ name: "hts_wrong_pin", deadlock: true })
+    let wrong = verify.breaks(
+        "MutantHtsCrossesNewYear_wrong_pin",
+        fh1.verdict,
+        .{ op: .Some("hts_no_confirmed_after_reststop_reject"), kind: .Some(verify.FailureKind.Custom("hts_no_confirmed_after_reststop_reject")) },
+    )
+    assert wrong is .WrongFailure { .. }
+}

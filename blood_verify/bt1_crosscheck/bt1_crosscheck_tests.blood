@@ -1,0 +1,163 @@
+namespace bt1_crosscheck
+
+test "splitmix64 mix, word, and below produce deterministic reference vectors" {
+    assert std.rand.SPLITMIX_GAMMA == 11400714819323198485u64
+    let mix_cases: [(u64, u64); 5] = [
+        (0u64, 0u64),
+        (1u64, 6238072747940578789u64),
+        (42u64, 12058926934050108962u64),
+        (11400714819323198485u64, 16294208416658607535u64),
+        (std.u64.MAX, 13029008266876403067u64),
+    ]
+    for (z, want) in mix_cases {
+        let out: u64 = std.rand.splitmix_mix(z)
+        assert out == want
+        provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("VEC_MIX ${z} ${out}") }
+    }
+
+    let word_cases: [(u64, [u64; 4]); 5] = [
+        (0u64, [16294208416658607535u64, 7960286522194355700u64, 487617019471545679u64, 17909611376780542444u64]),
+        (1u64, [10451216379200822465u64, 13757245211066428519u64, 17911839290282890590u64, 8196980753821780235u64]),
+        (42u64, [13679457532755275413u64, 2949826092126892291u64, 5139283748462763858u64, 6349198060258255764u64]),
+        (1337u64, [13161956497586561035u64, 14663483216071361993u64, 3765287255879986010u64, 8575537320440087138u64]),
+        (0xDEAD_BEEF_CAFE_BABEu64, [972095092378118610u64, 5268643614968304703u64, 4787937682015542909u64, 15477334834514230341u64]),
+    ]
+    for (seed, wants) in word_cases {
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        for k in 0..4u64 {
+            let w: u64 = std.rand.splitmix_word(seed, k)
+            let n: u64 = rng.next()
+            assert w == n
+            assert w == wants[k]
+            provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("VEC_WORD ${seed} ${k} ${w}") }
+        }
+    }
+
+    let bounds: [u64; 8] = [2u64, 3u64, 7u64, 10u64, 16u64, 100u64, 1000u64, std.u64.MAX]
+    let below_cases: [(u64, [u64; 8]); 3] = [
+        (0u64, [1u64, 0u64, 2u64, 4u64, 11u64, 90u64, 913u64, 14232521865600346940u64]),
+        (1u64, [1u64, 1u64, 1u64, 5u64, 9u64, 48u64, 45u64, 9648886400068060533u64]),
+        (42u64, [1u64, 1u64, 0u64, 4u64, 2u64, 62u64, 925u64, 14769051326987775908u64]),
+    ]
+    for (seed, wants) in below_cases {
+        let rng: std.rand.Rng = std.rand.seeded(seed)
+        for bi in 0..bounds.len {
+            let b: u64 = bounds[bi]
+            let v: u64 = rng.below(b)
+            assert v == wants[bi]
+            assert v < b
+            provide { std.sys.SystemStdio } { std.sys.Stdio.eprintln("VEC_BELOW ${seed} ${bi} ${b} ${v}") }
+        }
+    }
+}
+
+test "bt1 canonical zero-run encoding, biased draws, round-trip, and malformed rejections" {
+    let t1: str = std.tape.replay_token("x", 0u64, [0u64])
+    assert t1 == "bt1_1_x_0_0"
+    assert std.tape.decode_token(t1)?.draws == [0u64]
+
+    let t2: str = std.tape.replay_token("x", 0u64, [0u64, 0u64])
+    assert t2 == "bt1_1_x_0_z2"
+    assert std.tape.decode_token(t2)?.draws == [0u64, 0u64]
+
+    let d3: Vec<u64> = [0u64, 0u64, 0u64, 5u64, 0u64, 0u64, 7u64]
+    let t3: str = std.tape.replay_token("x", 3u64, d3.clone())
+    assert t3 == "bt1_1_x_3_z3_5_z2_7"
+    assert std.tape.decode_token(t3)?.draws == d3
+
+    let d4: Vec<u64> = [0u64, 0u64, 5u64, 0u64, 7u64, 0u64, 0u64, 0u64]
+    let t4: str = std.tape.replay_token("x402_mpp", 42u64, d4.clone())
+    assert t4 == "bt1_8_x402_mpp_42_z2_5_0_7_z3"
+    assert std.tape.decode_token(t4)?.draws == d4
+
+    let t5: str = std.tape.replay_token("x", 0u64, [])
+    assert t5 == "bt1_1_x_0"
+    assert std.tape.decode_token(t5)?.draws.len() == 0u64
+
+    let d6: Vec<u64> = [3u64, 0u64, std.u64.MAX]
+    let t6: str = std.tape.replay_token("crash_dst-v2_", 9u64, d6.clone())
+    assert t6 == "bt1_13_crash_dst-v2__9_3_0_18446744073709551615"
+    assert std.tape.decode_token(t6)?.draws == d6
+
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("VEC_TOK single_zero ${t1}")
+        std.sys.Stdio.eprintln("VEC_TOK pair_zero ${t2}")
+        std.sys.Stdio.eprintln("VEC_TOK mixed_3_5_2_7 ${t3}")
+        std.sys.Stdio.eprintln("VEC_TOK mixed_x402 ${t4}")
+        std.sys.Stdio.eprintln("VEC_TOK empty ${t5}")
+        std.sys.Stdio.eprintln("VEC_TOK max_u64 ${t6}")
+    }
+
+    // Biased draws via std.tape.fresh_biased across reference seeds (including seed=3 hitting 1-in-8 edge bias -> 65536).
+    let biased_cases: [(u64, str); 6] = [
+        (1u64, "bt1_10_biased_ref_1_448_315_1_0_9648886400068060533"),
+        (3u64, "bt1_10_biased_ref_3_185_644_6_1_65536"),
+        (7u64, "bt1_10_biased_ref_7_451_528_2_1_6051947643683389182"),
+        (8u64, "bt1_10_biased_ref_8_790_912_2_0_6584036627333980314"),
+        (42u64, "bt1_10_biased_ref_42_313_562_2_0_14769051326987775908"),
+        (1337u64, "bt1_10_biased_ref_1337_321_141_4_1_1728794338555983553"),
+    ]
+    let saw_edge_snap: bool = false
+    for (seed, want_tok) in biased_cases {
+        let t: std.Tape = std.tape.fresh_biased(seed)
+        let u1: u64 = t.uint_span(0u64, 1000u64)
+        let i1: i64 = t.int_span(-500i64, 500i64)
+        let p1: u64 = t.pick(8u64)
+        let b1: bool = t.bool()
+        let u2: u64 = t.uint_span(0u64, std.u64.MAX)
+        if u2 == 65536u64 {
+            saw_edge_snap = true
+        }
+        let tok: str = std.tape.replay_token("biased_ref", seed, t.draws.clone())
+        assert tok == want_tok
+        let dec: std.tape.Replay = std.tape.decode_token(tok)?
+        assert dec.suite == "biased_ref" && dec.seed == seed && dec.draws == t.draws
+
+        let rep: std.Tape = std.Tape.replaying_strict(dec.draws)
+        assert rep.uint_span(0u64, 1000u64) == u1
+        assert rep.int_span(-500i64, 500i64) == i1
+        assert rep.pick(8u64) == p1
+        assert rep.bool() == b1
+        assert rep.uint_span(0u64, std.u64.MAX) == u2
+        assert std.tape.check_exact(rep) is Option.None
+
+        provide { std.sys.SystemStdio } {
+            std.sys.Stdio.eprintln("VEC_BIASED ${seed} ${tok} u1=${u1} i1=${i1} p1=${p1} b1=${b1} u2=${u2}")
+        }
+    }
+    assert saw_edge_snap
+
+    // Non-canonical and malformed tokens must fail std.Malformed at exact byte offsets.
+    let malformed: [(str, u64); 10] = [
+        ("bt1_1_x_0_0_0", 12u64),
+        ("bt1_1_x_1_0_z2", 12u64),
+        ("bt1_1_x_1_z2_0", 13u64),
+        ("bt1_1_x_1_z2_z3", 13u64),
+        ("bt1_1_x_1_z1", 10u64),
+        ("bt1_1_x_1_z02", 11u64),
+        ("bt1_1_x_1_z0", 11u64),
+        ("bt1_1_x_1_z", 11u64),
+        ("bt1_1_x_1_z+2", 11u64),
+        ("bt1_1_x_1_z2_", 13u64),
+    ]
+    for (bad, want_at) in malformed {
+        let got_at: Option<u64> = try { let _ = std.tape.decode_token(bad)?; Option.None } catch {
+            std.Malformed { at } => Option.Some(at),
+            std.Overflow => Option.None,
+        }
+        assert got_at == Option.Some(want_at)
+    }
+
+    // Overflow tokens must fail std.Overflow.
+    for huge in [
+        "bt1_1_a_18446744073709551616",
+        "bt1_1_x_1_z1048577",
+        "bt1_1_x_1_1_z1048576",
+    ] {
+        let overflowed: bool = try { let _ = std.tape.decode_token(huge)?; false } catch {
+            std.Overflow => true,
+            std.Malformed => false,
+        }
+        assert overflowed
+    }
+}

@@ -301,7 +301,7 @@ test('v4.13.0 Fix 4: HTS newestReststopEdition accepts pre-parsed array, L2 cach
   const beforeVerify = attestorSrc.slice(0, attestorSrc.indexOf('async function verifyArchiveJsonArtifact'));
   assert.ok(!beforeVerify.includes("'accept-encoding': 'identity'"), 'fetchRequired & fetchReststopWithRetries must keep gzip enabled');
   assert.ok(attestorSrc.slice(attestorSrc.indexOf('async function verifyArchiveJsonArtifact')).includes("'accept-encoding': 'identity'"), 'verifyArchiveJsonArtifact must send identity with Range');
-  assert.match(attestorSrc, /EuroComplianceStudio-HTS-Attestor\/4\.14\.0/);
+  assert.match(attestorSrc, /EuroComplianceStudio-HTS-Attestor\/4\.15\.0/);
   assert.match(attestorSrc, /ARCHIVE_UA\s*=\s*'Mozilla\/5\.0/);
   assert.match(attestorSrc, /25_000/);
   assert.ok(attestorSrc.indexOf('const now = Date.now()') > attestorSrc.indexOf('Promise.all(['), 'now must be computed AFTER USITC fetches complete');
@@ -750,11 +750,15 @@ test('v4.13.0 Inquisitor P1 #4 & P2 #3: Kalshi L2 validation rejects corrupt ent
     clearKalshiCache();
     clearL1EdgeCache();
     store.clear();
-    store.set(cacheUrl, new Response(JSON.stringify(corrupt), {
+    const corruptBody = JSON.stringify(corrupt);
+    store.set(cacheUrl, new Response(corruptBody, {
       status: 200,
       headers: {
         'content-type': 'application/json',
+        'cache-control': 'public, max-age=60',
         'x-ut-cache-key': digest,
+        'x-ut-schema-v': 'v415',
+        'x-ut-payload-sha256': await sha256Hex(corruptBody),
         'x-ut-expires': String(Date.now() + 30_000),
       },
     }));
@@ -809,39 +813,40 @@ test('v4.13.0 Inquisitor P1 #4 & P2 #3: Kalshi L2 validation rejects corrupt ent
 });
 
 test('v4.13.0 Inquisitor P2 #2, #4, #5: HTS Data.gov recovers after transient 503, edge_cache skips non-string JSON, news rejects bad entities in <description>', async (t) => {
-  // P2 #2: Data.gov transient 503 MUST NOT lock out Data.gov for 6 hours
+  // P2 #2: 2027+ skips retired 2025 Data.gov URL and USITC reststop recovers cleanly after transient 503 (no 6h lockout)
   clearHtsScheduleCache();
   const htsMeta = JSON.parse(readFileSync(new URL('./data/hts_meta.json', import.meta.url), 'utf8'));
   const yr = Number(htsMeta.edition.slice(0, 4));
-  let fakeNow = Date.UTC(yr, 11, 15, 0, 0, 0);
+  let fakeNow = Date.UTC(yr, 0, 15, 0, 0, 0);
   t.mock.method(Date, 'now', () => fakeNow);
-  const validCatalog = '<script type="application/ld+json">' + JSON.stringify({
-    identifier: 'https://hts.usitc.gov/',
-    name: `Harmonized Tariff Schedule of the United States (${yr})`,
-    publisher: { name: 'Office of Tariff Affairs and Trade Agreements' },
-    distribution: [{ contentUrl: htsMeta.url, encodingFormat: 'application/json' }],
-  }) + '</script> Catalog Last Checked: <strong>December 08, ' + yr + ' at 10:34 PM</strong>';
+  const [py, pm, pd] = htsMeta.published.split('-');
+  const usPub = `${pm}/${pd}/${py}`;
 
-  let dgMode = '503';
+  let upMode = '503';
   let dgCalls = 0;
+  let restCalls = 0;
   t.mock.method(globalThis, 'fetch', async (raw) => {
     const u = String(raw);
-    if (u.includes('catalog.data.gov')) {
-      dgCalls++;
-      return dgMode === '503' ? new Response('transient outage', { status: 503 }) : new Response(validCatalog, { status: 200 });
+    if (u.includes('catalog.data.gov')) { dgCalls++; return new Response('retired', { status: 404 }); }
+    if (u.includes('reststop/releaseList')) {
+      restCalls++;
+      return upMode === '503'
+        ? new Response('transient outage', { status: 503 })
+        : Response.json([{ name: `${yr}HTSBasic`, description: htsMeta.edition, status: 'current', releaseStartDate: usPub, target: usPub, releaseEndDate: null }]);
     }
     return new Response('unavailable', { status: 503 });
   });
   const fail1 = await lookupPublished('8471300100', 1);
   assert.equal(fail1.schedule.status, 'unconfirmed');
-  assert.equal(dgCalls, 1);
+  assert.equal(dgCalls, 0, '2027+ bundled HTS must skip retired 2025 Data.gov URL');
+  assert.equal(restCalls, 1);
 
-  // Advance 61s (past 60s negative cache, well under 6h!) and restore Data.gov -> MUST recover!
+  // Advance 61s (past 60s negative cache, well under 6h!) and restore reststop -> MUST recover!
   fakeNow += 61_000;
-  dgMode = 'ok';
+  upMode = 'ok';
   const rec = await lookupPublished('8471300100', 1);
-  assert.equal(rec.schedule.status, 'confirmed', 'Data.gov must recover after transient 503 without 6h lockout');
-  assert.equal(dgCalls, 2);
+  assert.equal(rec.schedule.status, 'confirmed', 'USITC reststop must recover after transient 503 without 6h lockout');
+  assert.equal(restCalls, 2);
   clearHtsScheduleCache();
 
   // P2 #4: edge_cache must NOT write empty string to L2 when toJSON() returns undefined (both clone:true and clone:false)

@@ -10,8 +10,8 @@ const STRICT_JSON_MEDIA_RE = /^(?:application|text)\/(?:[a-z0-9.+-]+\+)?json$/i;
 const TTL_MS = 48 * 3600 * 1000;
 const MIN_HTS_JSON_BYTES = 1_000_000;
 
-const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.14.0';
-const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.14.0)';
+const DEFAULT_UA = 'EuroComplianceStudio-HTS-Attestor/4.15.0';
+const ARCHIVE_UA = 'Mozilla/5.0 (compatible; EuroComplianceStudio-HTS-Attestor/4.15.0)';
 
 async function fetchRequired(url, accept, userAgent = DEFAULT_UA, maxAttempts = 3, fetchImpl = fetch, timeoutMs = 25_000, extraHeaders = null) {
   let lastErr = null;
@@ -183,10 +183,13 @@ export async function resolveUsitcDualSource(
     if (!rest) {
       throw new Error('Authoritative reststop JSON failed newestReststopEdition validation; refusing archive fallback');
     }
-    if (rest.edition !== arch.edition || rest.published !== arch.published) {
+    const datesAligned = rest.published === arch.published
+      || rest.start_date === arch.published
+      || Boolean(rest.target_date && rest.target_date === arch.published);
+    if (rest.edition !== arch.edition || !datesAligned) {
       throw new Error(`Dual-source mismatch: reststop=${rest.edition} (${rest.published}) vs archive=${arch.edition} (${arch.published})`);
     }
-    return { edition: rest.edition, published: rest.published, url: arch.url, sources: ['usitc_reststop', 'usitc_archive'] };
+    return { edition: rest.edition, published: arch.published, url: arch.url, sources: ['usitc_reststop', 'usitc_archive'] };
   }
   // Reststop unavailable/timed out or returned non-JSON challenge: verify archive HTML against the actual USITC JSON artifact.
   await verifyArchiveJsonArtifact(arch.url, fetchImpl, archiveTimeoutMs);

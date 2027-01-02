@@ -18,7 +18,7 @@ async function publicRead(key, options, load, eligible = null, acceptRegional = 
       const rows = await load();
       const partial = !rows.length || !!rows.stale || !!rows.sourceIssues?.length || (eligible && !rows.every(eligible)) ||
         rows.some(r=>r.partial || r.error || r.blocked_ssrf);
-      const stamp = rows.fetchedAt || new Date().toISOString();
+      const stamp = rows.fetchedAt || new Date(Date.now()).toISOString();
       return {
         rows,
         partial,
@@ -34,7 +34,7 @@ async function publicRead(key, options, load, eligible = null, acceptRegional = 
   const rows = data.rows;
   if (data.sourceIssues) rows.sourceIssues = data.sourceIssues;
   if (stale || cacheStatus === 'STALE-IF-ERROR' || rows.stale || data.stale) {
-    const stamp = fetchedAt || data.fetched_at || rows.fetchedAt || data.fetched || new Date().toISOString();
+    const stamp = fetchedAt || data.fetched_at || rows.fetchedAt || data.fetched || new Date(Date.now()).toISOString();
     rows.stale = true;
     rows.fetchedAt = stamp;
     rows.feed = { cache_status: 'STALE-IF-ERROR', fetched_at: stamp, max_age_seconds: 30, stale: true };
@@ -92,7 +92,7 @@ export async function readFilings(input,options) {
   const rows=data.rows.filter(row=>row.total_usd>=minUsd);
   rows.scan={...data.scan,min_usd:minUsd,below_threshold:data.rows.length-rows.length};
   if (stale || cacheStatus === 'STALE-IF-ERROR') {
-    const stamp = fetchedAt || data.fetched_at || data.scan?.checked_at || new Date().toISOString();
+    const stamp = fetchedAt || data.fetched_at || data.scan?.checked_at || new Date(Date.now()).toISOString();
     rows.stale = true;
     rows.fetchedAt = stamp;
     rows.feed = { cache_status: 'STALE-IF-ERROR', fetched_at: stamp, max_age_seconds: 30, stale: true };

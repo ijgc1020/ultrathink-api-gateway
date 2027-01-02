@@ -107,12 +107,16 @@ export const X402_ROUTE_MAP = new Map(X402_ENDPOINTS.map((e) => [e.path, e]));
 
 let x402CatalogData = null;
 const x402HydrateHooks = [];
+// One rendered unsigned challenge per route and isolate. Never retain a
+// request, selector, signature, facilitator rejection, or response stream.
+let publicChallenges = new WeakMap();
 
 export function applyX402Catalog(rows) {
   for (const row of rows) {
     const target = X402_ROUTE_MAP.get(row.path);
     if (target) Object.assign(target, row);
   }
+  publicChallenges = new WeakMap();
   x402CatalogData = rows;
   for (const fn of x402HydrateHooks) fn(rows);
 }
@@ -321,9 +325,6 @@ export function buildStandardChallenge(spec, origin = DEFAULT_X402_ORIGIN, env =
   return { challenge, body, encoded: toBase64Utf8(body) };
 }
 
-// One rendered unsigned challenge per route and isolate. Never retain a
-// request, selector, signature, facilitator rejection, or response stream.
-const publicChallenges = new WeakMap();
 export function paymentRequiredResponse(spec, origin, env, errorMessage = 'Payment Required', extra = {}, extraHeaders = null) {
   const isDefaultMsg = arguments.length <= 3 || (errorMessage === 'Payment Required' && !Object.keys(extra).length);
   const standard = isDefaultMsg && X402_ROUTE_MAP.get(spec.path) === spec;

@@ -22,8 +22,8 @@ async function makeSignedAtt({
   edition = htsEdition,
   published = htsPublished,
   url = htsUrl,
-  checkedAt = '2026-12-26T16:00:00.000Z',
-  expiresAt = '2026-12-28T16:00:00.000Z',
+  checkedAt = '2027-01-10T16:00:00.000Z',
+  expiresAt = '2027-01-12T16:00:00.000Z',
   sources = ['usitc_reststop', 'usitc_archive'],
 }) {
   const canonical = `hts-attestation-v1\n${edition}\n${published}\n${url}\n${checkedAt}\n${expiresAt}`;
@@ -59,7 +59,7 @@ test('v4.0 P0-1: HTS attestation accepts archive + archive_json_verified dual ev
   const keyPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pubJwk = { ...keyPair.publicKey.export({ format: 'jwk' }), kid: 'v4-omega-k1', alg: 'RS256', use: 'sig' };
   const jwksText = JSON.stringify({ keys: [pubJwk] });
-  const now = Date.parse('2026-12-26T17:00:00.000Z');
+  const now = Date.parse('2027-01-10T17:00:00.000Z');
 
   // 1) Fallback dual-source pair verifies
   const fallbackAtt = await makeSignedAtt({ keyPair, sources: ['usitc_archive', 'usitc_archive_json_verified'] });
@@ -76,7 +76,7 @@ test('v4.0 P0-1: HTS attestation accepts archive + archive_json_verified dual ev
   // 3) schedule() tries archiveURL when reststop times out (status 0) or returns 503
   clearHtsScheduleCache();
   t.mock.method(Date, 'now', () => now);
-  const archiveHtml = `<div><h3>${htsEdition} (December 7, 2026)</h3><a href="${htsUrl}">JSON</a></div>`;
+  const archiveHtml = `<div><h3>${htsEdition} (January 1, 2027)</h3><a href="${htsUrl}">JSON</a></div>`;
   let archiveHit = 0;
   t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
@@ -116,7 +116,7 @@ test('v4.0 P0-1: HTS attestation accepts archive + archive_json_verified dual ev
   await assert.rejects(() => resolveUsitcDualSource(async (u) => {
     const s = String(u);
     if (s.includes('releaseList')) {
-      return Response.json([{ name: '2026HTSRev25', description: '2026 HTS Revision 25', releaseStartDate: '12/20/2026', releaseEndDate: null, status: 'current' }]);
+      return Response.json([{ name: '2027HTSRev1', description: '2027 HTS Revision 1', releaseStartDate: '01/08/2027', releaseEndDate: null, status: 'current' }]);
     }
     if (s.includes('archive/list')) return new Response(archiveHtml, { status: 200 });
     return goodRangeResp();

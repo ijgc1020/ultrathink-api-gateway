@@ -26,15 +26,19 @@ test('published HTS never supplies the Column 1 estimate for a Column 2 origin',
   // Control only the catalog freshness check. Rates come from the shipped HTS.
   const date = new Date(index.published+'T12:00:00Z');
   t.mock.method(Date,'now',()=>+date);
-  const checked = date.toLocaleDateString('en-US',{timeZone:'UTC',year:'numeric',month:'long',day:'2-digit'});
-  const catalog = {identifier:'https://hts.usitc.gov/',
-    name:'Harmonized Tariff Schedule of the United States ('+index.edition.slice(0,4)+')',
-    publisher:{name:'Office of Tariff Affairs and Trade Agreements'},
-    distribution:[{contentUrl:index.url,encodingFormat:'application/json'}]};
+  const [py, pm, pd] = index.published.split('-');
+  const usPub = `${pm}/${pd}/${py}`;
   t.mock.method(globalThis,'fetch',async url=>{
-    assert.equal(new URL(url).host,'catalog.data.gov');
-    return new Response('<script type="application/ld+json">'+JSON.stringify(catalog)+
-      '</script> Catalog Last Checked: <strong>'+checked+' at 10:00 AM</strong>');
+    const u = new URL(url);
+    assert.equal(u.host,'hts.usitc.gov');
+    return Response.json([{
+      name: `${py}HTSBasic`,
+      description: index.edition,
+      status: 'current',
+      releaseStartDate: usPub,
+      target: usPub,
+      releaseEndDate: null,
+    }]);
   });
   for(const origin of ['BY',' cu ','kP','RU']) {
     const row = await calculateImportDuty({...sample,origin},'published');

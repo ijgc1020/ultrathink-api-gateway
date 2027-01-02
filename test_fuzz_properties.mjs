@@ -228,7 +228,7 @@ test('Fuzz + Security: x402 parseAndMatchPaymentHeader & fromBase64Utf8 reject m
 
 test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-catalog, agent-skills & MCP 2025-11-25 structuredContent', async () => {
   const health = await (await call('/health')).json();
-  assert.equal(health.version, '4.14.0');
+  assert.equal(health.version, '4.15.0');
   assert.equal(health.mcp_strict_server_card_url, 'https://api.eurocompliancestudio.com/mcp/server-card');
   assert.equal(health.api_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/api-catalog');
   assert.equal(health.ai_catalog_url, 'https://api.eurocompliancestudio.com/.well-known/ai-catalog.json');
@@ -238,7 +238,7 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.equal(cardRes.status, 200);
   assert.match(cardRes.headers.get('content-type') || '', /application\/mcp-server-card\+json/);
   const card = await cardRes.json();
-  assert.equal(card.serverInfo.version, '4.14.0');
+  assert.equal(card.serverInfo.version, '4.15.0');
   assert.equal(card.protocolVersion, '2025-11-25');
 
   const apiCatRes = await call('/.well-known/api-catalog');
@@ -248,11 +248,11 @@ test('v4.9.0 Shift-Left: SEP-2127 /mcp/server-card, RFC 9727 api-catalog, ai-cat
   assert.ok(Array.isArray(apiCat.linkset) && apiCat.linkset.length >= 1);
 
   const aiCat = await (await call('/.well-known/ai-catalog.json')).json();
-  assert.equal(aiCat.version, '4.14.0');
+  assert.equal(aiCat.version, '4.15.0');
   assert.ok(aiCat.mcp_server_card?.endsWith('/mcp/server-card'));
 
   const skillsIdx = await (await call('/.well-known/agent-skills/index.json')).json();
-  assert.equal(skillsIdx.version, '4.14.0');
+  assert.equal(skillsIdx.version, '4.15.0');
   assert.equal(skillsIdx.skills.length, 5);
 
   // MCP 2025-11-25 structuredContent on deterministic tool call
@@ -339,10 +339,10 @@ test('v4.9.0 Shift-Left: engineTokenVerdict shared mode isolates provider caches
 
 test('v4.10.0 Overdrive: HTS reststop fallback survives gzip wire Content-Length mismatch & EUDR uses dynamic 2027-safe STAC window', async (t) => {
   clearHtsScheduleCache();
-  const dec24 = Date.UTC(2026, 11, 24, 23, 30);
-  t.mock.method(Date, 'now', () => dec24);
+  const jan5 = Date.UTC(2027, 0, 5, 23, 30);
+  t.mock.method(Date, 'now', () => jan5);
   const restBody = JSON.stringify([
-    { name: '2026HTSRev24', description: '2026 HTS Revision 24', status: 'current', releaseStartDate: '12/07/2026' },
+    { name: '2027HTSBasic', description: '2027 Basic Edition', status: 'current', target: '01/01/2027', releaseStartDate: '12/31/2026', releaseEndDate: null },
   ]);
   let sawIdentity = false;
   t.mock.method(globalThis, 'fetch', async (url, init) => {

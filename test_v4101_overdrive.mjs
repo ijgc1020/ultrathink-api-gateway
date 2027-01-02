@@ -15,11 +15,11 @@ const OPEN_ENV = { GATEWAY_AUTH_MODE: 'open', CACHE_TTL_SEC: '180', US_TARIFF_SO
 const callApi = (path, init = {}, env = OPEN_ENV) => worker.fetch(new Request(API + path, init), env, {});
 const callSite = (path, init = {}, env = OPEN_ENV) => worker.fetch(new Request(SITE + path, init), env, {});
 
-test('v4.10.1 P0: HTS 2027-01-02 rollover stays confirmed while USITC is on 2026 Rev 24, caches 1h, and flips superseded on 2027 Basic Edition', async (t) => {
-  const jan2_2027 = Date.UTC(2027, 0, 2, 12, 0, 0);
-  t.mock.method(Date, 'now', () => jan2_2027);
+test('v4.10.1 P0: HTS 2028-01-02 rollover stays confirmed while USITC is on 2027 Basic Edition, caches 1h, and flips superseded on 2028 Basic Edition', async (t) => {
+  const jan2_2028 = Date.UTC(2028, 0, 2, 12, 0, 0);
+  t.mock.method(Date, 'now', () => jan2_2028);
 
-  // 1) USITC reststop still lists 2026 HTS Revision 24 on Jan 2, 2027 -> confirmed + estimate_available: true + 1h cached
+  // 1) USITC reststop still lists 2027 Basic Edition on Jan 2, 2028 -> confirmed + estimate_available: true + 1h cached
   clearHtsScheduleCache();
   let fetchCount = 0;
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -28,7 +28,7 @@ test('v4.10.1 P0: HTS 2027-01-02 rollover stays confirmed while USITC is on 2026
     if (u.includes('catalog.data.gov')) return new Response('stale-cross-year', { status: 200 });
     if (u.includes('hts.usitc.gov/reststop/releaseList')) {
       return Response.json([
-        { name: '2026HTSRev24', description: '2026 HTS Revision 24', status: 'current', releaseStartDate: '12/07/2026', releaseEndDate: null },
+        { name: '2027HTSBasic', description: '2027 Basic Edition', status: 'current', target: '01/01/2027', releaseStartDate: '12/31/2026', releaseEndDate: null },
       ]);
     }
     return new Response('not found', { status: 404 });
@@ -39,19 +39,19 @@ test('v4.10.1 P0: HTS 2027-01-02 rollover stays confirmed while USITC is on 2026
   assert.equal(dutyOk.estimate_available, true);
   assert.equal(fetchCount, 1, '0 catalog + 1 reststop (Data.gov skipped after editionYear rollover)');
 
-  // 2nd call on Jan 2, 2027 MUST hit 1h in-isolate schedule cache (proving past-rollover cache cliff is dead!)
+  // 2nd call on Jan 2, 2028 MUST hit 1h in-isolate schedule cache (proving past-rollover cache cliff is dead!)
   const rows2 = await lookupPublished('8471.30.0100', 1);
   assert.equal(rows2.schedule.status, 'confirmed');
-  assert.equal(fetchCount, 1, 'Must reuse 1h schedule cache in 2027 without re-fetching USITC');
+  assert.equal(fetchCount, 1, 'Must reuse 1h schedule cache in 2028 without re-fetching USITC');
 
-  // 2) USITC archive HTML fallback also works on Jan 2, 2027 when reststop returns 403
+  // 2) USITC archive HTML fallback also works on Jan 2, 2028 when reststop returns 403
   clearHtsScheduleCache();
   t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
     if (u.includes('catalog.data.gov')) return new Response('stale', { status: 200 });
     if (u.includes('hts.usitc.gov/reststop/releaseList')) return new Response('Forbidden', { status: 403 });
     if (u.includes('usitc.gov/harmonized_tariff_information/hts/archive/list')) {
-      return new Response('2026 HTS Revision 24 (December 7, 2026) <a href="https://www.usitc.gov/sites/default/files/tata/hts/hts_2026_revision_24_json.json">JSON</a>');
+      return new Response('2027 HTS Basic Edition (January 1, 2027) <a href="https://www.usitc.gov/sites/default/files/tata/hts/hts_2027_basic_edition_json.json">JSON</a>');
     }
     return new Response('not found', { status: 404 });
   });
@@ -60,22 +60,22 @@ test('v4.10.1 P0: HTS 2027-01-02 rollover stays confirmed while USITC is on 2026
   assert.equal(dutyArch.schedule.verified_via, 'usitc_archive');
   assert.equal(dutyArch.estimate_available, true);
 
-  // 3) Once USITC publishes 2027 HTS Basic Edition on Jan 2, 2027 -> immediately flips to superseded!
+  // 3) Once USITC publishes 2028 HTS Basic Edition on Jan 2, 2028 -> immediately flips to superseded!
   clearHtsScheduleCache();
   t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
     if (u.includes('catalog.data.gov')) return new Response('stale', { status: 200 });
     if (u.includes('hts.usitc.gov/reststop/releaseList')) {
       return Response.json([
-        { name: '2027HTSBasic', description: '2027 HTS Basic Edition', status: 'current', releaseStartDate: '01/01/2027', releaseEndDate: null },
-        { name: '2026HTSRev24', description: '2026 HTS Revision 24', status: 'archived', releaseStartDate: '12/07/2026', releaseEndDate: '12/31/2026' },
+        { name: '2028HTSBasic', description: '2028 Basic Edition', status: 'current', target: '01/01/2028', releaseStartDate: '12/31/2027', releaseEndDate: null },
+        { name: '2027HTSBasic', description: '2027 Basic Edition', status: 'archived', target: '01/01/2027', releaseStartDate: '12/31/2026', releaseEndDate: '12/30/2027' },
       ]);
     }
     return new Response('not found', { status: 404 });
   });
   const dutySup = await calculateImportDuty({ hts: '8471300100', valueUsd: 100 }, 'published');
   assert.equal(dutySup.schedule.status, 'superseded');
-  assert.equal(dutySup.schedule.latest_edition, '2027 HTS Basic Edition');
+  assert.equal(dutySup.schedule.latest_edition, '2028 HTS Basic Edition');
   assert.equal(dutySup.estimate_available, false);
   clearHtsScheduleCache();
 });

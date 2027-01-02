@@ -128,21 +128,28 @@ export async function compareTwoDomainsUcp(rawA, rawB, opts = null) {
   const domA = normalizePublicDomain(rawA), domB = normalizePublicDomain(rawB);
   if (!domA || !domB) return { error: 'Supply two valid public domains in query params "a" and "b" (e.g. ?a=allbirds.com&b=amazon.com).', status: 400 };
   const noCacheReq = Boolean(opts?.noCache);
+  const readOnlyReq = Boolean(opts?.readOnly);
   const key = `${domA}|${domB}`;
   if (!noCacheReq) {
     const hit = COMPARE_MEMO.get(key);
     if (hit) {
-      if (hit.exp > Date.now()) return structuredClone(hit.data);
+      if (hit.exp > Date.now()) return readOnlyReq ? hit.data : structuredClone(hit.data);
       COMPARE_MEMO.delete(key);
     }
   }
 
   const gate = createConcurrencyGate(4);
   const probeSignal = opts?.signal ?? null;
-  const [resA, resB] = await Promise.all([
-    auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq }, probeSignal),
-    auditUcpAndAgenticCommerce(`https://${domB}`, { gate, noCache: noCacheReq }, probeSignal),
-  ]);
+  let resA, resB;
+  if (domA === domB) {
+    resA = await auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq, readOnly: readOnlyReq }, probeSignal);
+    resB = readOnlyReq ? resA : structuredClone(resA);
+  } else {
+    [resA, resB] = await Promise.all([
+      auditUcpAndAgenticCommerce(`https://${domA}`, { gate, noCache: noCacheReq, readOnly: readOnlyReq }, probeSignal),
+      auditUcpAndAgenticCommerce(`https://${domB}`, { gate, noCache: noCacheReq, readOnly: readOnlyReq }, probeSignal),
+    ]);
+  }
   if (resA.blocked_ssrf || resB.blocked_ssrf) return { error: 'Private, loopback, or forbidden domain blocked by SSRF guard.', status: 400 };
   if (incompleteUcp(resA) || incompleteUcp(resB)) {
     return {status:200, compared_at_utc:new Date().toISOString(), partial:true, winner:null, score_margin:null,

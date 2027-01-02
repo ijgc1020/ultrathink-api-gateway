@@ -26,19 +26,40 @@ let state = null;
 
 function hydrate(raw) {
   if (!raw || !Array.isArray(raw.tools)) return null;
-  const verticalListJson = new Map(
-    [...MCP_VERTICALS.entries()].map(([k, set]) => [k, JSON.stringify(raw.tools.filter((t) => set.has(t.name)))]),
-  );
-  const inputProps = Object.fromEntries(
-    Object.entries(raw.inputProps || {}).map(([name, keys]) => [name, new Set(keys)]),
-  );
+  let toolsListJsonCache = null;
+  let inputPropsCache = null;
+  const verticalCache = new Map();
+  const getVerticalToolsJson = (k) => {
+    const key = String(k || '').toLowerCase();
+    if (verticalCache.has(key)) return verticalCache.get(key);
+    const set = MCP_VERTICALS.get(key);
+    if (!set) return undefined;
+    const serialized = JSON.stringify(raw.tools.filter((t) => set.has(t.name)));
+    verticalCache.set(key, serialized);
+    return serialized;
+  };
+  const verticalListJson = {
+    get: getVerticalToolsJson,
+    has: (k) => MCP_VERTICALS.has(String(k || '').toLowerCase()),
+  };
   state = {
     tools: raw.tools,
-    toolsListJson: JSON.stringify(raw.tools),
+    get toolsListJson() {
+      if (toolsListJsonCache === null) toolsListJsonCache = JSON.stringify(raw.tools);
+      return toolsListJsonCache;
+    },
     verticalListJson,
+    getVerticalToolsJson,
     discoveryTools: raw.discoveryTools || [],
     directoryTools: raw.directoryTools || [],
-    inputProps,
+    get inputProps() {
+      if (inputPropsCache === null) {
+        inputPropsCache = Object.fromEntries(
+          Object.entries(raw.inputProps || {}).map(([name, keys]) => [name, new Set(keys)]),
+        );
+      }
+      return inputPropsCache;
+    },
     prompts: raw.prompts || [],
   };
   return state;
@@ -47,6 +68,10 @@ function hydrate(raw) {
 const isValidMcpMeta = (d) => Boolean(d && typeof d === 'object' && !Array.isArray(d) && Array.isArray(d.tools) && d.tools.length > 0);
 const localRaw = readInternalAssetSync('mcp_meta.json');
 if (localRaw) hydrate(JSON.parse(localRaw));
+
+export function clearMcpMetaCache() {
+  state = null;
+}
 
 export async function ensureMcpMeta(assets) {
   if (state) return state;

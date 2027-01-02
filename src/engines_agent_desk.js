@@ -2302,23 +2302,40 @@ export async function engineCompanyComplianceDd({ q = '', country = '', url = ''
 }
 
 
+const HTML_NAMED_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  colon: ':',
+  apos: "'",
+};
+const isSafeHtmlCodePoint = (code) =>
+  Number.isInteger(code) &&
+  code >= 0x20 &&
+  code <= 0x10ffff &&
+  !(code >= 0x7f && code <= 0x9f) &&
+  !(code >= 0xd800 && code <= 0xdfff) &&
+  code !== 0xfffe &&
+  code !== 0xffff;
+
 function decodeHtmlEntities(str) {
-  return String(str || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&colon;/gi, ':')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
-      const code = parseInt(h, 16);
-      return code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
-    })
-    .replace(/&#(\d+);/g, (_, n) => {
-      const code = Number(n);
-      return code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
-    });
+  const s = String(str || '');
+  if (!s.includes('&')) return s;
+  return s.replace(/&(?:(nbsp|amp|lt|gt|quot|colon|apos)|#x([0-9a-f]+)|#(\d+));/gi, (_, name, hex, dec) => {
+    if (name) return HTML_NAMED_ENTITIES[name.toLowerCase()];
+    if (hex) {
+      const trimmed = hex.replace(/^0+/, '') || '0';
+      if (trimmed.length > 6) return ' ';
+      const code = parseInt(trimmed, 16);
+      return isSafeHtmlCodePoint(code) ? String.fromCodePoint(code) : ' ';
+    }
+    const trimmed = dec.replace(/^0+/, '') || '0';
+    if (trimmed.length > 7) return ' ';
+    const code = Number(trimmed);
+    return isSafeHtmlCodePoint(code) ? String.fromCodePoint(code) : ' ';
+  });
 }
 
 /** O(n) non-backtracking HTML comment/tag helpers are shared from ./utils.js. */
@@ -2350,6 +2367,19 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
     low += foldAsciiLower(s.slice(lowLen, target));
     lowLen = target;
   };
+  let nextCommentEnd = 0;
+  let nextBangCommentEnd = 0;
+  const findHtmlCommentEnd = (lt) => {
+    // WHATWG HTML §13.2.5.43-50: handle abrupt-closing <!-->, <!--->, -->, and --!> in O(n) total time.
+    if (s.charCodeAt(lt + 4) === 62) return lt + 5;
+    if (s.charCodeAt(lt + 4) === 45 && s.charCodeAt(lt + 5) === 62) return lt + 6;
+    const from = lt + 4;
+    if (nextCommentEnd !== -1 && nextCommentEnd < from) nextCommentEnd = s.indexOf('-->', from);
+    if (nextBangCommentEnd !== -1 && nextBangCommentEnd < from) nextBangCommentEnd = s.indexOf('--!>', from);
+    if (nextCommentEnd === -1) return nextBangCommentEnd === -1 ? -1 : nextBangCommentEnd + 4;
+    if (nextBangCommentEnd === -1 || nextCommentEnd < nextBangCommentEnd) return nextCommentEnd + 3;
+    return nextBangCommentEnd + 4;
+  };
   let out = '';
   let lastWasWs = true;
   let trailingNewlines = 2;
@@ -2374,10 +2404,10 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
     if (lt === -1) { appendText(s.slice(i)); break; }
     if (lt > i) appendText(s.slice(i, lt));
     if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
-      const end = s.indexOf('-->', lt + 4);
+      const end = findHtmlCommentEnd(lt);
       if (end === -1) break;
       appendSpace();
-      i = end + 3;
+      i = end;
       continue;
     }
     const gt = findTagEnd(s, lt);
@@ -2399,6 +2429,66 @@ export function htmlToCleanMarkdown(html, maxChars = 12000, preLower = null) {
     const tagName = low.slice(p, endName);
     if (SKIP_BLOCK_TAGS.has(tagName)) {
       if (s.charCodeAt(gt - 1) === 47 && tagName === 'svg') { i = gt + 1; continue; }
+      if (tagName === 'template') {
+        let depth = 1;
+        let search = gt + 1;
+        while (depth > 0 && search < len) {
+          const tLt = s.indexOf('<', search);
+          if (tLt === -1) { search = len; break; }
+          if (s.charCodeAt(tLt + 1) === 33 && s.startsWith('<!--', tLt)) {
+            const end = findHtmlCommentEnd(tLt);
+            if (end === -1) { search = len; break; }
+            search = end;
+            continue;
+          }
+          const tGt = findTagEnd(s, tLt);
+          if (tGt === -1) { search = tLt + 1; continue; }
+          ensureLower(tGt + 1);
+          let tp = tLt + 1;
+          while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
+          const tIsClose = tp < tGt && low.charCodeAt(tp) === 47;
+          if (tIsClose) tp++;
+          let tEnd = tp;
+          while (tEnd < tGt) {
+            const c = low.charCodeAt(tEnd);
+            if (c <= 32 || c === 47) break;
+            tEnd++;
+          }
+          const tName = low.slice(tp, tEnd);
+          if (!tIsClose && (tName === 'script' || tName === 'style') && isTagBoundaryChar(low[tEnd])) {
+            const closeRaw = `</${tName}`;
+            let rawPos = tGt + 1;
+            let rawClosed = len;
+            while (rawPos < len) {
+              if (lowLen < len) ensureLower(Math.min(len, rawPos + foldStep));
+              const cIdx = low.indexOf(closeRaw, rawPos);
+              if (cIdx === -1) {
+                if (lowLen < len) {
+                  rawPos = Math.max(rawPos, lowLen - closeRaw.length);
+                  ensureLower(Math.min(len, lowLen + foldStep));
+                  continue;
+                }
+                break;
+              }
+              ensureLower(cIdx + closeRaw.length + 1);
+              if (!isTagBoundaryChar(low[cIdx + closeRaw.length])) { rawPos = cIdx + closeRaw.length; continue; }
+              const cEnd = findTagEnd(s, cIdx);
+              rawClosed = cEnd === -1 ? len : cEnd + 1;
+              break;
+            }
+            search = rawClosed;
+            continue;
+          }
+          if (tName === 'template' && isTagBoundaryChar(low[tEnd])) {
+            if (tIsClose) depth--;
+            else depth++;
+          }
+          search = tGt + 1;
+        }
+        appendSpace();
+        i = search;
+        continue;
+      }
       const closeNeedle = `</${tagName}`;
       let searchClose = gt + 1;
       let closedAt = -1;
@@ -2449,6 +2539,31 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
   let nextHidden = low.indexOf('hidden');
   if (nextStyle === -1 && nextHidden === -1) return null;
   const len = s.length;
+  let nextCommentEnd = 0;
+  let nextBangCommentEnd = 0;
+  const findHtmlCommentEnd = (lt) => {
+    // WHATWG HTML §13.2.5.43-50: handle abrupt-closing <!-->, <!--->, -->, and --!> in O(n) total time.
+    if (s.charCodeAt(lt + 4) === 62) return lt + 5;
+    if (s.charCodeAt(lt + 4) === 45 && s.charCodeAt(lt + 5) === 62) return lt + 6;
+    const from = lt + 4;
+    if (nextCommentEnd !== -1 && nextCommentEnd < from) nextCommentEnd = s.indexOf('-->', from);
+    if (nextBangCommentEnd !== -1 && nextBangCommentEnd < from) nextBangCommentEnd = s.indexOf('--!>', from);
+    if (nextCommentEnd === -1) return nextBangCommentEnd === -1 ? -1 : nextBangCommentEnd + 4;
+    if (nextBangCommentEnd === -1 || nextCommentEnd < nextBangCommentEnd) return nextCommentEnd + 3;
+    return nextBangCommentEnd + 4;
+  };
+  const skipRawBlock = (tagName, startIdx) => {
+    const closeNeedle = `</${tagName}`;
+    let searchClose = startIdx;
+    while (searchClose < len) {
+      const cIdx = low.indexOf(closeNeedle, searchClose);
+      if (cIdx === -1) return len;
+      if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) { searchClose = cIdx + closeNeedle.length; continue; }
+      const cEnd = findTagEnd(s, cIdx);
+      return cEnd === -1 ? len : cEnd + 1;
+    }
+    return len;
+  };
   const hiddenStack = [];
   let hiddenBuf = '';
   const checkHiddenBuf = () => {
@@ -2484,9 +2599,9 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
       if (hit) return hit;
     }
     if (s.charCodeAt(lt + 1) === 33 && s.startsWith('<!--', lt)) {
-      const end = s.indexOf('-->', lt + 4);
+      const end = findHtmlCommentEnd(lt);
       if (end === -1) break;
-      pos = end + 3;
+      pos = end;
       continue;
     }
     const gt = findTagEnd(s, lt);
@@ -2512,19 +2627,46 @@ function detectHiddenCssInjectionLinear(html, preLower = null) {
     if (!tagName) { pos = gt + 1; continue; }
 
     if (!isClose && (tagName === 'script' || tagName === 'style' || tagName === 'template')) {
-      const closeNeedle = `</${tagName}`;
-      let searchClose = gt + 1;
-      let closedAt = -1;
-      while (searchClose < len) {
-        const cIdx = low.indexOf(closeNeedle, searchClose);
-        if (cIdx === -1) break;
-        if (!isTagBoundaryChar(low[cIdx + closeNeedle.length])) { searchClose = cIdx + closeNeedle.length; continue; }
-        const cEnd = findTagEnd(s, cIdx);
-        closedAt = cEnd === -1 ? len : cEnd + 1;
-        break;
+      if (tagName === 'template') {
+        // Track nested <template> depth, skipping HTML5 comments and raw-text <script>/<style> verbatim.
+        let depth = 1;
+        let search = gt + 1;
+        while (depth > 0 && search < len) {
+          const tLt = s.indexOf('<', search);
+          if (tLt === -1) { search = len; break; }
+          if (s.charCodeAt(tLt + 1) === 33 && s.startsWith('<!--', tLt)) {
+            const end = findHtmlCommentEnd(tLt);
+            if (end === -1) { search = len; break; }
+            search = end;
+            continue;
+          }
+          const tGt = findTagEnd(s, tLt);
+          if (tGt === -1) { search = tLt + 1; continue; }
+          let tp = tLt + 1;
+          while (tp < tGt && low.charCodeAt(tp) <= 32) tp++;
+          const tIsClose = tp < tGt && low.charCodeAt(tp) === 47;
+          if (tIsClose) tp++;
+          let tEnd = tp;
+          while (tEnd < tGt) {
+            const c = low.charCodeAt(tEnd);
+            if (c <= 32 || c === 47) break;
+            tEnd++;
+          }
+          const tName = low.slice(tp, tEnd);
+          if (!tIsClose && (tName === 'script' || tName === 'style') && isTagBoundaryChar(low[tEnd])) {
+            search = skipRawBlock(tName, tGt + 1);
+            continue;
+          }
+          if (tName === 'template' && isTagBoundaryChar(low[tEnd])) {
+            if (tIsClose) depth--;
+            else depth++;
+          }
+          search = tGt + 1;
+        }
+        pos = search;
+        continue;
       }
-      if (closedAt === -1) break;
-      pos = closedAt;
+      pos = skipRawBlock(tagName, gt + 1);
       continue;
     }
 

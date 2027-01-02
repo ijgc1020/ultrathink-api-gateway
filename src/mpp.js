@@ -12,7 +12,7 @@
  * - Fail-closed replay protection: synchronous in-flight Set + isolate LRU + Cloudflare KV (`MPP_REPLAY_KV`)
  * - Conservative RPC error classification: server/timeout/ambiguous errors -> 502 SETTLEMENT_UNKNOWN (never 402 double-spend)
  */
-import { encodeUtf8, decodeUtf8, readBoundedText } from './utils.js';
+import { encodeUtf8, readBoundedText } from './utils.js';
 import { hasRepeatedJsonKeys } from './site_inputs.js';
 
 export const TEMPO_CHAIN_ID = 4217;
@@ -197,16 +197,19 @@ export function toBase64UrlUtf8(str) {
   return toBase64UrlBytes(encodeUtf8(str));
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function fromBase64UrlUtf8(b64u) {
   if (typeof b64u !== 'string' || !b64u || b64u.length > MAX_MPP_CREDENTIAL_BYTES) return null;
   if (!/^[A-Za-z0-9_-]+={0,2}$/.test(b64u)) return null;
   const std = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  if (std.replace(/=+$/, '').length % 4 === 1) return null;
   const pad = std.length % 4 ? '='.repeat(4 - (std.length % 4)) : '';
   try {
     const bin = atob(std + pad);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return decodeUtf8(bytes);
+    return FATAL_UTF8_DECODER.decode(bytes);
   } catch {
     return null;
   }
@@ -611,7 +614,7 @@ export function verifySignedTempoTransaction(sigHex, { currency, recipient, minA
 // ============================================================================
 // Tempo JSON-RPC Settlement & Receipt Verification (Bounded + Fail-Closed)
 // ============================================================================
-const CLIENT_RPC_REJECT_RE = /invalid transaction|nonce too low|insufficient funds|intrinsic gas|execution reverted|invalid sender|underpriced|invalid rlp|oversized data|bad instruction|chain id/i;
+const CLIENT_RPC_REJECT_RE = /invalid transaction|nonce too low|insufficient funds|intrinsic gas|execution reverted|invalid sender|underpriced|invalid rlp|oversized data|bad instruction|chain id|(?:tx|transaction)\s+expired|expired\s+(?:tx|transaction)|not yet valid|invalid signature|fee payer|gas limit|max fee per gas|valid_?before|valid_?after/i;
 
 function isDefinitiveClientRpcError(rpcError) {
   if (!rpcError || typeof rpcError !== 'object') return false;
@@ -831,14 +834,19 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
     return { ok: false, status: 402, reason: 'invalid_challenge_opaque' };
   }
 
+  if ((ch.digest !== undefined && ch.digest !== null && ch.digest !== '') ||
+      (ch.header !== undefined && ch.header !== null && ch.header !== '')) {
+    return { ok: false, status: 402, reason: 'unexpected_challenge_fields' };
+  }
+
   const expectedId = await computeMppChallengeId({
     realm: ch.realm,
     method: ch.method,
     intent: ch.intent,
     requestB64,
     expires: ch.expires || '',
-    digest: ch.digest || '',
-    header: ch.header,
+    digest: '',
+    header: undefined,
     opaque: opaqueB64,
   }, secretKey);
   if (!constantTimeEqual(ch.id, expectedId)) return { ok: false, status: 402, reason: 'challenge_hmac_mismatch' };
@@ -889,72 +897,74 @@ export async function verifyMppCredentialPreFlight(rawToken, spec, origin, env, 
   }
   for (const k of replayKeys) inFlightReplayKeys.add(k);
 
-  // Query durable KV store (fail closed on KV outage!)
-  if (env?.MPP_REPLAY_KV) {
-    for (const k of replayKeys) {
-      try {
-        const hit = await env.MPP_REPLAY_KV.get(k);
-        if (hit !== null) {
-          recordLocalReplay(k);
-          for (const rk of replayKeys) inFlightReplayKeys.delete(rk);
-          return { ok: false, status: 402, reason: 'credential_replayed' };
+  const locks = { inFlightKeys: replayKeys };
+  let handedOff = false;
+  try {
+    // Query durable KV store (fail closed on KV outage!)
+    if (env?.MPP_REPLAY_KV) {
+      for (const k of replayKeys) {
+        try {
+          const hit = await env.MPP_REPLAY_KV.get(k);
+          if (hit !== null) {
+            recordLocalReplay(k);
+            return { ok: false, status: 402, reason: 'credential_replayed' };
+          }
+        } catch {
+          return { ok: false, status: 503, reason: 'replay_store_unavailable' };
         }
-      } catch {
-        for (const rk of replayKeys) inFlightReplayKeys.delete(rk);
-        return { ok: false, status: 503, reason: 'replay_store_unavailable' };
       }
     }
-  }
 
-  const rpcUrl = String(env?.MPP_TEMPO_RPC_URL || TEMPO_RPC_URL).trim();
+    const rpcUrl = String(env?.MPP_TEMPO_RPC_URL || TEMPO_RPC_URL).trim();
 
-  // For push (`hash`) mode, verify confirmed on-chain receipt + attribution memo BEFORE running paid engine!
-  let preVerifiedPush = null;
-  if (payload.type === 'hash') {
-    const txHash = payload.hash.toLowerCase();
-    const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl);
-    if (!recRes.ok) {
-      for (const rk of replayKeys) inFlightReplayKeys.delete(rk);
-      return { ok: false, status: 503, reason: recRes.error || 'receipt_lookup_failed' };
+    // For push (`hash`) mode, verify confirmed on-chain receipt + attribution memo BEFORE running paid engine!
+    let preVerifiedPush = null;
+    if (payload.type === 'hash') {
+      const txHash = payload.hash.toLowerCase();
+      const recRes = await tempoRpc(rpcUrl, 'eth_getTransactionReceipt', [txHash], fetchImpl);
+      if (!recRes.ok) {
+        return { ok: false, status: 503, reason: recRes.error || 'receipt_lookup_failed' };
+      }
+      if (!recRes.result) {
+        return { ok: false, status: 402, reason: 'transaction_not_confirmed' };
+      }
+      const check = verifyTempoReceipt(recRes.result, {
+        currency: wantCurrency,
+        recipient: payToBase,
+        minAmount: String(spec.amountAtomic),
+        realm: expectedRealm,
+        challengeId: ch.id,
+        requireBoundMemo: true,
+        expectedTxHash: txHash,
+      });
+      if (!check.ok) {
+        return { ok: false, status: 402, reason: check.reason };
+      }
+      preVerifiedPush = {
+        txHash: String(check.txHash || txHash).toLowerCase(),
+        payer: check.from || (typeof cred.source === 'string' ? cred.source : null),
+        amount: check.amount,
+      };
     }
-    if (!recRes.result) {
-      for (const rk of replayKeys) inFlightReplayKeys.delete(rk);
-      return { ok: false, status: 402, reason: 'transaction_not_confirmed' };
-    }
-    const check = verifyTempoReceipt(recRes.result, {
+
+    handedOff = true;
+    return {
+      ok: true,
+      challenge: ch,
+      payload,
+      source: typeof cred.source === 'string' ? cred.source : null,
       currency: wantCurrency,
       recipient: payToBase,
-      minAmount: String(spec.amountAtomic),
+      amount: String(spec.amountAtomic),
       realm: expectedRealm,
-      challengeId: ch.id,
-      requireBoundMemo: true,
-      expectedTxHash: txHash,
-    });
-    if (!check.ok) {
-      for (const rk of replayKeys) inFlightReplayKeys.delete(rk);
-      return { ok: false, status: 402, reason: check.reason };
-    }
-    preVerifiedPush = {
-      txHash: String(check.txHash || txHash).toLowerCase(),
-      payer: check.from || (typeof cred.source === 'string' ? cred.source : null),
-      amount: check.amount,
+      rpcUrl,
+      inFlightKeys: replayKeys,
+      expectedTxHash,
+      preVerifiedPush,
     };
+  } finally {
+    if (!handedOff) releaseMppInFlight(locks);
   }
-
-  return {
-    ok: true,
-    challenge: ch,
-    payload,
-    source: typeof cred.source === 'string' ? cred.source : null,
-    currency: wantCurrency,
-    recipient: payToBase,
-    amount: String(spec.amountAtomic),
-    realm: expectedRealm,
-    rpcUrl,
-    inFlightKeys: replayKeys,
-    expectedTxHash,
-    preVerifiedPush,
-  };
 }
 
 async function burnRejectedChallenge(env, keys, reason) {

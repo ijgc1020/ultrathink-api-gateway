@@ -1,0 +1,563 @@
+namespace x402_mpp
+
+/// Payment rail modeled from `src/x402.js` and `src/mpp.js`.
+@derive(Eq, Ord, Hash, Copy)
+pub enum Protocol {
+    X402,
+    MppPush,
+    MppPull,
+}
+
+/// Request lifecycle phase across x402 v2 and MPP Tempo AA `0x76` push/pull rails.
+/// Terminal phases are `EngineErr`, `StaleResult`, `Settled`, `Ambiguous502`,
+/// `Rejected402`, and `KvDown503`.
+@derive(Eq, Ord, Hash, Copy)
+pub enum Phase {
+    Init,
+    Verified,
+    Executed,
+    EngineErr,
+    StaleResult,
+    Settling,
+    Settled,
+    Ambiguous502,
+    Rejected402,
+    KvDown503,
+}
+
+/// Finite state of one x402 / MPP request flow.
+@derive(Eq, Ord, Hash, Copy)
+pub struct State {
+    pub phase: Phase,
+    pub protocol: Protocol,
+    pub in_flight_lock: bool,
+    pub facilitator_pinned: bool,
+    pub settle_attempts: u8,
+    pub kv_committed: bool,
+    pub challenge_burned: bool,
+    pub body_delivered: bool,
+    pub charged: bool,
+    pub pull_client_rpc_rejected: bool,
+}
+
+/// State-machine transitions matching `handleX402Request`, `verifyMppCredentialPreFlight`,
+/// and `settleMppCredential`.
+@derive(Eq, Ord, Hash, Copy)
+pub enum Action {
+    VerifyOk,
+    VerifyReject402,
+    VerifyUnavailable503,
+    ExecComplete,
+    ExecEngineErr,
+    ExecStaleResult,
+    BeginSettle,
+    SettleOk,
+    SettleAmbiguous502,
+    SettleReject402,
+    SettleKvDown503,
+    FailoverRetrySettle,
+    Hold,
+}
+
+/// Temporal predicates for liveness verification.
+@derive(Eq, Ord, Hash, Copy)
+pub enum Pred {
+    CleanTerminal,
+}
+
+/// Weak-fairness progress laws.
+@derive(Eq, Ord, Hash, Copy)
+pub enum Law {
+    Verify,
+    Execute,
+    BeginSettle,
+    FinishSettle,
+}
+
+/// Selects the clean specification or one of 4 concrete fail-first mutants.
+@derive(Eq, Ord, Hash, Copy)
+pub enum MutantMode {
+    Clean,
+    MutantChargeOnStale,
+    MutantDoubleSettleFailover,
+    MutantLeakInFlightLock,
+    MutantSkipPullBurn,
+}
+
+@derive(Copy)
+pub struct X402MppModel {
+    pub mode: MutantMode,
+}
+
+pub fn clean_model() -> X402MppModel {
+    X402MppModel { mode: MutantMode.Clean }
+}
+
+pub fn mutant_charge_on_stale() -> X402MppModel {
+    X402MppModel { mode: MutantMode.MutantChargeOnStale }
+}
+
+pub fn mutant_double_settle_failover() -> X402MppModel {
+    X402MppModel { mode: MutantMode.MutantDoubleSettleFailover }
+}
+
+pub fn mutant_leak_in_flight_lock() -> X402MppModel {
+    X402MppModel { mode: MutantMode.MutantLeakInFlightLock }
+}
+
+pub fn mutant_skip_pull_burn() -> X402MppModel {
+    X402MppModel { mode: MutantMode.MutantSkipPullBurn }
+}
+
+pub fn is_terminal(p: Phase) -> bool {
+    (p is Phase.EngineErr)
+        || (p is Phase.StaleResult)
+        || (p is Phase.Settled)
+        || (p is Phase.Ambiguous502)
+        || (p is Phase.Rejected402)
+        || (p is Phase.KvDown503)
+}
+
+priv fn init_state(protocol: Protocol) -> State {
+    State {
+        phase: Phase.Init,
+        protocol,
+        in_flight_lock: false,
+        facilitator_pinned: false,
+        settle_attempts: 0u8,
+        kv_committed: false,
+        challenge_burned: false,
+        body_delivered: false,
+        charged: false,
+        pull_client_rpc_rejected: false,
+    }
+}
+
+priv fn with_state(
+    protocol: Protocol,
+    phase: Phase,
+    in_flight_lock: bool,
+    facilitator_pinned: bool,
+    settle_attempts: u8,
+    kv_committed: bool,
+    challenge_burned: bool,
+    body_delivered: bool,
+    charged: bool,
+    pull_client_rpc_rejected: bool,
+) -> State {
+    State {
+        phase,
+        protocol,
+        in_flight_lock,
+        facilitator_pinned,
+        settle_attempts,
+        kv_committed,
+        challenge_burned,
+        body_delivered,
+        charged,
+        pull_client_rpc_rejected,
+    }
+}
+
+impl verify.Named<Action> for X402MppModel {
+    fn action_name(_m: Self, a: Action) -> str {
+        match (a) {
+            Action.VerifyOk => "verify_ok",
+            Action.VerifyReject402 => "verify_reject_402",
+            Action.VerifyUnavailable503 => "verify_unavailable_503",
+            Action.ExecComplete => "exec_complete",
+            Action.ExecEngineErr => "exec_engine_err",
+            Action.ExecStaleResult => "exec_stale_result",
+            Action.BeginSettle => "begin_settle",
+            Action.SettleOk => "settle_ok",
+            Action.SettleAmbiguous502 => "settle_ambiguous_502",
+            Action.SettleReject402 => "settle_reject_402",
+            Action.SettleKvDown503 => "settle_kv_down_503",
+            Action.FailoverRetrySettle => "failover_retry_settle",
+            Action.Hold => "hold",
+        }
+    }
+}
+
+impl verify.Model<State, Action> for X402MppModel {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(init_state(Protocol.X402))
+        out.push(init_state(Protocol.MppPush))
+        out.push(init_state(Protocol.MppPull))
+    }
+
+    fn actions(m: Self, s: State, mut out: Vec<Action>) {
+        match (s.phase) {
+            Phase.Init => {
+                out.push(Action.VerifyOk)
+                out.push(Action.VerifyReject402)
+                out.push(Action.VerifyUnavailable503)
+            },
+            Phase.Verified => {
+                out.push(Action.ExecComplete)
+                out.push(Action.ExecEngineErr)
+                out.push(Action.ExecStaleResult)
+            },
+            Phase.Executed => {
+                out.push(Action.BeginSettle)
+            },
+            Phase.Settling => {
+                match (s.protocol) {
+                    Protocol.X402 => {
+                        out.push(Action.SettleOk)
+                        out.push(Action.SettleAmbiguous502)
+                        out.push(Action.SettleReject402)
+                        if (m.mode is MutantMode.MutantDoubleSettleFailover) && (s.settle_attempts == 1u8) {
+                            out.push(Action.FailoverRetrySettle)
+                        }
+                    },
+                    Protocol.MppPush => {
+                        out.push(Action.SettleOk)
+                        out.push(Action.SettleKvDown503)
+                    },
+                    Protocol.MppPull => {
+                        out.push(Action.SettleOk)
+                        out.push(Action.SettleAmbiguous502)
+                        out.push(Action.SettleReject402)
+                        out.push(Action.SettleKvDown503)
+                    },
+                }
+            },
+            Phase.EngineErr => { out.push(Action.Hold) },
+            Phase.StaleResult => { out.push(Action.Hold) },
+            Phase.Settled => { out.push(Action.Hold) },
+            Phase.Ambiguous502 => { out.push(Action.Hold) },
+            Phase.Rejected402 => { out.push(Action.Hold) },
+            Phase.KvDown503 => { out.push(Action.Hold) },
+        }
+    }
+
+    fn step(m: Self, s: State, a: Action) -> Option<State> {
+        match (a) {
+            Action.VerifyOk => {
+                if !(s.phase is Phase.Init) { return Option.None }
+                match (s.protocol) {
+                    Protocol.X402 => Option.Some(with_state(
+                        s.protocol,
+                        Phase.Verified,
+                        false,
+                        true,
+                        0u8,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                    )),
+                    Protocol.MppPush => Option.Some(with_state(
+                        s.protocol,
+                        Phase.Verified,
+                        true,
+                        false,
+                        0u8,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                    )),
+                    Protocol.MppPull => Option.Some(with_state(
+                        s.protocol,
+                        Phase.Verified,
+                        true,
+                        false,
+                        0u8,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                    )),
+                }
+            },
+            Action.VerifyReject402 => {
+                if !(s.phase is Phase.Init) { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Rejected402,
+                    false,
+                    false,
+                    0u8,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.VerifyUnavailable503 => {
+                if !(s.phase is Phase.Init) { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.KvDown503,
+                    false,
+                    false,
+                    0u8,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.ExecComplete => {
+                if !(s.phase is Phase.Verified) { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Executed,
+                    s.in_flight_lock,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    s.kv_committed,
+                    s.challenge_burned,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.ExecEngineErr => {
+                if !(s.phase is Phase.Verified) { return Option.None }
+                let leaked_lock: bool = if (m.mode is MutantMode.MutantLeakInFlightLock) && !(s.protocol is Protocol.X402) {
+                    s.in_flight_lock
+                } else {
+                    false
+                }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.EngineErr,
+                    leaked_lock,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.ExecStaleResult => {
+                if !(s.phase is Phase.Verified) { return Option.None }
+                let bad_charge: bool = m.mode is MutantMode.MutantChargeOnStale
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.StaleResult,
+                    false,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    false,
+                    false,
+                    false,
+                    bad_charge,
+                    false,
+                ))
+            },
+            Action.BeginSettle => {
+                if !(s.phase is Phase.Executed) { return Option.None }
+                if (s.protocol is Protocol.X402) && !s.facilitator_pinned { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Settling,
+                    s.in_flight_lock,
+                    s.facilitator_pinned,
+                    s.settle_attempts + 1u8,
+                    s.kv_committed,
+                    s.challenge_burned,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.FailoverRetrySettle => {
+                if !(m.mode is MutantMode.MutantDoubleSettleFailover) { return Option.None }
+                if !(s.phase is Phase.Settling) || !(s.protocol is Protocol.X402) || (s.settle_attempts != 1u8) {
+                    return Option.None
+                }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Settling,
+                    false,
+                    false,
+                    s.settle_attempts + 1u8,
+                    s.kv_committed,
+                    s.challenge_burned,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.SettleOk => {
+                if !(s.phase is Phase.Settling) { return Option.None }
+                let kv_done: bool = !(s.protocol is Protocol.X402)
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Settled,
+                    false,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    kv_done,
+                    s.challenge_burned,
+                    true,
+                    true,
+                    false,
+                ))
+            },
+            Action.SettleAmbiguous502 => {
+                if !(s.phase is Phase.Settling) { return Option.None }
+                if s.protocol is Protocol.MppPush { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Ambiguous502,
+                    false,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.SettleReject402 => {
+                if !(s.phase is Phase.Settling) { return Option.None }
+                if s.protocol is Protocol.MppPush { return Option.None }
+                let is_pull: bool = s.protocol is Protocol.MppPull
+                let burned: bool = if is_pull {
+                    !(m.mode is MutantMode.MutantSkipPullBurn)
+                } else {
+                    false
+                }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.Rejected402,
+                    false,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    false,
+                    burned,
+                    false,
+                    false,
+                    is_pull,
+                ))
+            },
+            Action.SettleKvDown503 => {
+                if !(s.phase is Phase.Settling) { return Option.None }
+                if s.protocol is Protocol.X402 { return Option.None }
+                Option.Some(with_state(
+                    s.protocol,
+                    Phase.KvDown503,
+                    false,
+                    s.facilitator_pinned,
+                    s.settle_attempts,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ))
+            },
+            Action.Hold => {
+                if is_terminal(s.phase) { Option.Some(s) } else { Option.None }
+            },
+        }
+    }
+
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        // Invariant 1: Never charged when EngineErr or StaleResult.
+        if ((s.phase is Phase.EngineErr) || (s.phase is Phase.StaleResult)) && s.charged {
+            broken.push(verify.FailureId.invariant(
+                "never_charged_on_err_or_stale",
+                verify.FailureKind.Custom("never_charged_on_err_or_stale"),
+            ))
+        }
+        // Invariant 2: Never body_delivered when Ambiguous502, Rejected402, or KvDown503.
+        if ((s.phase is Phase.Ambiguous502) || (s.phase is Phase.Rejected402) || (s.phase is Phase.KvDown503)) && s.body_delivered {
+            broken.push(verify.FailureId.invariant(
+                "never_body_on_settle_fail",
+                verify.FailureKind.Custom("never_body_on_settle_fail"),
+            ))
+        }
+        // Invariant 3: Never settle_attempts > 1 (zero double-settle failover).
+        if s.settle_attempts > 1u8 {
+            broken.push(verify.FailureId.invariant(
+                "no_double_settle_failover",
+                verify.FailureKind.Custom("no_double_settle_failover"),
+            ))
+        }
+        // Invariant 4: Never in_flight_lock == true in any terminal state (zero lock leaks).
+        if is_terminal(s.phase) && s.in_flight_lock {
+            broken.push(verify.FailureId.invariant(
+                "no_terminal_lock_leak",
+                verify.FailureKind.Custom("no_terminal_lock_leak"),
+            ))
+        }
+        // Invariant 5: MPP pull definitive client RPC reject ALWAYS sets challenge_burned == true.
+        if (s.protocol is Protocol.MppPull) && s.pull_client_rpc_rejected && !s.challenge_burned {
+            broken.push(verify.FailureId.invariant(
+                "mpp_pull_reject_burns_challenge",
+                verify.FailureKind.Custom("mpp_pull_reject_burns_challenge"),
+            ))
+        }
+        // Extra hardening: x402 settle always uses the pinned verifying facilitator; MPP settled always commits KV.
+        if (s.protocol is Protocol.X402) && ((s.phase is Phase.Settling) || (s.phase is Phase.Settled)) && !s.facilitator_pinned {
+            broken.push(verify.FailureId.invariant(
+                "x402_unpinned_settle",
+                verify.FailureKind.Custom("x402_unpinned_settle"),
+            ))
+        }
+        if !(s.protocol is Protocol.X402) && (s.phase is Phase.Settled) && !s.kv_committed {
+            broken.push(verify.FailureId.invariant(
+                "mpp_settled_without_kv",
+                verify.FailureKind.Custom("mpp_settled_without_kv"),
+            ))
+        }
+    }
+}
+
+impl verify.Temporal<State, Action, Pred, Law> for X402MppModel {
+    fn law(_m: Self, a: Action) -> Option<Law> {
+        match (a) {
+            Action.VerifyOk => Option.Some(Law.Verify),
+            Action.VerifyReject402 => Option.Some(Law.Verify),
+            Action.VerifyUnavailable503 => Option.Some(Law.Verify),
+            Action.ExecComplete => Option.Some(Law.Execute),
+            Action.ExecEngineErr => Option.Some(Law.Execute),
+            Action.ExecStaleResult => Option.Some(Law.Execute),
+            Action.BeginSettle => Option.Some(Law.BeginSettle),
+            Action.SettleOk => Option.Some(Law.FinishSettle),
+            Action.SettleAmbiguous502 => Option.Some(Law.FinishSettle),
+            Action.SettleReject402 => Option.Some(Law.FinishSettle),
+            Action.SettleKvDown503 => Option.Some(Law.FinishSettle),
+            Action.FailoverRetrySettle => Option.None,
+            Action.Hold => Option.None,
+        }
+    }
+
+    fn law_bit(_m: Self, law: Law) -> u8 {
+        match (law) {
+            Law.Verify => 0u8,
+            Law.Execute => 1u8,
+            Law.BeginSettle => 2u8,
+            Law.FinishSettle => 3u8,
+        }
+    }
+
+    fn holds(_m: Self, p: Pred, s: State) -> bool {
+        match (p) {
+            Pred.CleanTerminal => is_terminal(s.phase) && !s.in_flight_lock,
+        }
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<Pred>>, mut fair: Vec<verify.Fairness<Law>>) {
+        props.push(verify.Property.Eventually { pred: Pred.CleanTerminal })
+        props.push(verify.Property.AlwaysEventually { pred: Pred.CleanTerminal })
+        fair.push(verify.Fairness.Weak { law: Law.Verify })
+        fair.push(verify.Fairness.Weak { law: Law.Execute })
+        fair.push(verify.Fairness.Weak { law: Law.BeginSettle })
+        fair.push(verify.Fairness.Weak { law: Law.FinishSettle })
+    }
+}

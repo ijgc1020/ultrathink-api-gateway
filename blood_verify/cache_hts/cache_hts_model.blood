@@ -1,0 +1,867 @@
+namespace cache_hts
+
+// ============================================================================
+// Part 1: Edge L1 + L2 Cache & 12 MiB Isolate RAM Budget (`src/edge_cache.js`,
+// `src/ssr_kit.js`, `src/utils.js`)
+// ============================================================================
+
+/// Dedicated L1 cache ceiling (8 MiB), EDGE_MEMO ceiling (4 MiB), shared isolate ceiling (12 MiB).
+pub const L1_MAX_MIB: u8 = 8u8
+pub const EDGE_MEMO_MAX_MIB: u8 = 4u8
+pub const ISOLATE_MAX_MIB: u8 = 12u8
+pub const MAX_SINGLE_MIB: u8 = 2u8
+
+@derive(Eq, Ord, Hash, Copy)
+pub struct CacheState {
+    /// 0 = fresh/populate window, 1 = expired TTL / stale-if-error window, 2 = quiescent terminal.
+    pub epoch: u8,
+    pub l1_present: bool,
+    pub l1_fresh: bool,
+    pub l1_payload_stale: bool,
+    pub l1_stale_armed: bool,
+    pub l1_cooldown_active: bool,
+    pub l1_gen: u8,
+    pub inflight_stale_req: bool,
+    pub inflight_started_gen: u8,
+    pub retry_done: bool,
+    pub l2_present: bool,
+    pub l2_payload_stale: bool,
+    pub l1_mib: u8,
+    pub memo_mib: u8,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CacheAction {
+    WriteFreshL1,
+    WriteStalePayloadL1,
+    WriteOversizeL1Rejected,
+    WriteEdgeMemo,
+    ColdIsolateEvictL1,
+    ColdIsolateL2Hit,
+    AdvanceTimeToExpired,
+    StartStaleFallbackReq,
+    ConcurrentFreshWrite,
+    LateErrorCooldown,
+    AdvanceTimeToQuiescent,
+    Hold,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CachePred {
+    Quiescent,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CacheLaw {
+    AdvanceEpoch,
+    FinishInflight,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CacheMutantMode {
+    Clean,
+    MutantCooldownPoisonsFresh,
+    MutantL2RearmsStale,
+}
+
+@derive(Copy)
+pub struct EdgeCacheModel {
+    pub mode: CacheMutantMode,
+}
+
+pub fn clean_cache_model() -> EdgeCacheModel {
+    EdgeCacheModel { mode: CacheMutantMode.Clean }
+}
+
+pub fn mutant_cooldown_poisons_fresh() -> EdgeCacheModel {
+    EdgeCacheModel { mode: CacheMutantMode.MutantCooldownPoisonsFresh }
+}
+
+pub fn mutant_l2_rearms_stale() -> EdgeCacheModel {
+    EdgeCacheModel { mode: CacheMutantMode.MutantL2RearmsStale }
+}
+
+priv fn insert_lru_mib(cur: u8, add: u8, cap: u8) -> u8 {
+    if add > MAX_SINGLE_MIB { return cur }
+    let used: u8 = cur
+    while (used > 0u8) && (used + add > cap) {
+        if used >= 2u8 {
+            used = used - 2u8
+        } else {
+            used = 0u8
+        }
+    }
+    if used + add <= cap { used + add } else { used }
+}
+
+priv fn inc_gen(g: u8) -> u8 {
+    if g < 2u8 { g + 1u8 } else { 2u8 }
+}
+
+impl verify.Named<CacheAction> for EdgeCacheModel {
+    fn action_name(_m: Self, a: CacheAction) -> str {
+        match (a) {
+            CacheAction.WriteFreshL1 => "write_fresh_l1",
+            CacheAction.WriteStalePayloadL1 => "write_stale_payload_l1",
+            CacheAction.WriteOversizeL1Rejected => "write_oversize_l1_rejected",
+            CacheAction.WriteEdgeMemo => "write_edge_memo",
+            CacheAction.ColdIsolateEvictL1 => "cold_isolate_evict_l1",
+            CacheAction.ColdIsolateL2Hit => "cold_isolate_l2_hit",
+            CacheAction.AdvanceTimeToExpired => "advance_time_to_expired",
+            CacheAction.StartStaleFallbackReq => "start_stale_fallback_req",
+            CacheAction.ConcurrentFreshWrite => "concurrent_fresh_write",
+            CacheAction.LateErrorCooldown => "late_error_cooldown",
+            CacheAction.AdvanceTimeToQuiescent => "advance_time_to_quiescent",
+            CacheAction.Hold => "hold",
+        }
+    }
+}
+
+impl verify.Model<CacheState, CacheAction> for EdgeCacheModel {
+    fn init(_m: Self, mut out: Vec<CacheState>) {
+        out.push(CacheState {
+            epoch: 0u8,
+            l1_present: false,
+            l1_fresh: false,
+            l1_payload_stale: false,
+            l1_stale_armed: false,
+            l1_cooldown_active: false,
+            l1_gen: 0u8,
+            inflight_stale_req: false,
+            inflight_started_gen: 0u8,
+            retry_done: false,
+            l2_present: false,
+            l2_payload_stale: false,
+            l1_mib: 0u8,
+            memo_mib: 0u8,
+        })
+    }
+
+    fn actions(_m: Self, s: CacheState, mut out: Vec<CacheAction>) {
+        if s.epoch == 0u8 {
+            out.push(CacheAction.WriteFreshL1)
+            out.push(CacheAction.WriteStalePayloadL1)
+            out.push(CacheAction.WriteOversizeL1Rejected)
+            out.push(CacheAction.WriteEdgeMemo)
+            if s.l1_present {
+                out.push(CacheAction.ColdIsolateEvictL1)
+            }
+            if !s.l1_present && s.l2_present {
+                out.push(CacheAction.ColdIsolateL2Hit)
+            }
+            out.push(CacheAction.AdvanceTimeToExpired)
+        } else if s.epoch == 1u8 {
+            if s.inflight_stale_req {
+                if !s.l1_fresh {
+                    out.push(CacheAction.ConcurrentFreshWrite)
+                }
+                out.push(CacheAction.LateErrorCooldown)
+            } else {
+                if s.l1_present && !s.l1_fresh && s.l1_stale_armed && !s.retry_done {
+                    out.push(CacheAction.StartStaleFallbackReq)
+                }
+                out.push(CacheAction.AdvanceTimeToQuiescent)
+            }
+        } else {
+            out.push(CacheAction.Hold)
+        }
+    }
+
+    fn step(m: Self, s: CacheState, a: CacheAction) -> Option<CacheState> {
+        match (a) {
+            CacheAction.WriteFreshL1 => {
+                if s.epoch != 0u8 { return Option.None }
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: true,
+                    l1_fresh: true,
+                    l1_payload_stale: false,
+                    l1_stale_armed: true,
+                    l1_cooldown_active: false,
+                    l1_gen: inc_gen(s.l1_gen),
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: false,
+                    l2_present: true,
+                    l2_payload_stale: false,
+                    l1_mib: insert_lru_mib(s.l1_mib, 2u8, L1_MAX_MIB),
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.WriteStalePayloadL1 => {
+                if s.epoch != 0u8 { return Option.None }
+                // `stale: true` payloads NEVER arm `l1StaleUntil` (`staleSec > 0 && !data.stale`).
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: true,
+                    l1_fresh: true,
+                    l1_payload_stale: true,
+                    l1_stale_armed: false,
+                    l1_cooldown_active: false,
+                    l1_gen: inc_gen(s.l1_gen),
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: false,
+                    l2_present: true,
+                    l2_payload_stale: true,
+                    l1_mib: insert_lru_mib(s.l1_mib, 2u8, L1_MAX_MIB),
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.WriteOversizeL1Rejected => {
+                if s.epoch != 0u8 { return Option.None }
+                // Entry > L1_MAX_SINGLE_BYTES (2 MiB) is rejected without increasing l1_mib.
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: s.l1_present,
+                    l1_fresh: s.l1_fresh,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: s.l1_stale_armed,
+                    l1_cooldown_active: s.l1_cooldown_active,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: s.inflight_stale_req,
+                    inflight_started_gen: s.inflight_started_gen,
+                    retry_done: s.retry_done,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: insert_lru_mib(s.l1_mib, 3u8, L1_MAX_MIB),
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.WriteEdgeMemo => {
+                if s.epoch != 0u8 { return Option.None }
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: s.l1_present,
+                    l1_fresh: s.l1_fresh,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: s.l1_stale_armed,
+                    l1_cooldown_active: s.l1_cooldown_active,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: s.inflight_stale_req,
+                    inflight_started_gen: s.inflight_started_gen,
+                    retry_done: s.retry_done,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: s.l1_mib,
+                    memo_mib: insert_lru_mib(s.memo_mib, 2u8, EDGE_MEMO_MAX_MIB),
+                })
+            },
+            CacheAction.ColdIsolateEvictL1 => {
+                if (s.epoch != 0u8) || !s.l1_present { return Option.None }
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: false,
+                    l1_fresh: false,
+                    l1_payload_stale: false,
+                    l1_stale_armed: false,
+                    l1_cooldown_active: false,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: false,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: 0u8,
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.ColdIsolateL2Hit => {
+                if (s.epoch != 0u8) || s.l1_present || !s.l2_present { return Option.None }
+                let armed: bool = if m.mode is CacheMutantMode.MutantL2RearmsStale {
+                    true
+                } else {
+                    !s.l2_payload_stale
+                }
+                Option.Some(CacheState {
+                    epoch: s.epoch,
+                    l1_present: true,
+                    l1_fresh: true,
+                    l1_payload_stale: s.l2_payload_stale,
+                    l1_stale_armed: armed,
+                    l1_cooldown_active: false,
+                    l1_gen: inc_gen(s.l1_gen),
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: false,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: insert_lru_mib(s.l1_mib, 2u8, L1_MAX_MIB),
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.AdvanceTimeToExpired => {
+                if s.epoch != 0u8 { return Option.None }
+                Option.Some(CacheState {
+                    epoch: 1u8,
+                    l1_present: s.l1_present,
+                    l1_fresh: false,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: s.l1_stale_armed,
+                    l1_cooldown_active: false,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: false,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: s.l1_mib,
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.StartStaleFallbackReq => {
+                if (s.epoch != 1u8) || !s.l1_present || s.l1_fresh || !s.l1_stale_armed || s.inflight_stale_req || s.retry_done {
+                    return Option.None
+                }
+                Option.Some(CacheState {
+                    epoch: 1u8,
+                    l1_present: s.l1_present,
+                    l1_fresh: s.l1_fresh,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: s.l1_stale_armed,
+                    l1_cooldown_active: s.l1_cooldown_active,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: true,
+                    inflight_started_gen: s.l1_gen,
+                    retry_done: false,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: s.l1_mib,
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.ConcurrentFreshWrite => {
+                if (s.epoch != 1u8) || !s.inflight_stale_req || s.l1_fresh { return Option.None }
+                Option.Some(CacheState {
+                    epoch: 1u8,
+                    l1_present: true,
+                    l1_fresh: true,
+                    l1_payload_stale: false,
+                    l1_stale_armed: true,
+                    l1_cooldown_active: false,
+                    l1_gen: inc_gen(s.l1_gen),
+                    inflight_stale_req: true,
+                    inflight_started_gen: s.inflight_started_gen,
+                    retry_done: false,
+                    l2_present: true,
+                    l2_payload_stale: false,
+                    l1_mib: insert_lru_mib(s.l1_mib, 2u8, L1_MAX_MIB),
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.LateErrorCooldown => {
+                if (s.epoch != 1u8) || !s.inflight_stale_req { return Option.None }
+                let set_cooldown: bool = if m.mode is CacheMutantMode.MutantCooldownPoisonsFresh {
+                    true
+                } else {
+                    !s.l1_fresh && (s.l1_gen == s.inflight_started_gen)
+                }
+                Option.Some(CacheState {
+                    epoch: 1u8,
+                    l1_present: s.l1_present,
+                    l1_fresh: s.l1_fresh,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: s.l1_stale_armed,
+                    l1_cooldown_active: set_cooldown,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: true,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: s.l1_mib,
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.AdvanceTimeToQuiescent => {
+                if (s.epoch != 1u8) || s.inflight_stale_req { return Option.None }
+                Option.Some(CacheState {
+                    epoch: 2u8,
+                    l1_present: s.l1_present,
+                    l1_fresh: false,
+                    l1_payload_stale: s.l1_payload_stale,
+                    l1_stale_armed: false,
+                    l1_cooldown_active: false,
+                    l1_gen: s.l1_gen,
+                    inflight_stale_req: false,
+                    inflight_started_gen: 0u8,
+                    retry_done: s.retry_done,
+                    l2_present: s.l2_present,
+                    l2_payload_stale: s.l2_payload_stale,
+                    l1_mib: s.l1_mib,
+                    memo_mib: s.memo_mib,
+                })
+            },
+            CacheAction.Hold => {
+                if (s.epoch == 2u8) && !s.inflight_stale_req { Option.Some(s) } else { Option.None }
+            },
+        }
+    }
+
+    fn check(_m: Self, s: CacheState, mut broken: Vec<verify.FailureId>) {
+        // Invariant 1: Concurrent fresh L1 write is NEVER overwritten/poisoned by a late error cooldown (nextRetryAt).
+        if s.l1_present && s.l1_fresh && s.l1_cooldown_active {
+            broken.push(verify.FailureId.invariant(
+                "cooldown_never_poisons_fresh",
+                verify.FailureKind.Custom("cooldown_never_poisons_fresh"),
+            ))
+        }
+        // Invariant 2: `stale: true` payloads NEVER re-arm `l1StaleUntil` on L1 write or cold-isolate L2_HIT.
+        if s.l1_present && s.l1_payload_stale && s.l1_stale_armed {
+            broken.push(verify.FailureId.invariant(
+                "stale_payload_never_arms_stale_until",
+                verify.FailureKind.Custom("stale_payload_never_arms_stale_until"),
+            ))
+        }
+        // Invariant 3: Dedicated L1 (<= 8 MiB) + EDGE_MEMO (<= 4 MiB) NEVER exceeds 12 MiB isolate ceiling.
+        if (s.l1_mib > L1_MAX_MIB) || (s.memo_mib > EDGE_MEMO_MAX_MIB) || ((s.l1_mib + s.memo_mib) > ISOLATE_MAX_MIB) {
+            broken.push(verify.FailureId.invariant(
+                "isolate_ram_budget_ceiling",
+                verify.FailureKind.Custom("isolate_ram_budget_ceiling"),
+            ))
+        }
+    }
+}
+
+impl verify.Temporal<CacheState, CacheAction, CachePred, CacheLaw> for EdgeCacheModel {
+    fn law(_m: Self, a: CacheAction) -> Option<CacheLaw> {
+        match (a) {
+            CacheAction.AdvanceTimeToExpired => Option.Some(CacheLaw.AdvanceEpoch),
+            CacheAction.AdvanceTimeToQuiescent => Option.Some(CacheLaw.AdvanceEpoch),
+            CacheAction.LateErrorCooldown => Option.Some(CacheLaw.FinishInflight),
+            _ => Option.None,
+        }
+    }
+
+    fn law_bit(_m: Self, law: CacheLaw) -> u8 {
+        match (law) {
+            CacheLaw.AdvanceEpoch => 0u8,
+            CacheLaw.FinishInflight => 1u8,
+        }
+    }
+
+    fn holds(_m: Self, p: CachePred, s: CacheState) -> bool {
+        match (p) {
+            CachePred.Quiescent => (s.epoch == 2u8) && !s.inflight_stale_req,
+        }
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<CachePred>>, mut fair: Vec<verify.Fairness<CacheLaw>>) {
+        props.push(verify.Property.Eventually { pred: CachePred.Quiescent })
+        props.push(verify.Property.AlwaysEventually { pred: CachePred.Quiescent })
+        fair.push(verify.Fairness.Weak { law: CacheLaw.AdvanceEpoch })
+        fair.push(verify.Fairness.Weak { law: CacheLaw.FinishInflight })
+    }
+}
+
+// ============================================================================
+// Part 2: USITC HTS 3-Source Schedule State Machine (`src/hts.js`,
+// `src/usitc_release.js`)
+// ============================================================================
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsPhase {
+    Start,
+    CheckCache,
+    CheckDataGov,
+    CheckReststop,
+    CheckOidcOrArchive,
+    Done,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsStatus {
+    Pending,
+    Confirmed,
+    Superseded,
+    Unconfirmed,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub struct HtsState {
+    pub phase: HtsPhase,
+    /// 0 = bundled edition calendar year (Y), 1 = after UTC New Year rollover (Y+1).
+    pub utc_year: u8,
+    /// Calendar year when the cached `Confirmed` entry was recorded (always 0).
+    pub cached_year: u8,
+    pub cache_present: bool,
+    pub reststop_authoritative_reject: bool,
+    pub result_status: HtsStatus,
+    pub confirmed_from_prior_year: bool,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsAction {
+    RolloverNewYear,
+    BeginSchedule,
+    CacheHitConfirmed,
+    CacheMissOrInvalidated,
+    DataGovConfirmed,
+    DataGovSuperseded,
+    DataGovMissOrSkip,
+    ReststopConfirmed,
+    ReststopSuperseded,
+    ReststopAuthReject,
+    ReststopUnavailable,
+    OidcOrArchiveConfirmed,
+    OidcOrArchiveSuperseded,
+    OidcOrArchiveUnavailable,
+    Hold,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsPred {
+    Resolved,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsLaw {
+    AdvanceSchedule,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum HtsMutantMode {
+    Clean,
+    MutantHtsCrossesNewYear,
+    MutantHtsOverridesReststopReject,
+}
+
+@derive(Copy)
+pub struct HtsScheduleModel {
+    pub mode: HtsMutantMode,
+}
+
+pub fn clean_hts_model() -> HtsScheduleModel {
+    HtsScheduleModel { mode: HtsMutantMode.Clean }
+}
+
+pub fn mutant_hts_crosses_new_year() -> HtsScheduleModel {
+    HtsScheduleModel { mode: HtsMutantMode.MutantHtsCrossesNewYear }
+}
+
+pub fn mutant_hts_overrides_reststop_reject() -> HtsScheduleModel {
+    HtsScheduleModel { mode: HtsMutantMode.MutantHtsOverridesReststopReject }
+}
+
+priv fn mk_hts_init(utc_year: u8, cache_present: bool) -> HtsState {
+    HtsState {
+        phase: HtsPhase.Start,
+        utc_year,
+        cached_year: 0u8,
+        cache_present,
+        reststop_authoritative_reject: false,
+        result_status: HtsStatus.Pending,
+        confirmed_from_prior_year: false,
+    }
+}
+
+impl verify.Named<HtsAction> for HtsScheduleModel {
+    fn action_name(_m: Self, a: HtsAction) -> str {
+        match (a) {
+            HtsAction.RolloverNewYear => "rollover_new_year",
+            HtsAction.BeginSchedule => "begin_schedule",
+            HtsAction.CacheHitConfirmed => "cache_hit_confirmed",
+            HtsAction.CacheMissOrInvalidated => "cache_miss_or_invalidated",
+            HtsAction.DataGovConfirmed => "datagov_confirmed",
+            HtsAction.DataGovSuperseded => "datagov_superseded",
+            HtsAction.DataGovMissOrSkip => "datagov_miss_or_skip",
+            HtsAction.ReststopConfirmed => "reststop_confirmed",
+            HtsAction.ReststopSuperseded => "reststop_superseded",
+            HtsAction.ReststopAuthReject => "reststop_auth_reject",
+            HtsAction.ReststopUnavailable => "reststop_unavailable",
+            HtsAction.OidcOrArchiveConfirmed => "oidc_or_archive_confirmed",
+            HtsAction.OidcOrArchiveSuperseded => "oidc_or_archive_superseded",
+            HtsAction.OidcOrArchiveUnavailable => "oidc_or_archive_unavailable",
+            HtsAction.Hold => "hold",
+        }
+    }
+}
+
+impl verify.Model<HtsState, HtsAction> for HtsScheduleModel {
+    fn init(_m: Self, mut out: Vec<HtsState>) {
+        out.push(mk_hts_init(0u8, false))
+        out.push(mk_hts_init(0u8, true))
+        out.push(mk_hts_init(1u8, true))
+        out.push(mk_hts_init(1u8, false))
+    }
+
+    fn actions(m: Self, s: HtsState, mut out: Vec<HtsAction>) {
+        match (s.phase) {
+            HtsPhase.Start => {
+                if s.utc_year == 0u8 {
+                    out.push(HtsAction.RolloverNewYear)
+                }
+                out.push(HtsAction.BeginSchedule)
+            },
+            HtsPhase.CheckCache => {
+                if s.cache_present && ((s.utc_year == s.cached_year) || (m.mode is HtsMutantMode.MutantHtsCrossesNewYear)) {
+                    out.push(HtsAction.CacheHitConfirmed)
+                }
+                out.push(HtsAction.CacheMissOrInvalidated)
+            },
+            HtsPhase.CheckDataGov => {
+                if s.utc_year == 0u8 {
+                    out.push(HtsAction.DataGovConfirmed)
+                    out.push(HtsAction.DataGovSuperseded)
+                }
+                out.push(HtsAction.DataGovMissOrSkip)
+            },
+            HtsPhase.CheckReststop => {
+                if s.utc_year == 0u8 {
+                    out.push(HtsAction.ReststopConfirmed)
+                }
+                out.push(HtsAction.ReststopSuperseded)
+                out.push(HtsAction.ReststopAuthReject)
+                out.push(HtsAction.ReststopUnavailable)
+            },
+            HtsPhase.CheckOidcOrArchive => {
+                if s.utc_year == 0u8 {
+                    out.push(HtsAction.OidcOrArchiveConfirmed)
+                }
+                out.push(HtsAction.OidcOrArchiveSuperseded)
+                out.push(HtsAction.OidcOrArchiveUnavailable)
+            },
+            HtsPhase.Done => {
+                out.push(HtsAction.Hold)
+            },
+        }
+    }
+
+    fn step(m: Self, s: HtsState, a: HtsAction) -> Option<HtsState> {
+        match (a) {
+            HtsAction.RolloverNewYear => {
+                if !(s.phase is HtsPhase.Start) || (s.utc_year != 0u8) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Start,
+                    utc_year: 1u8,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Pending,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.BeginSchedule => {
+                if !(s.phase is HtsPhase.Start) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.CheckCache,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Pending,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.CacheHitConfirmed => {
+                if !(s.phase is HtsPhase.CheckCache) || !s.cache_present { return Option.None }
+                let crossed: bool = s.utc_year > s.cached_year
+                if crossed && !(m.mode is HtsMutantMode.MutantHtsCrossesNewYear) {
+                    return Option.None
+                }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Confirmed,
+                    confirmed_from_prior_year: crossed,
+                })
+            },
+            HtsAction.CacheMissOrInvalidated => {
+                if !(s.phase is HtsPhase.CheckCache) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.CheckDataGov,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: false,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Pending,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.DataGovConfirmed => {
+                if !(s.phase is HtsPhase.CheckDataGov) || (s.utc_year != 0u8) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Confirmed,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.DataGovSuperseded => {
+                if !(s.phase is HtsPhase.CheckDataGov) || (s.utc_year != 0u8) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Superseded,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.DataGovMissOrSkip => {
+                if !(s.phase is HtsPhase.CheckDataGov) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.CheckReststop,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Pending,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.ReststopConfirmed => {
+                if !(s.phase is HtsPhase.CheckReststop) || (s.utc_year != 0u8) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Confirmed,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.ReststopSuperseded => {
+                if !(s.phase is HtsPhase.CheckReststop) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Superseded,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.ReststopAuthReject => {
+                if !(s.phase is HtsPhase.CheckReststop) { return Option.None }
+                if m.mode is HtsMutantMode.MutantHtsOverridesReststopReject {
+                    Option.Some(HtsState {
+                        phase: HtsPhase.CheckOidcOrArchive,
+                        utc_year: s.utc_year,
+                        cached_year: s.cached_year,
+                        cache_present: s.cache_present,
+                        reststop_authoritative_reject: true,
+                        result_status: HtsStatus.Pending,
+                        confirmed_from_prior_year: false,
+                    })
+                } else {
+                    // Authoritative reststop JSON array rejected by validator: FAIL CLOSED.
+                    Option.Some(HtsState {
+                        phase: HtsPhase.Done,
+                        utc_year: s.utc_year,
+                        cached_year: s.cached_year,
+                        cache_present: s.cache_present,
+                        reststop_authoritative_reject: true,
+                        result_status: HtsStatus.Unconfirmed,
+                        confirmed_from_prior_year: false,
+                    })
+                }
+            },
+            HtsAction.ReststopUnavailable => {
+                if !(s.phase is HtsPhase.CheckReststop) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.CheckOidcOrArchive,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: false,
+                    result_status: HtsStatus.Pending,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.OidcOrArchiveConfirmed => {
+                if !(s.phase is HtsPhase.CheckOidcOrArchive) || (s.utc_year != 0u8) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: s.reststop_authoritative_reject,
+                    result_status: HtsStatus.Confirmed,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.OidcOrArchiveSuperseded => {
+                if !(s.phase is HtsPhase.CheckOidcOrArchive) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: s.reststop_authoritative_reject,
+                    result_status: HtsStatus.Superseded,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.OidcOrArchiveUnavailable => {
+                if !(s.phase is HtsPhase.CheckOidcOrArchive) { return Option.None }
+                Option.Some(HtsState {
+                    phase: HtsPhase.Done,
+                    utc_year: s.utc_year,
+                    cached_year: s.cached_year,
+                    cache_present: s.cache_present,
+                    reststop_authoritative_reject: s.reststop_authoritative_reject,
+                    result_status: HtsStatus.Unconfirmed,
+                    confirmed_from_prior_year: false,
+                })
+            },
+            HtsAction.Hold => {
+                if s.phase is HtsPhase.Done { Option.Some(s) } else { Option.None }
+            },
+        }
+    }
+
+    fn check(_m: Self, s: HtsState, mut broken: Vec<verify.FailureId>) {
+        // Invariant 4a: HTS 3-source schedule NEVER returns Confirmed across a UTC New Year rollover.
+        if (s.phase is HtsPhase.Done) && (s.result_status is HtsStatus.Confirmed) && ((s.utc_year > 0u8) || s.confirmed_from_prior_year) {
+            broken.push(verify.FailureId.invariant(
+                "hts_no_confirmed_across_new_year",
+                verify.FailureKind.Custom("hts_no_confirmed_across_new_year"),
+            ))
+        }
+        // Invariant 4b: HTS 3-source schedule NEVER returns Confirmed after authoritative reststop rejection.
+        if (s.phase is HtsPhase.Done) && (s.result_status is HtsStatus.Confirmed) && s.reststop_authoritative_reject {
+            broken.push(verify.FailureId.invariant(
+                "hts_no_confirmed_after_reststop_reject",
+                verify.FailureKind.Custom("hts_no_confirmed_after_reststop_reject"),
+            ))
+        }
+    }
+}
+
+impl verify.Temporal<HtsState, HtsAction, HtsPred, HtsLaw> for HtsScheduleModel {
+    fn law(_m: Self, a: HtsAction) -> Option<HtsLaw> {
+        match (a) {
+            HtsAction.Hold => Option.None,
+            HtsAction.RolloverNewYear => Option.None,
+            _ => Option.Some(HtsLaw.AdvanceSchedule),
+        }
+    }
+
+    fn law_bit(_m: Self, law: HtsLaw) -> u8 {
+        match (law) {
+            HtsLaw.AdvanceSchedule => 0u8,
+        }
+    }
+
+    fn holds(_m: Self, p: HtsPred, s: HtsState) -> bool {
+        match (p) {
+            HtsPred.Resolved => s.phase is HtsPhase.Done,
+        }
+    }
+
+    fn properties(_m: Self, mut props: Vec<verify.Property<HtsPred>>, mut fair: Vec<verify.Fairness<HtsLaw>>) {
+        props.push(verify.Property.Eventually { pred: HtsPred.Resolved })
+        props.push(verify.Property.AlwaysEventually { pred: HtsPred.Resolved })
+        fair.push(verify.Fairness.Weak { law: HtsLaw.AdvanceSchedule })
+    }
+}

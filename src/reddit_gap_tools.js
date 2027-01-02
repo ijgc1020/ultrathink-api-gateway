@@ -223,12 +223,15 @@ function dutyInputError(message) {
   throw Object.assign(new TypeError(message), { statusCode:400 });
 }
 function fixedUnits(raw, places, name) {
-  if (!['number','string'].includes(typeof raw) || !/^\d+(?:\.\d+)?$/.test(String(raw).trim())) {
+  const s = ['number', 'string'].includes(typeof raw) ? String(raw).trim() : '';
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(s)) {
     dutyInputError('Enter a nonnegative decimal for ' + name + '.');
   }
-  const [units, fraction=''] = String(raw).trim().split('.');
+  const dot = s.indexOf('.');
+  const units = dot < 0 ? s : (s.slice(0, dot) || '0');
+  const fraction = dot < 0 ? '' : s.slice(dot + 1).replace(/0+$/, '');
   if (units.length > 12 || fraction.length > places) dutyInputError('Invalid precision for ' + name + '.');
-  return BigInt(units + fraction.padEnd(places,'0'));
+  return BigInt(units + fraction.padEnd(places, '0'));
 }
 
 export async function calculateImportDuty({ hts='', keyword='', valueUsd, freightUsd=0, qty=10,

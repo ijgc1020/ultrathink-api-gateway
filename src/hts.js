@@ -84,6 +84,9 @@ async function loadIndex(assets) {
     chapterKeys,
     pool: data.pool,
   };
+  // Free any previously loaded sharded chapter TSVs/metadata to avoid duplicate copies in isolate RAM.
+  cachedChapters = Object.create(null);
+  cachedMeta = null;
   return cachedIndex;
 }
 
@@ -91,15 +94,17 @@ async function loadNumericChapter(ch, assets) {
   if (cachedIndex) {
     return { pool: cachedIndex.pool, chunk: cachedIndex.chapters[ch] || '' };
   }
-  if (cachedMeta) {
-    if (!cachedMeta.chapterSet.has(ch)) return { pool: cachedMeta.pool, chunk: '' };
-    if (cachedChapters[ch] !== undefined) return { pool: cachedMeta.pool, chunk: cachedChapters[ch] };
+  const meta = cachedMeta;
+  if (meta) {
+    if (!meta.chapterSet.has(ch)) return { pool: meta.pool, chunk: '' };
+    if (cachedChapters[ch] !== undefined) return { pool: meta.pool, chunk: cachedChapters[ch] };
     const chapRes = await readHtsAsset(`hts_ch/${ch}.tsv`, assets, false);
     if (!chapRes.ok) {
       throw Object.assign(new Error('Published HTS chapter asset unavailable.'), { statusCode: 503 });
     }
+    if (cachedIndex) return { pool: cachedIndex.pool, chunk: cachedIndex.chapters[ch] || '' };
     cachedChapters[ch] = chapRes.data;
-    return { pool: cachedMeta.pool, chunk: chapRes.data };
+    return { pool: meta.pool, chunk: chapRes.data };
   }
   const [metaRes, chapRes] = await Promise.all([
     readHtsAsset('hts_meta.json', assets, true),
@@ -107,6 +112,9 @@ async function loadNumericChapter(ch, assets) {
       ? Promise.resolve({ ok: true, data: cachedChapters[ch], warm: true })
       : readHtsAsset(`hts_ch/${ch}.tsv`, assets, false),
   ]);
+  if (cachedIndex) {
+    return { pool: cachedIndex.pool, chunk: cachedIndex.chapters[ch] || '' };
+  }
   if (!metaRes.ok) {
     if (metaRes.status === 404) {
       const full = await loadIndex(assets);
@@ -394,8 +402,9 @@ async function schedule(ctx = null) {
   const editionYear = Number(year);
   let doneAt = now;
   let latest = null;
-  // Data.gov only validates the bundled edition's calendar year; skip once UTC year rolls over or Data.gov recently returned 404/stale.
-  if (new Date(now).getUTCFullYear() === editionYear && now >= dataGovSkipUntil) {
+  // Data.gov's retired 2025 package returns HTTP 404 for 2027+; only probe Data.gov when editionYear <= 2026 or catalog matches current year.
+  const dataGovEligible = editionYear <= 2026 || catalog.endsWith(`-${year}`);
+  if (dataGovEligible && new Date(now).getUTCFullYear() === editionYear && now >= dataGovSkipUntil) {
     const res = await fetchText(catalog, {maxBytes:850000, cfCacheTtl:900, timeoutMs:2200,
       retries:0, requireFull200:true, redirect:'manual'});
     doneAt = Date.now();
@@ -431,7 +440,7 @@ async function schedule(ctx = null) {
     const apiPrimary = new Date(doneAt).getUTCFullYear() >= editionYear && restAuthoritativeJson && newestReststopEdition(restParsed, doneAt);
     const apiEdMatch = typeof apiPrimary?.edition === 'string' && EDITION_RE.exec(apiPrimary.edition);
     if (apiPrimary && apiEdMatch && Number(apiEdMatch[1]) >= editionYear) {
-      if (apiPrimary.edition !== edition || apiPrimary.published === published) {
+      if (apiPrimary.edition !== edition || apiPrimary.published === published || apiPrimary.start_date === published || (apiPrimary.target_date && apiPrimary.target_date === published)) {
         latest = {
           latest_edition: apiPrimary.edition,
           catalog_updated: new Date(doneAt).toISOString().slice(0, 10),
@@ -575,6 +584,8 @@ function findRowByDescPos(descOffsets, pos) {
 
 export async function lookupPublished(keyword, limit, assets, ctx = null) {
   if (!keyword?.trim() || hasAsciiControl(keyword)) throw new TypeError('Invalid search term');
+  const safeLimit = Math.trunc(Number(limit));
+  if (!Number.isFinite(safeLimit) || safeLimit <= 0) return [];
   const suggestion = /^laptops?$/i.test(keyword);
   const prefix = suggestion ? '847130' : keyword.replace(/[. ]/g, '');
   if (/^\d+$/.test(prefix)) {
@@ -590,7 +601,7 @@ export async function lookupPublished(keyword, limit, assets, ctx = null) {
     rows.schedule = { ...info };
     if (!chunk) return rows;
     let at = 0;
-    while (rows.length < limit && (at = chunk.indexOf('\n' + prefix, at)) >= 0) {
+    while (rows.length < safeLimit && (at = chunk.indexOf('\n' + prefix, at)) >= 0) {
       rows.push(unpack(pool, chunk, ++at, info, suggestion));
     }
     return rows;
@@ -610,7 +621,7 @@ export async function lookupPublished(keyword, limit, assets, ctx = null) {
       const r = findRowByDescPos(descOffsets, pos);
       if (r < 0) break;
       rows.push(unpack(pool, chunk, rowStarts[r], info, false));
-      if (rows.length === limit) return rows;
+      if (rows.length >= safeLimit) return rows;
       pos = r + 1 < descOffsets.length ? descOffsets[r + 1] : text.length;
     }
   }

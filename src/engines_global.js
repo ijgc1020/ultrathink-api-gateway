@@ -616,10 +616,16 @@ export async function engineGlobalProductRecalls({ query = '', gtin = '', source
     const cleanQ = sanitizeOdsql(query);
     tasks.push((async () => {
       const rows = await loadFeed(['FR', cleanQ.toLowerCase(), barcode], async () => {
+        const RAPPELCONSO_SELECT = 'identification_produits,numero_fiche,date_publication,marque_produit,libelle,modeles_ou_references,categorie_produit,risques_encourus,lien_vers_la_fiche_rappel';
         const parts = ['limit=25', 'order_by=date_publication%20desc'];
         if (barcode) parts.push('where=' + encodeURIComponent('search(identification_produits,"' + barcode + '")'));
         else if (cleanQ) parts.push(`where=${encodeURIComponent(`search(libelle,"${cleanQ}")`)}`);
-        const r = await fetchJson(`https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records?${parts.join('&')}`, { cfCacheTtl: 600 });
+        const baseUrl = 'https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/rappelconso-v2-gtin-espaces/records';
+        let r = await fetchJson(`${baseUrl}?${[...parts, `select=${RAPPELCONSO_SELECT}`].join('&')}`, { cfCacheTtl: 600 });
+        if (r.status === 400) {
+          // Blood deterministic self-healing: retry once without projection if upstream ODSQL schema drifts.
+          r = await fetchJson(`${baseUrl}?${parts.join('&')}`, { cfCacheTtl: 600 });
+        }
         if (!completeJson(r) || !Array.isArray(r.data?.results) ||
           r.data.results.some(rec => !completeRecord(rec) || !(rec.numero_fiche || rec.identification_produits || rec.gtin))) {
           throw new Error('FR feed unavailable');

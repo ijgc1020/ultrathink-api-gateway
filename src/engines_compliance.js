@@ -8,7 +8,7 @@ const EUDR_POLYGON_THRESHOLD_HA = 4.0;
 const EUDR_MIN_DECIMALS = 6;
 const MAX_EUDR_VERTICES = 10_000;
 const MAX_EPC_AMOUNT_EUR = 999_999_999.99;
-const cents = value => Math.round(value * 100);
+const MAX_SAFE_CENTS = BigInt(Number.MAX_SAFE_INTEGER);
 const RAD_PER_DEG = Math.PI / 180;
 const IBAN_RE = /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/;
 const BIC_RE = /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/;
@@ -238,12 +238,31 @@ function extractTag(ctx, names, attrFilter = '') {
   if (!raw) return '';
   return decodeXmlEntities(replaceCdata(raw, false).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ')).replace(/\s+/g, ' ').trim();
 }
+function parseCentsBigInt(rawStr) {
+  const neg = rawStr.startsWith('-');
+  const body = neg ? rawStr.slice(1) : rawStr;
+  const dot = body.indexOf('.');
+  const wholeRaw = dot < 0 ? body : body.slice(0, dot);
+  const fracRaw = dot < 0 ? '' : body.slice(dot + 1);
+  if (fracRaw.length > 2 && /[1-9]/.test(fracRaw.slice(2))) return null;
+  const wholeTrim = wholeRaw.replace(/^0+/, '') || '0';
+  if (wholeTrim.length > 14) return null;
+  const frac = fracRaw.slice(0, 2).padEnd(2, '0');
+  const absCents = BigInt(wholeTrim) * 100n + BigInt(frac);
+  if (absCents > MAX_SAFE_CENTS) return null;
+  return neg ? -absCents : absCents;
+}
+function formatCentsComma(c) {
+  const neg = c < 0n;
+  const abs = neg ? -c : c;
+  return `${neg ? '-' : ''}${abs / 100n},${String(abs % 100n).padStart(2, '0')}`;
+}
 function parseStrictAmount(raw) {
   const s = String(raw || '').trim();
-  if (!s) return { present: false, value: NaN, badFormat: false };
-  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return { present: true, value: NaN, badFormat: true };
-  const value = Number(s);
-  return { present: true, value, badFormat: !Number.isSafeInteger(cents(value)) || /\.\d{2}\d*[1-9]/.test(s) };
+  if (!s) return { present: false, raw: '', value: NaN, cents: null, badFormat: false };
+  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return { present: true, raw: s, value: NaN, cents: null, badFormat: true };
+  const exactCents = parseCentsBigInt(s);
+  return { present: true, raw: s, value: Number(s), cents: exactCents, badFormat: exactCents === null };
 }
 
 // Structural preflight. This deliberately does not claim full schema validation.
@@ -388,7 +407,15 @@ export function validateEinvoiceXml(xmlRaw) {
   const prepaid = prepaidP.present ? prepaidP.value : 0;
   const rounding = roundingP.present ? roundingP.value : 0;
   const grossTotal = grossP.value;
-  const expectedDue = cents(grossTotal) - cents(prepaid) + cents(rounding);
+  const netCents = netP.cents;
+  const taxCents = taxP.present ? taxP.cents : 0n;
+  const prepaidCents = prepaidP.present ? prepaidP.cents : 0n;
+  const roundingCents = roundingP.present ? roundingP.cents : 0n;
+  const grossCents = grossP.cents;
+  const payableCents = payableP.cents;
+  const expectedDueCents = grossCents !== null && prepaidCents !== null && roundingCents !== null
+    ? grossCents - prepaidCents + roundingCents
+    : null;
   const amountDue = payableP.value;
   const moneyFields = new Set();
   for (const [, name] of totals.xml.matchAll(/<(?:[\w.-]+:)?(TaxExclusiveAmount|TaxInclusiveAmount|PayableAmount|GrandTotalAmount|DuePayableAmount|TotalPrepaidAmount|TaxBasisTotalAmount|PrepaidAmount|PayableRoundingAmount|RoundingAmount)(?=[\s/>])/gi)) {
@@ -443,12 +470,12 @@ export function validateEinvoiceXml(xmlRaw) {
     [!sellerName, 'BR-06: Missing mandatory Seller Name (BT-27).'],
     [!buyerName, 'BR-07: Missing mandatory Buyer Name (BT-44).'],
     [[netP, taxP, grossP, payableP, prepaidP, roundingP].some(p => p.badFormat), 'BR-NUM: Invalid numeric amount syntax (EN 16931 requires dot-decimal numbers).'],
-    [!Number.isFinite(grossTotal) || grossTotal < 0, 'BR-14: Missing or unsupported invoice total. This preview supports non-negative totals.'],
+    [!Number.isFinite(grossTotal) || grossTotal < 0 || (grossCents !== null && grossCents < 0n), 'BR-14: Missing or unsupported invoice total. This preview supports non-negative totals.'],
     [!Number.isFinite(amountDue), 'BR-15: Missing or invalid amount due (BT-115).'],
-    [amountDue < 0 || prepaid < 0, 'This preview does not support negative prepayments or a negative balance.'],
+    [amountDue < 0 || prepaid < 0 || (payableCents !== null && payableCents < 0n) || (prepaidCents !== null && prepaidCents < 0n), 'This preview does not support negative prepayments or a negative balance.'],
     [!netP.present, 'BR-13: Missing mandatory Net / TaxExclusiveAmount (BT-109).'],
-    [netP.present && Number.isFinite(netTotal) && Number.isFinite(taxTotal) && Number.isFinite(grossTotal) && cents(netTotal) + cents(taxTotal) !== cents(grossTotal), `BR-CO-15: Arithmetic mismatch — Net (${netTotal}) + Tax (${taxTotal}) != Gross (${grossTotal}).`],
-    [payableP.present && cents(amountDue) !== expectedDue, 'BR-CO-16: Amount due must equal gross less prepayment plus rounding.'],
+    [netP.present && netCents !== null && taxCents !== null && grossCents !== null && netCents + taxCents !== grossCents, `BR-CO-15: Arithmetic mismatch — Net (${netP.raw || netTotal}) + Tax (${taxP.present ? taxP.raw : '0'}) != Gross (${grossP.raw || grossTotal}).`],
+    [payableP.present && (payableCents === null || expectedDueCents === null || payableCents !== expectedDueCents), 'BR-CO-16: Amount due must equal gross less prepayment plus rounding.'],
     [isXRechnung && !buyerReference, 'BR-DE-15: XRechnung requires BuyerReference / Leitweg-ID (BT-10).'],
   ];
   for (const [cond, msg] of errRules) if (cond) errors.push(msg);
@@ -464,9 +491,9 @@ export function validateEinvoiceXml(xmlRaw) {
     : '';
   // A review worksheet does not determine account numbers or exchange rates.
   const reviewRow = !errors.length ? [
-    grossTotal.toFixed(2).replace('.', ','), creditNote ? 'H' : 'S', csvSafeCell(currency, 3),
+    grossCents !== null ? formatCentsComma(grossCents) : grossTotal.toFixed(2).replace('.', ','), creditNote ? 'H' : 'S', csvSafeCell(currency, 3),
     csvSafeCell(issueDate, 10), csvSafeCell(invoiceNumber, 128), csvSafeCell(sellerName, 256),
-    Number.isFinite(amountDue) ? amountDue.toFixed(2).replace('.', ',') : '',
+    payableCents !== null ? formatCentsComma(payableCents) : (Number.isFinite(amountDue) ? amountDue.toFixed(2).replace('.', ',') : ''),
   ].join(';') : '';
 
   return {
@@ -523,13 +550,13 @@ function exactOrientSign(p, q, r) {
   const v = (q1 - p1) * (r0 - q0) - (q0 - p0) * (r1 - q1);
   return v === 0n ? 0 : v > 0n ? 1 : 2;
 }
-// Adaptive exact orient2d: 2ns float64 filter outside error band, exact IEEE-754 BigInt dyadic sign inside.
+// Adaptive exact orient2d: 2ns float64 filter outside error band, exact IEEE-754 BigInt dyadic sign inside (and on subnormal products).
 const orient = (p, q, r) => {
   const a = (q[1] - p[1]) * (r[0] - q[0]);
   const b = (q[0] - p[0]) * (r[1] - q[1]);
   const v = a - b;
-  const errBound = (Math.abs(a) + Math.abs(b)) * 1e-13;
-  if (Math.abs(v) > errBound) return v > 0 ? 1 : 2;
+  const sum = Math.abs(a) + Math.abs(b);
+  if (sum >= 1e-290 && Math.abs(v) > sum * 1e-13) return v > 0 ? 1 : 2;
   return exactOrientSign(p, q, r);
 };
 const onSegment = (p, q, r) =>
@@ -542,10 +569,15 @@ function segmentsIntersect(a, b, c, d) {
     || (o3 === 0 && onSegment(c, a, d)) || (o4 === 0 && onSegment(c, b, d));
 }
 
-/** AABB X-axis sweep-line self-intersection check (avoids O(n^2) CPU DoS on 10k-vertex polygons). */
-function hasSelfIntersection(ring) {
+/** AABB X-axis sweep-line self-intersection check with strict work-budget + Y-interval pruning + 180-deg backtrack check. */
+function hasSelfIntersection(ring, budget = null) {
   const n = ring.length - 1;
   if (n < 4) return false;
+  // Detect 180-degree adjacent-edge backtrack spikes in O(n) exact arithmetic before sweep-line.
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = ring[i + 1], c = ring[((i + 1) % n) + 1];
+    if (orient(a, b, c) === 0 && (onSegment(a, c, b) || onSegment(b, a, c))) return true;
+  }
   const edges = Array.from({ length: n });
   for (let i = 0; i < n; i++) {
     const a = ring[i], b = ring[i + 1];
@@ -557,7 +589,8 @@ function hasSelfIntersection(ring) {
     for (let v = u + 1; v < n; v++) {
       const e2 = edges[v];
       if (e2.minX > e1.maxX) break;
-      if (e2.minY > e1.maxY || e1.minY > e2.maxY) continue;
+      if (budget && --budget.left < 0) return 'budget_exceeded';
+      if (Math.max(e1.minY, e2.minY) > Math.min(e1.maxY, e2.maxY)) continue;
       const diff = Math.abs(e1.i - e2.i);
       if (diff <= 1 || diff === n - 1) continue;
       if (segmentsIntersect(e1.a, e1.b, e2.a, e2.b)) return true;
@@ -589,7 +622,7 @@ function repairRing(rawRing) {
   return clean;
 }
 
-function checkRing(rawOuter, errs, warns, fixes, hole) {
+function checkRing(rawOuter, errs, warns, fixes, hole, budget = null) {
   if (!Array.isArray(rawOuter)) {
     errs.push('TRACES-EMPTY: Missing polygon coordinates.');
     return { fixedOuter: [], areaHa: 0 };
@@ -612,17 +645,26 @@ function checkRing(rawOuter, errs, warns, fixes, hole) {
   const distinctVertices = new Set(fixedOuter.slice(0, -1).map((p) => `${p[0]},${p[1]}`)).size;
   const areaHa = fixedOuter.length >= 4 ? Math.abs(ringSignedAreaRad(fixedOuter)) / SQ_M_PER_HA : 0;
   if (distinctVertices < 3 || areaHa <= 0) errs.push('TRACES-DEGENERATE: Polygon has fewer than 3 distinct non-collinear vertices or zero area.');
-  else if (hasSelfIntersection(fixedOuter)) errs.push('TRACES-SELF-INTERSECT: Polygon boundary has self-intersecting or overlapping edges.');
+  else {
+    const si = hasSelfIntersection(fixedOuter, budget);
+    if (si === 'budget_exceeded') errs.push('TRACES-LIMIT: Split this plot for a more detailed topology check.');
+    else if (si) errs.push('TRACES-SELF-INTERSECT: Polygon boundary has self-intersecting or overlapping edges.');
+  }
   return { fixedOuter, areaHa };
 }
 
 // A hole must be strictly inside the shell and disjoint from other holes.
-// Bound work for complex parcels. Never approximate a large plot by deleting its boundaries.
-function inside([x, y], ring) {
+// Exact orient2d ray-casting (immune to float64 division drift).
+function inside(pt, ring) {
+  const y = pt[1];
   let hit = false;
   for (let i = 1; i < ring.length; i++) {
-    const [a, b] = ring[i - 1], [c, d] = ring[i];
-    if ((b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a) hit = !hit;
+    const p = ring[i - 1], q = ring[i];
+    const b = p[1], d = q[1];
+    if ((b > y) !== (d > y)) {
+      const o = orient(p, q, pt);
+      if (b < d ? o === 2 : o === 1) hit = !hit;
+    }
   }
   return hit;
 }
@@ -643,7 +685,7 @@ function boxesDisjoint(a, b) {
   return a[1] < b[0] || b[1] < a[0] || a[3] < b[2] || b[3] < a[2];
 }
 
-function ringsIntersect(a, b) {
+function ringsIntersect(a, b, budget = null) {
   const na = a.length - 1;
   const nb = b.length - 1;
   if (na <= 0 || nb <= 0) return false;
@@ -667,8 +709,9 @@ function ringsIntersect(a, b) {
     for (let v = u + 1; v < k; v++) {
       const e2 = edges[v];
       if (e2.minX > maxX1) break;
+      if (budget && --budget.left < 0) return 'budget_exceeded';
       if (e2.g === g1) continue;
-      if (e2.minY > maxY1 || e2.maxY < minY1) continue;
+      if (Math.max(minY1, e2.minY) > Math.min(maxY1, e2.maxY)) continue;
       if (segmentsIntersect(e1.a, e1.b, e2.a, e2.b)) return true;
     }
   }
@@ -677,10 +720,9 @@ function ringsIntersect(a, b) {
 
 function disjointShells(a, b, budget) {
   if (boxesDisjoint(ringBounds(a), ringBounds(b))) return true;
-  budget.left -= a.length * b.length;
   if (budget.left < 0) return false;
   if (inside(a[0], b) || inside(b[0], a)) return false;
-  return !ringsIntersect(a, b);
+  return ringsIntersect(a, b, budget) === false;
 }
 
 function checkPolygon(poly, errors, warnings, fixes, budget) {
@@ -693,19 +735,19 @@ function checkPolygon(poly, errors, warnings, fixes, budget) {
   }
   for (const raw of poly) {
     const hole = rings.length > 0;
-    const { fixedOuter: ring, areaHa } = checkRing(raw, errors, warnings, fixes, hole);
-    if (ring.length < 4 || areaHa <= 0) return null;
+    const { fixedOuter: ring, areaHa } = checkRing(raw, errors, warnings, fixes, hole, budget);
+    if (ring.length < 4 || areaHa <= 0 || budget.left < 0) return null;
     const ringBox = ringBounds(ring);
     for (let rIdx = 0; rIdx < rings.length; rIdx++) {
       const other = rings[rIdx];
       if (rIdx > 0 && boxesDisjoint(ringBox, bounds[rIdx])) continue;
-      budget.left -= ring.length * other.length;
-      if (budget.left < 0) {
+      const hit = ringsIntersect(ring, other, budget);
+      if (hit === 'budget_exceeded') {
         errors.push('TRACES-LIMIT: Split this plot for a more detailed topology check.');
         return null;
       }
       const invalid = (rIdx === 0 ? !inside(ring[0], other) : inside(ring[0], other) || inside(other[0], ring))
-        || ringsIntersect(ring, other);
+        || hit;
       if (invalid) {
         errors.push('TRACES-INTERIOR: An interior ring crosses, overlaps or lies outside its plot.');
         return null;

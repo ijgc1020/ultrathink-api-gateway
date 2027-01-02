@@ -1,0 +1,5 @@
+Package {
+    name: "bt1_crosscheck"
+    caps: []
+    test_caps: [.Clock, .Env, .Scheduler, .Stdio]
+}

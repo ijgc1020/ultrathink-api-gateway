@@ -231,10 +231,19 @@ const declaredCurves = new Map([
 function publicKey(key) {
   if (!record(key) || ['d','p','q','dp','dq','qi','oth','k'].some(k=>k in key)) return false;
   if (![key.kid,key.kty].every(v=>typeof v==='string' && v.trim())) return false;
-  if (['use','alg','crv','x','y'].some(k=>k in key && typeof key[k]!=='string')) return false;
+  if (['use','alg','crv','x','y','n','e'].some(k=>k in key && typeof key[k]!=='string')) return false;
   const coordinate = v=>typeof v==='string' && /^[A-Za-z0-9_-]+$/.test(v);
+  const canonicalB64Url = v => {
+    if (!coordinate(v)) return false;
+    const rem = v.length % 4;
+    if (rem === 1) return false;
+    if (rem === 2) return /[AQgw]$/.test(v);
+    if (rem === 3) return /[AEIMQUYcgkosw048]$/.test(v);
+    return true;
+  };
   if (key.kty==='EC' || key.kty==='OKP') {
     if (!coordinate(key.crv) || !coordinate(key.x) || (key.kty==='EC' && !coordinate(key.y))) return false;
+    if (key.kty==='OKP' && 'y' in key) return false;
     const curve=declaredCurves.get(key.crv);
     if (!curve) return null;
     const [type,alg,bytes]=curve;
@@ -242,7 +251,14 @@ function publicKey(key) {
     const width=v=>bytes===32 ? v.length===43 && /[AEIMQUYcgkosw048]$/.test(v) : v.length===64;
     if (!width(key.x) || (type==='EC' && !width(key.y))) return false;
   } else if (key.kty==='RSA') {
-    if (!coordinate(key.n) || !coordinate(key.e) || key.n.length<342) return false;
+    if (!canonicalB64Url(key.n) || !canonicalB64Url(key.e) || key.n.length<342 || key.e.length<2) return false;
+    try {
+      const eStd = key.e.replace(/-/g, '+').replace(/_/g, '/');
+      const eBin = atob(eStd + '='.repeat((4 - (eStd.length % 4)) % 4));
+      if (!eBin.length || eBin.charCodeAt(0) === 0) return false;
+      if (eBin.length === 1 && eBin.charCodeAt(0) < 3) return false;
+      if ((eBin.charCodeAt(eBin.length - 1) & 1) === 0) return false;
+    } catch { return false; }
     if (key.alg!==undefined && !/^(?:PS|RS)(?:256|384|512)$/.test(key.alg)) return null;
   } else return null;
   return key.use===undefined || key.use==='sig' ? true : null;
@@ -393,10 +409,11 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   }
 
   const noCacheReq = Boolean(shared?.noCache);
+  const readOnlyReq = Boolean(shared?.readOnly);
   if (!noCacheReq) {
     const mem = UCP_AUDIT_MEMO.get(origin);
     if (mem) {
-      if (mem.exp > Date.now()) return structuredClone(mem.data);
+      if (mem.exp > Date.now()) return readOnlyReq ? mem.data : structuredClone(mem.data);
       UCP_AUDIT_MEMO.delete(origin);
     }
   }
@@ -409,14 +426,15 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   // Chain legacy /.well-known/agent.json directly off agent-card.json so slow UCP/robots probes never stall A2A discovery.
   // Skip sequential legacy fallback when agent-card.json timed out (0) or was blocked (403/429).
   const a2aChain = file('/.well-known/agent-card.json', 65_536, 3800, 'application/json').then(async (a2aResp) => {
-    const modernA2a = !a2aResp.blocked_ssrf && observe(a2aResp, false, agentCard) === true;
+    const modernObs = a2aResp.blocked_ssrf ? null : observe(a2aResp, false, agentCard);
+    const modernA2a = modernObs === true;
     const skipLegacy = modernA2a || a2aResp.blocked_ssrf || a2aResp.status === 0 || a2aResp.status === 403 || a2aResp.status === 429;
     const legacyA2a = skipLegacy
       ? { ok: false, status: a2aResp.status || 0, text: '' }
       : await file('/.well-known/agent.json', 65_536, 3800, 'application/json');
-    return { a2aResp, modernA2a, legacyA2a };
+    return { a2aResp, modernObs, modernA2a, legacyA2a };
   });
-  const [ucpResp, llmsResp, robResp, { a2aResp, modernA2a, legacyA2a }, mdResp] = await Promise.all([
+  const [ucpResp, llmsResp, robResp, { a2aResp, modernObs, modernA2a, legacyA2a }, mdResp] = await Promise.all([
     file('/.well-known/ucp', 131_072, UCP_FETCH_TIMEOUT_MS, 'application/json'),
     sharedHit?.llms || runGate(() => safeFetchText(origin + '/llms.txt', {
       timeoutMs: UCP_FETCH_TIMEOUT_MS, maxBytes: 16_384, requireFull200: false, signal,
@@ -429,8 +447,8 @@ export async function auditUcpAndAgenticCommerce(rawUrl, shared = null, signal =
   const ssrfHit = [ucpResp, llmsResp, robResp, a2aResp, legacyA2a, mdResp].find(r => r.blocked_ssrf);
   if (ssrfHit) return { ...blockedAudit(origin, ssrfHit.error), domain };
   const a2a = modernA2a ? true : (() => {
-    const cards = [a2aResp, legacyA2a].map(r => observe(r, false, agentCard));
-    return cards.includes(true) ? true : cards.includes(null) ? null : false;
+    const legacyObs = observe(legacyA2a, false, agentCard);
+    return (modernObs === true || legacyObs === true) ? true : (modernObs === null || legacyObs === null) ? null : false;
   })();
   const ucp = observe(ucpResp, false, manifest);
   const llms = observe(llmsResp, false, (r) => {

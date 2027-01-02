@@ -12,6 +12,7 @@ import { adjustIsolateCacheBytes, completePublicHit, regionalCache, sha256Hex } 
 
 const L1_CACHE = new Map();
 const L1_MAX_ENTRIES = 128;
+export const CACHE_ENVELOPE_SCHEMA = 'v415';
 export const L1_MAX_BYTES = 8 * 1024 * 1024;
 const L1_MAX_SINGLE_BYTES = 2 * 1024 * 1024;
 let l1TrackedBytes = 0;
@@ -27,6 +28,17 @@ function warnEdgeCache(op, err) {
     source: 'edge_l2_cache',
     op,
     error: String(err?.message || err || 'cache_error').slice(0, 120),
+  }));
+}
+
+function warnSelfHeal(reason, keyDigest) {
+  console.warn(JSON.stringify({
+    ts: new Date().toISOString(),
+    level: 'warn',
+    source: 'edge_l2_cache',
+    op: 'self_healed_corrupt_envelope',
+    reason,
+    key_prefix: String(keyDigest || '').slice(0, 12),
   }));
 }
 
@@ -161,6 +173,10 @@ export function isCacheablePayload(data) {
  */
 export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acceptRegional = null, options = null) {
   const t0 = Date.now();
+  if (options?.runOnly === true) {
+    const data = await computeFn();
+    return { data, cacheStatus: 'RUN_ONLY', computeMs: Date.now() - t0 };
+  }
   const safeTtl = Math.max(0, Math.min(3600, Math.trunc(Number(ttlSec) || 0)));
   const staleSec = Math.max(0, Math.min(86400, Math.trunc(Number(options?.staleIfErrorSec) || 0)));
   const wantClone = options?.clone !== false;
@@ -177,24 +193,28 @@ export async function runEdgeCached(cacheKey, ttlSec, computeFn, ctx = null, acc
   const l1 = L1_CACHE.get(hashedKey);
   let l1Stale = null;
   if (l1 && l1.key === cacheKey && l1.expires > now) {
-    // True LRU: promote recently read entry to most-recent insertion position
-    L1_CACHE.delete(hashedKey);
-    L1_CACHE.set(hashedKey, l1);
-    return { data: wantClone ? safeClone(l1.data) : l1.data, cacheStatus: 'L1_HIT', computeMs: Date.now() - t0 };
+    if (!acceptRegional || acceptRegional(l1.data, false)) {
+      // True LRU: promote recently read entry to most-recent insertion position
+      L1_CACHE.delete(hashedKey);
+      L1_CACHE.set(hashedKey, l1);
+      return { data: wantClone ? safeClone(l1.data) : l1.data, cacheStatus: 'L1_HIT', computeMs: Date.now() - t0 };
+    }
   }
   if (l1 && l1.expires <= now) {
     if (staleSec > 0 && l1.key === cacheKey && l1.staleUntil > now) {
-      if (retryCooldownBase > 0 && l1.nextRetryAt > now) {
-        const base = wantClone ? safeClone(l1.data) : l1.data;
-        return {
-          data: { ...base, stale: true, fetched_at: l1.fetchedAt },
-          cacheStatus: 'STALE-IF-ERROR',
-          stale: true,
-          fetchedAt: l1.fetchedAt,
-          computeMs: Date.now() - t0,
-        };
+      if (!acceptRegional || acceptRegional(l1.data, true)) {
+        if (retryCooldownBase > 0 && l1.nextRetryAt > now) {
+          const base = wantClone ? safeClone(l1.data) : l1.data;
+          return {
+            data: { ...base, stale: true, fetched_at: l1.fetchedAt },
+            cacheStatus: 'STALE-IF-ERROR',
+            stale: true,
+            fetchedAt: l1.fetchedAt,
+            computeMs: Date.now() - t0,
+          };
+        }
+        l1Stale = { data: wantClone ? safeClone(l1.data) : l1.data, fetchedAt: l1.fetchedAt, staleUntil: l1.staleUntil, fromL1: true };
       }
-      l1Stale = { data: wantClone ? safeClone(l1.data) : l1.data, fetchedAt: l1.fetchedAt, staleUntil: l1.staleUntil, fromL1: true };
     } else {
       l1Delete(hashedKey);
     }
@@ -211,35 +231,81 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
   let cacheReq = null;
   let keyDigest = null;
   let staleCandidate = l1Stale;
+  let selfHealed = false;
+  let healDeletePromise = null;
+
+  const triggerSelfHeal = (reason, hitRef) => {
+    selfHealed = true;
+    hitRef?.body?.cancel?.().catch?.(() => {});
+    l1Delete(hashedKey);
+    if (staleCandidate?.fromL1) staleCandidate = null;
+    warnSelfHeal(reason, keyDigest);
+    if (edgeCache && cacheReq && typeof edgeCache.delete === 'function') {
+      healDeletePromise = Promise.resolve(edgeCache.delete(cacheReq)).catch((err) => warnEdgeCache('delete', err));
+    }
+  };
+  const flushHealDelete = async () => {
+    if (!healDeletePromise) return;
+    const p = healDeletePromise;
+    healDeletePromise = null;
+    if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(p);
+    else await p;
+  };
+
   if (edgeCache) {
     try {
       keyDigest = await sha256Hex(rawKey);
       cacheReq = buildCacheRequest(keyDigest);
       const hit = await edgeCache.match(cacheReq);
-      if (completePublicHit(hit) && hit.headers.get('x-ut-cache-key') === keyDigest) {
-        const expires = Number(hit.headers.get('x-ut-expires'));
-        const staleUntil = Number(hit.headers.get('x-ut-stale-until') || 0);
-        const rawText = await hit.text();
-        const parsed = JSON.parse(rawText);
-        const now = Date.now();
-        const remaining = expires - now;
-        const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.fetched_at || parsed?.fetchedAt || parsed?.scan?.checked_at || new Date(now).toISOString();
-        if (Number.isFinite(remaining) && remaining > 0 && isCacheablePayload(parsed) && (!acceptRegional || acceptRegional(parsed, false))) {
-          const l1StaleUntil = staleSec > 0 && !parsed?.stale
-            ? (Number.isFinite(staleUntil) && staleUntil > 0 ? staleUntil : expires + staleSec * 1000)
-            : 0;
-          l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt, 0, {
-            precomputedBytes: rawText.length * 2,
-            clone: wantClone,
-          });
-          return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
+      if (hit) {
+        if (!completePublicHit(hit)) {
+          triggerSelfHeal('incomplete_hit', hit);
+        } else if (hit.headers.get('x-ut-cache-key') !== keyDigest) {
+          triggerSelfHeal('key_mismatch', hit);
+        } else if (hit.headers.get('x-ut-schema-v') !== CACHE_ENVELOPE_SCHEMA) {
+          triggerSelfHeal('schema_mismatch', hit);
+        } else {
+          const expectedSha = hit.headers.get('x-ut-payload-sha256') || '';
+          const rawText = await hit.text();
+          const actualSha = expectedSha ? await sha256Hex(rawText) : '';
+          if (!expectedSha || actualSha !== expectedSha) {
+            triggerSelfHeal('payload_sha256_mismatch', null);
+          } else {
+            let parsed;
+            let parseOk = false;
+            try {
+              parsed = JSON.parse(rawText);
+              parseOk = true;
+            } catch {
+              triggerSelfHeal('corrupt_json', null);
+            }
+            if (parseOk) {
+              if (!isCacheablePayload(parsed)) {
+                triggerSelfHeal('uncacheable_payload', null);
+              } else {
+                const expires = Number(hit.headers.get('x-ut-expires'));
+                const staleUntil = Number(hit.headers.get('x-ut-stale-until') || 0);
+                const now = Date.now();
+                const remaining = expires - now;
+                const fetchedAt = hit.headers.get('x-ut-fetched-at') || parsed?.fetched || parsed?.fetched_at || parsed?.fetchedAt || parsed?.scan?.checked_at || new Date(now).toISOString();
+                if (Number.isFinite(remaining) && remaining > 0 && (!acceptRegional || acceptRegional(parsed, false))) {
+                  const l1StaleUntil = staleSec > 0 && !parsed?.stale
+                    ? (Number.isFinite(staleUntil) && staleUntil > 0 ? staleUntil : expires + staleSec * 1000)
+                    : 0;
+                  l1Set(hashedKey, rawKey, parsed, Math.min(remaining, Math.min(safeTtl, 60) * 1000), l1StaleUntil, fetchedAt, 0, {
+                    precomputedBytes: rawText.length * 2,
+                    clone: wantClone,
+                  });
+                  return { data: parsed, cacheStatus: 'L2_HIT', computeMs: Date.now() - t0 };
+                }
+                if (staleSec > 0 && !staleCandidate && Number.isFinite(staleUntil) && staleUntil > now
+                    && !parsed?.stale && (!acceptRegional || acceptRegional(parsed, true))) {
+                  staleCandidate = { data: parsed, fetchedAt, staleUntil, fromL1: false };
+                }
+              }
+            }
+          }
         }
-        if (staleSec > 0 && !staleCandidate && Number.isFinite(staleUntil) && staleUntil > now
-            && isCacheablePayload(parsed) && !parsed?.stale && (!acceptRegional || acceptRegional(parsed, true))) {
-          staleCandidate = { data: parsed, fetchedAt, staleUntil, fromL1: false };
-        }
-      } else {
-        hit?.body?.cancel?.().catch?.(() => {});
       }
     } catch (err) {
       warnEdgeCache('read', err);
@@ -250,13 +316,16 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
   try {
     data = await computeFn();
   } catch (err) {
+    await flushHealDelete();
     if (staleSec > 0 && staleCandidate && err?.statusCode !== 400) {
       const nowFail = Date.now();
       const cooldownMs = retryCooldownBase > 0 ? retryCooldownBase + Math.floor(Math.random() * 10_000) : 0;
       if (cooldownMs > 0) {
         const cur = L1_CACHE.get(hashedKey);
         if (cur && cur.key === rawKey) {
-          cur.nextRetryAt = nowFail + cooldownMs;
+          if (cur.expires <= nowFail) {
+            cur.nextRetryAt = nowFail + cooldownMs;
+          }
         } else {
           const staleUntilMs = staleCandidate.staleUntil || (nowFail + staleSec * 1000);
           l1Set(hashedKey, rawKey, staleCandidate.data, 0, staleUntilMs, staleCandidate.fetchedAt, nowFail + cooldownMs, { clone: wantClone });
@@ -293,18 +362,24 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
       if (edgeCache && cacheReq) {
         try {
           const digest = keyDigest || await sha256Hex(rawKey);
+          const payloadSha256 = await sha256Hex(serialized);
           const l2MaxAge = data?.stale ? effectiveTtl : effectiveTtl + staleSec;
           const resp = new Response(serialized, {
             status: 200,
             headers: {
               'content-type': 'application/json; charset=utf-8',
               'x-ut-cache-key': digest,
+              'x-ut-schema-v': CACHE_ENVELOPE_SCHEMA,
+              'x-ut-payload-sha256': payloadSha256,
               'x-ut-expires': String(now + effectiveTtl * 1000),
               ...(staleSec > 0 && !data?.stale ? { 'x-ut-stale-until': String(now + l2MaxAge * 1000), 'x-ut-fetched-at': fetchedAt } : {}),
               'cache-control': `public, max-age=${l2MaxAge}, s-maxage=${l2MaxAge}`,
             },
           });
-          const putPromise = edgeCache.put(cacheReq, resp).catch((err) => warnEdgeCache('write', err));
+          const prevDel = healDeletePromise;
+          healDeletePromise = null;
+          const putPromise = (prevDel ? prevDel.then(() => edgeCache.put(cacheReq, resp)) : edgeCache.put(cacheReq, resp))
+            .catch((err) => warnEdgeCache('write', err));
           if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(putPromise);
           else await putPromise;
         } catch (err) {
@@ -313,8 +388,9 @@ async function loadFresh(hashedKey, rawKey, safeTtl, staleSec, computeFn, ctx, t
       }
     }
   }
+  await flushHealDelete();
 
-  return { data, cacheStatus: 'MISS', computeMs };
+  return selfHealed ? { data, cacheStatus: 'MISS', computeMs, selfHealed: true } : { data, cacheStatus: 'MISS', computeMs };
 }
 
 export function deleteL1EdgeKey(rawKey) {
@@ -354,7 +430,7 @@ export function isFreeDemoAllowed(kind, params = {}) {
   }
   if (kind === 'token') {
     const addr = String(params.address || params.mint || '').trim();
-    const evm = addr.startsWith('0x');
+    const evm = /^0x/i.test(addr);
     const chain = String(params.chain || '').trim().toLowerCase();
     return (evm ? ['', 'base', '8453'] : ['', 'sol', 'solana']).includes(chain)
       && DEMO_TOKEN_ADDRESSES.has(evm ? addr.toLowerCase() : addr);

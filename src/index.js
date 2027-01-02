@@ -1459,17 +1459,19 @@ export default {
         const domB = pair ? pair[1] : (url.searchParams.get('b') || 'amazon.com');
         const isPrivate = !requestOptions(request,env,ctx).anonymous ||
           !publicCoordinates('/v1/ucp-compare',[['a',domA],['b',domB]]);
-        const keyA = normalizePublicDomain(domA) || domA.trim().toLowerCase();
-        const keyB = normalizePublicDomain(domB) || domB.trim().toLowerCase();
+        const normA = normalizePublicDomain(domA);
+        const normB = normalizePublicDomain(domB);
+        const keyA = normA || domA.trim().toLowerCase();
+        const keyB = normB || domB.trim().toLowerCase();
         const cacheKey = isPrivate ? '' : `${origin}/audit-v2/__ssr_compare?a=${encodeURIComponent(keyA)}&b=${encodeURIComponent(keyB)}&s=${encodeURIComponent(slug)}&fmt=${wantMd ? 'md' : 'html'}`;
         return await cachedDynamic(request, cacheKey, 600, 3600, async () => {
-          const cmp = await compareTwoDomainsUcp(domA, domB, { signal: AbortSignal.timeout(7000) });
+          const cmp = await compareTwoDomainsUcp(domA, domB, { signal: AbortSignal.timeout(7000), readOnly: true });
           if (cmp.status !== 200) return { noCache: true, response: jsonResponse({ error: cmp.error, blocked_ssrf: true }, 400) };
           if (!wantMd) await ensureUiBundle(env?.ASSETS);
           if (cmp.partial) {
             if (!isPrivate) await refreshBenchmark(ctx, Date.now(), env?.ASSETS);
             else await ensureUcpBenchmark(env?.ASSETS);
-            const snap = buildSnapshotComparison(normalizePublicDomain(domA), normalizePublicDomain(domB));
+            const snap = buildSnapshotComparison(normA, normB);
             if (snap) {
               const snapHeaders = { 'cache-control': 'public, max-age=60', vary: 'Accept', link: linkHdr };
               if (wantMd) {

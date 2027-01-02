@@ -675,12 +675,15 @@ test('v4.12.0 P0-2: Dedicated 8MiB/4MiB caps, monotonic l1StaleUntil, sampled L2
     const cacheKey = 'monotonic-stale-test-key';
     const keyHash = await sha256Hex(cacheKey);
     const l2Url = `https://api.eurocompliancestudio.com/__edge_cache/v490/${keyHash}`;
-    staleStore.set(l2Url, new Response(JSON.stringify({ ok: true, v: 42 }), {
+    const staleBody = JSON.stringify({ ok: true, v: 42 });
+    staleStore.set(l2Url, new Response(staleBody, {
       status: 200,
       headers: {
         'content-type': 'application/json',
         'cache-control': 'public, max-age=600',
         'x-ut-cache-key': keyHash,
+        'x-ut-schema-v': 'v415',
+        'x-ut-payload-sha256': await sha256Hex(staleBody),
         'x-ut-expires': String(fakeNow - 1000),
         'x-ut-stale-until': String(fakeNow + 5_000),
       },

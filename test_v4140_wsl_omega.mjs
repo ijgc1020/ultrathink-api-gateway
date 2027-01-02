@@ -643,7 +643,7 @@ test('v4.14.0 SSRF & Coercion Hardening: rbndr.us blocked, safeStr/escHtml/escXm
 
 test('v4.14.0 OpenAPI 3.1 + Discovery Drift + Live Canary Parity', async () => {
   const oa = buildOpenApi(API);
-  assert.equal(oa.info.version, '4.14.0');
+  assert.equal(oa.info.version, '4.15.0');
   assert.equal(Object.keys(oa.paths).length, 50);
 
   // All 6 /v1/x402/* routes expose both GET and POST with JSON requestBody and unique operationIds
@@ -704,7 +704,7 @@ test('v4.14.0 OpenAPI 3.1 + Discovery Drift + Live Canary Parity', async () => {
   const strictCard = await (await worker.fetch(new Request(`${API}/mcp/server-card`), OPEN_ENV, CTX)).json();
   assert.equal(strictCard.name, 'io.github.ijgc1020/ultrathink-api-gateway');
   assert.equal(strictCard.serverInfo.name, 'ultrathink-labs-edge-mcp');
-  assert.equal(strictCard.serverInfo.version, '4.14.0');
+  assert.equal(strictCard.serverInfo.version, '4.15.0');
 
   // live-canary.yml uses shared 24h stale-if-error path (?q=NVIDIA&when=7d&limit=2)
   const canary = readFileSync(new URL('./.github/workflows/live-canary.yml', import.meta.url), 'utf8');
@@ -731,7 +731,7 @@ test('v4.14.0 Clean-Room Inquisitor A (P1 #1, P1 #2, P2 #3, P2 #4, P2 #5) closur
   clearStaticMemo();
   const store = installMockCaches(t);
   const plainHtml = '<!doctype html><html><body>' + 'hello '.repeat(400) + '</body></html>';
-  const l2KeyUrl = 'https://api.eurocompliancestudio.com/__static_v4.14.0/inq-p1-2-key';
+  const l2KeyUrl = 'https://api.eurocompliancestudio.com/__static_v4.15.0/inq-p1-2-key';
   store.set(l2KeyUrl, new Response(plainHtml, {
     status: 200,
     headers: {
@@ -761,7 +761,7 @@ test('v4.14.0 Clean-Room Inquisitor A (P1 #1, P1 #2, P2 #3, P2 #4, P2 #5) closur
   assert.equal(rMem.headers.get('content-length'), null);
   // Missing etag in L2 must fall through to fresh render (never emit empty-string etag)
   clearStaticMemo();
-  store.set('https://api.eurocompliancestudio.com/__static_v4.14.0/inq-no-etag', new Response(plainHtml, {
+  store.set('https://api.eurocompliancestudio.com/__static_v4.15.0/inq-no-etag', new Response(plainHtml, {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' },
   }));

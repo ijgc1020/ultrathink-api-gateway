@@ -168,11 +168,11 @@ async function sha256HexNode(text) {
 async function makeSignedHtsAttestation({
   keyPair,
   kid = 'gh-oidc-test-1',
-  edition = '2026 HTS Revision 24',
-  published = '2026-12-07',
-  url = 'https://www.usitc.gov/sites/default/files/tata/hts/hts_2026_revision_24_json.json',
-  checkedAt = '2026-12-24T22:00:00.000Z',
-  expiresAt = '2026-12-26T10:00:00.000Z',
+  edition = '2027 HTS Basic Edition',
+  published = '2027-01-01',
+  url = 'https://www.usitc.gov/sites/default/files/tata/hts/hts_2027_basic_edition_json.json',
+  checkedAt = '2027-01-10T22:00:00.000Z',
+  expiresAt = '2027-01-12T10:00:00.000Z',
   sources = ['usitc_reststop', 'usitc_archive'],
   repository = 'ijgc1020/ultrathink-api-gateway',
   repositoryOwnerId = '154393382',
@@ -485,29 +485,29 @@ test('v4.11.0 W1: USITC HTS OIDC RS256 attestation confirms valid dual-source, f
   );
   const pubJwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
   const jwksText = JSON.stringify({ keys: [{ ...pubJwk, kid: 'gh-oidc-test-1', alg: 'RS256', use: 'sig', kty: 'RSA' }] });
-  const now = Date.UTC(2026, 11, 24, 23, 0, 0);
+  const now = Date.UTC(2027, 0, 10, 23, 0, 0);
   t.mock.method(Date, 'now', () => now);
 
   // Direct unit tests on verifyOidcAttestation
   const validAtt = await makeSignedHtsAttestation({ keyPair });
   const okV = await verifyOidcAttestation(validAtt, jwksText, now);
   assert.ok(okV, 'Valid dual-source RS256 attestation must verify');
-  assert.equal(okV.edition, '2026 HTS Revision 24');
+  assert.equal(okV.edition, '2027 HTS Basic Edition');
 
   // Negative 1: tampered edition breaks SHA-256 aud binding
   const tamperedObj = JSON.parse(validAtt);
-  tamperedObj.edition = '2026 HTS Revision 25';
+  tamperedObj.edition = '2027 HTS Revision 1';
   assert.equal(await verifyOidcAttestation(JSON.stringify(tamperedObj), jwksText, now), null);
 
   // Negative 2: expired attestation
   const expiredAtt = await makeSignedHtsAttestation({
-    keyPair, checkedAt: '2026-12-22T00:00:00.000Z', expiresAt: '2026-12-23T12:00:00.000Z',
+    keyPair, checkedAt: '2027-01-08T00:00:00.000Z', expiresAt: '2027-01-09T12:00:00.000Z',
   });
   assert.equal(await verifyOidcAttestation(expiredAtt, jwksText, now), null);
 
   // Negative 3: TTL > 48h rejected
   const overTtlAtt = await makeSignedHtsAttestation({
-    keyPair, checkedAt: '2026-12-24T22:00:00.000Z', expiresAt: '2026-12-27T12:00:00.000Z',
+    keyPair, checkedAt: '2027-01-10T22:00:00.000Z', expiresAt: '2027-01-13T12:00:00.000Z',
   });
   assert.equal(await verifyOidcAttestation(overTtlAtt, jwksText, now), null);
 
@@ -545,9 +545,9 @@ test('v4.11.0 W1: USITC HTS OIDC RS256 attestation confirms valid dual-source, f
   clearHtsScheduleCache();
   const newerAtt = await makeSignedHtsAttestation({
     keyPair,
-    edition: '2027 HTS Basic Edition',
-    published: '2027-01-02',
-    url: 'https://www.usitc.gov/sites/default/files/tata/hts/hts_2027_basic_edition_json.json',
+    edition: '2027 HTS Revision 1',
+    published: '2027-01-10',
+    url: 'https://www.usitc.gov/sites/default/files/tata/hts/hts_2027_revision_1_json.json',
   });
   t.mock.method(globalThis, 'fetch', async (url) => {
     const u = String(url);
@@ -559,7 +559,7 @@ test('v4.11.0 W1: USITC HTS OIDC RS256 attestation confirms valid dual-source, f
   });
   const supersededRows = await lookupPublished('8471.30.0100', 1);
   assert.equal(supersededRows.schedule.status, 'superseded');
-  assert.equal(supersededRows.schedule.latest_edition, '2027 HTS Basic Edition');
+  assert.equal(supersededRows.schedule.latest_edition, '2027 HTS Revision 1');
 
   // Chesterton's Fence: authoritative reststop HTTP 200 JSON rejection MUST NEVER fall through to OIDC attestation!
   clearHtsScheduleCache();
